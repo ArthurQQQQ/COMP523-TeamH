@@ -137,6 +137,29 @@ spaces (`SN011`), and lookups ignore spaces, hyphens and case.
 - **`push`** writes each course meeting as a weekly event on its room's calendar, tagged with a private
   `managedBy` property so `pull` doesn't count it twice. It moves the event if the room changed.
 
+## Real 25Live data from an export file
+
+Until there's API access, ITS sends a one-time 25Live export ("Reservations by Date" report, saved as
+CSV). Keep the file out of git (`*Reservations*.csv` is ignored), then in `web/.env`:
+
+```
+TWENTYFIVE_LIVE_MODE="file"
+TWENTYFIVE_LIVE_FILE="../ResByDateExcel CompSci Reservations Fall26.csv"
+```
+
+```bash
+npm run cli -- import --prune   # --prune deletes the old dummy 25Live meetings first time
+```
+
+- Course sections become weekly meetings. Combined sections that share a room and time all term
+  (e.g. ENGL 268 and 268H) become one meeting.
+- Everything else (meetings, workshops, finals) becomes one 25Live booking per date.
+- Rows with no location (mostly COMP 991 independent study) and rows in rooms outside
+  `config/rooms.json` are left out; `import` prints how many.
+- Running `import` again with the same file changes nothing. A booking cancelled in the app stays cancelled.
+- Known gap: a course's weekly pattern runs from its first to last date, so holidays (Labor Day, fall
+  break) still count as class days.
+
 ## Connecting Google Calendar
 
 This reads the real room calendars as *you*, with read-only access. Nothing is written unless you

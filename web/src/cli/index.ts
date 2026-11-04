@@ -4,7 +4,7 @@ import { parseArgs } from "node:util";
 import fs from "node:fs";
 import { loginWithBrowser, mockCalendarPath, tokenPath } from "@/integrations/google-calendar";
 import { calendarWritesEnabled } from "@/integrations/google-calendar/oauth";
-import { twentyFiveLiveEnabled } from "@/integrations/twentyfive-live";
+import { twentyFiveLiveEnabled, twentyFiveLiveMode } from "@/integrations/twentyfive-live";
 import { integrationMode } from "@/integrations/types";
 import { eventToSlot, managedKey, roomResponse } from "@/lib/calendar-events";
 import { prisma } from "@/lib/prisma";
@@ -54,7 +54,9 @@ ${bold("Data sources")} ${dim("(dummy data by default — see GOOGLE_CALENDAR_MO
   google login              Sign in to Google (for GOOGLE_CALENDAR_MODE=live)
   google calendars          Which of your calendars are room calendars
   pull [--from D] [--to D]  Rooms + their events from the room calendars (default: this week + 16 weeks)
-  import [--overwrite]      Rooms and course meetings from 25Live
+  import [--overwrite] [--prune]
+                            Rooms, course meetings, and bookings from 25Live (--prune deletes
+                            old 25Live data the source no longer has, e.g. the dummy data)
   refresh                   pull + import
   push                      Write course meetings to their room calendars
   calendar [--room R]       Events on the room calendars (--from/--to, default: this week)
@@ -102,6 +104,7 @@ type Options = {
   "dry-run"?: boolean;
   "no-sync"?: boolean;
   overwrite?: boolean;
+  prune?: boolean;
   yes?: boolean;
   help?: boolean;
 };
@@ -109,8 +112,14 @@ type Options = {
 const commands: Record<string, (args: string[], opts: Options) => Promise<void>> = {
   async import(_args, opts) {
     if (!twentyFiveLiveEnabled()) return console.log(dim("25Live is turned off (TWENTYFIVE_LIVE_MODE=off) — skipping."));
-    const r = await importFrom25Live({ overwrite: opts.overwrite });
+    const r = await importFrom25Live({ overwrite: opts.overwrite, prune: opts.prune });
     console.log(`25Live ${dim(`(${r.mode})`)}: ${r.rooms} rooms · ${r.created.length} new · ${r.updated.length} updated · ${r.unchanged} unchanged`);
+    const b = r.bookings;
+    if (b.created + b.updated + b.unchanged + b.missing) {
+      console.log(`  Bookings: ${b.created} new · ${b.updated} updated · ${b.unchanged} unchanged${b.missing ? yellow(` · ${b.missing} no longer in 25Live (rerun with --prune to delete)`) : ""}`);
+    }
+    if (r.pruned.meetings + r.pruned.bookings) console.log(`  Deleted old 25Live data: ${r.pruned.meetings} meetings · ${r.pruned.bookings} bookings`);
+    for (const note of r.notes) console.log(dim(`  ${note}`));
     if (r.updated.length) console.log(`  Updated: ${r.updated.join(", ")}`);
     if (r.keptLocal.length) {
       console.log(yellow(`  Kept your local edits to ${r.keptLocal.join(", ")} (rerun with --overwrite to take 25Live's version)`));
@@ -470,7 +479,7 @@ const commands: Record<string, (args: string[], opts: Options) => Promise<void>>
     console.log(heading("Data sources"));
     const googleMode = integrationMode("GOOGLE_CALENDAR_MODE");
     const signedIn = fs.existsSync(tokenPath());
-    console.log(`  25Live           ${integrationMode("TWENTYFIVE_LIVE_MODE")}`);
+    console.log(`  25Live           ${twentyFiveLiveMode()}${twentyFiveLiveMode() === "file" ? dim(` (${process.env.TWENTYFIVE_LIVE_FILE})`) : ""}`);
     console.log(
       `  Google Calendar  ${googleMode}` +
         (googleMode === "live" ? ` · ${signedIn ? green("signed in") : red("not signed in")} · writes ${calendarWritesEnabled() ? yellow("ON") : "off"}` : ""),
@@ -596,6 +605,7 @@ async function main() {
       "dry-run": { type: "boolean" },
       "no-sync": { type: "boolean" },
       overwrite: { type: "boolean" },
+      prune: { type: "boolean" },
       yes: { type: "boolean", short: "y" },
       help: { type: "boolean", short: "h" },
     },

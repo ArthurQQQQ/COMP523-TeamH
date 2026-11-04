@@ -7,11 +7,16 @@ describe("parseCourseTitle", () => {
     expect(parseCourseTitle("COMP 537 - SN011 (Instructor B)")).toEqual({ code: "COMP 537", section: null, room: "SN011" });
     expect(parseCourseTitle("COMP 690.175 - FB007(Instructor D)")).toEqual({ code: "COMP 690", section: "175", room: "FB007" });
     expect(parseCourseTitle("COMP 89 - SN115 (Instructor E)")).toEqual({ code: "COMP 89", section: null, room: "SN115" });
+    expect(parseCourseTitle("COMP 590.080 SN011 (Instructor F)")).toEqual({ code: "COMP 590", section: "080", room: "SN011" });
+    expect(parseCourseTitle("COMP 631")).toEqual({ code: "COMP 631", section: null, room: null });
+    expect(parseCourseTitle("COMP 631-001 (Instructor G)")).toEqual({ code: "COMP 631", section: "001", room: null });
   });
 
   it("ignores events that aren't course sections", () => {
     expect(parseCourseTitle("COMP110 Weekly GTA/Instructor Meeting")).toBeNull();
     expect(parseCourseTitle("Faculty Meeting")).toBeNull();
+    expect(parseCourseTitle("COMP 283 Review session")).toBeNull();
+    expect(parseCourseTitle("COMP 301 - Tutorial A04")).toBeNull();
   });
 });
 

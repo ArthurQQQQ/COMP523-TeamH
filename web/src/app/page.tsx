@@ -101,7 +101,7 @@ export default async function Home() {
             ...(oneDay ? [] : [{ label: "Dates", value: `${day(r.startDate)} – ${day(r.endDate)}` }]),
             { label: "Room", value: `${r.room.name} (${r.room.capacity} seats)` },
             { label: "Booked by", value: r.organizer ?? r.createdBy ?? "—" },
-            { label: "Source", value: r.source === "LOCAL" ? "Booked in this app" : "Google Calendar" },
+            { label: "Source", value: r.source === "LOCAL" ? "Booked in this app" : r.source === "TWENTYFIVE_LIVE" ? "25Live" : "Google Calendar" },
             { label: "Last synced", value: synced(r.lastSyncedAt) },
           ],
           problems: problems(r.id),

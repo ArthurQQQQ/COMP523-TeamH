@@ -25,8 +25,25 @@ export interface TwentyFiveLiveReservation {
   end_date: string;
 }
 
+/** One date of a non-course booking (a meeting, workshop, exam…). */
+export interface TwentyFiveLiveEvent {
+  /** Stable per occurrence: the series, then "_YYYYMMDD". */
+  external_id: string;
+  space_id: number;
+  name: string;
+  description: string | null;
+  organization: string | null;
+  date: string;
+  start_time: string;
+  end_time: string;
+}
+
 export interface TwentyFiveLiveClient {
-  mode: "mock" | "live";
+  mode: "mock" | "live" | "file";
   listSpaces(): Promise<TwentyFiveLiveSpace[]>;
   listReservations(termCode?: string): Promise<TwentyFiveLiveReservation[]>;
+  /** Non-course bookings, when the source has them (the export file does; the mock doesn't). */
+  listEvents?(): Promise<TwentyFiveLiveEvent[]>;
+  /** Notes for the import report, such as rows that were left out. */
+  notes?(): Promise<string[]>;
 }

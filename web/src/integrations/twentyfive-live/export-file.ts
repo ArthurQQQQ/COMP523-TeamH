@@ -1,0 +1,262 @@
+// 25Live as a one-time export: the "Reservations by Date" report saved as CSV (one row per event per
+// date per room). ITS sends this file instead of API access; TWENTYFIVE_LIVE_MODE=file reads it.
+//
+// - Course sections ("COMP 110 001 7695 2269") are folded back into weekly meeting patterns.
+// - Combined sections that share a room and time all term ("ENGL 268 001 BG …" and "ENGL 268H 001 BG …")
+//   become one meeting, so they don't show up as a conflict with each other.
+// - Everything else (meetings, workshops, exams) becomes one booking per date.
+// - Rows with no location, or in rooms outside config/rooms.json, are left out and counted.
+import fs from "node:fs";
+import path from "node:path";
+import { normalizeRoomName } from "@/lib/scheduling";
+import type { TwentyFiveLiveClient, TwentyFiveLiveEvent, TwentyFiveLiveReservation, TwentyFiveLiveSpace } from "./types";
+
+/** Splits CSV text into rows, handling quoted fields, doubled quotes, and CRLF line ends. */
+export function parseCsv(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = "";
+  let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c === '"' && text[i + 1] === '"') {
+        field += '"';
+        i++;
+      } else if (c === '"') quoted = false;
+      else field += c;
+    } else if (c === '"') quoted = true;
+    else if (c === ",") {
+      row.push(field);
+      field = "";
+    } else if (c === "\n" || c === "\r") {
+      if (c === "\r" && text[i + 1] === "\n") i++;
+      row.push(field);
+      rows.push(row);
+      row = [];
+      field = "";
+    } else field += c;
+  }
+  if (field || row.length) rows.push([...row, field]);
+  return rows.filter((r) => r.some((f) => f.trim()));
+}
+
+const COLUMNS = {
+  name: "Event Name",
+  day: "Day",
+  setup: "Setup",
+  start: "Event Start",
+  end: "Event End",
+  takedown: "Takedown",
+  location: "Location",
+  expected: "Exp. Head Count",
+  registered: "Reg. Head Count",
+  title: "Event Title",
+  type: "Event Type",
+  organization: "Organization",
+} as const;
+
+type ExportRow = Record<keyof typeof COLUMNS, string>;
+
+/** "COMP 110 001 7695 2269", "ENGL 268H 001 BG 9429 2269": subject, catalog, section, combined tag, class number, term. */
+const SECTION = /^([A-Z]{2,5}) (\d{2,3}[A-Z]?) (\d{3})(?: ([A-Z]{2}))? (\d+) (\d{4})$/;
+const DAY_LETTERS = "MTWRFSU";
+
+export interface ExportData {
+  spaces: TwentyFiveLiveSpace[];
+  reservations: TwentyFiveLiveReservation[];
+  events: TwentyFiveLiveEvent[];
+  /** What was left out or merged, for the import report. */
+  notes: string[];
+}
+
+/** Reads the export. `rooms` are the room names we schedule (config/rooms.json). */
+export function readExport(csv: string, rooms: string[]): ExportData {
+  const [header, ...lines] = parseCsv(csv.replace(/^﻿/, ""));
+  const index = Object.fromEntries(Object.entries(COLUMNS).map(([key, column]) => [key, header.indexOf(column)])) as Record<keyof typeof COLUMNS, number>;
+  const missing = Object.entries(index).filter(([, i]) => i < 0).map(([key]) => COLUMNS[key as keyof typeof COLUMNS]);
+  if (missing.length) throw new Error(`The 25Live export is missing columns: ${missing.join(", ")}.`);
+  const rows: ExportRow[] = lines.map((cells) => Object.fromEntries(Object.entries(index).map(([key, i]) => [key, (cells[i] ?? "").trim()])) as ExportRow);
+
+  const known = new Set(rooms.map(normalizeRoomName));
+  const spaceIds = new Map<string, number>();
+  const outside = new Map<string, number>();
+  let noLocation = 0;
+  const courseGroups = new Map<string, { row: ExportRow; room: string; dates: Set<string> }>();
+  const events = new Map<string, TwentyFiveLiveEvent>();
+
+  for (const row of rows) {
+    if (!row.location) {
+      noLocation++;
+      continue;
+    }
+    // "SN-FB009", "SN-SN014": building prefix, then the room.
+    const room = normalizeRoomName(row.location.replace(/^[A-Z]+-/, ""));
+    if (!known.has(room)) {
+      outside.set(row.location, (outside.get(row.location) ?? 0) + 1);
+      continue;
+    }
+    if (!spaceIds.has(room)) spaceIds.set(room, spaceIds.size + 1);
+    const date = isoDate(row.day);
+
+    if (SECTION.test(row.name)) {
+      const key = [row.name, room, row.start, row.end].join("|");
+      const group = courseGroups.get(key) ?? { row, room, dates: new Set<string>() };
+      group.dates.add(date);
+      courseGroups.set(key, group);
+      continue;
+    }
+
+    // The room is held from setup to takedown; usually the same as the event itself.
+    const start = row.setup || row.start;
+    const end = row.takedown || row.end;
+    // Finals of combined sections ("EXAM: ENGL 268 001 BG …" and "EXAM: ENGL 268H 001 BG …") are one exam.
+    const exam = /^EXAM: (.+)$/.exec(row.name);
+    const combinedExam = exam && SECTION.exec(exam[1])?.[4];
+    if (combinedExam) {
+      const twin = [...events.values()].find(
+        (e) => e.name.startsWith("EXAM: ") && e.space_id === spaceIds.get(room) && e.date === date && e.start_time === to24h(start) && e.end_time === to24h(end),
+      );
+      if (twin) {
+        twin.name += ` / ${shortSection(exam[1])}`;
+        continue;
+      }
+    }
+    const name = combinedExam ? `EXAM: ${shortSection(exam[1])}` : row.name;
+    const series = [slug(row.name), room, to24h(start).replace(":", "")].join(":");
+    const externalId = `25live:${series}_${date.replaceAll("-", "")}`;
+    const details = [
+      row.title && row.title !== row.name ? row.title : null,
+      row.type || null,
+      row.expected ? `Expected ${row.expected} people` : null,
+      start !== row.start || end !== row.end ? `Event ${row.start}–${row.end}, room held ${start}–${end}` : null,
+    ].filter(Boolean);
+    events.set(externalId, {
+      external_id: externalId,
+      space_id: spaceIds.get(room)!,
+      name,
+      description: details.length ? details.join(" · ") : null,
+      organization: row.organization || null,
+      date,
+      start_time: to24h(start),
+      end_time: to24h(end),
+    });
+  }
+
+  // Combined sections: same room, same times, same dates, and both tagged as combined.
+  const merged = new Map<string, { row: ExportRow; room: string; dates: string[]; partners: ExportRow[] }>();
+  const reservationsOut: TwentyFiveLiveReservation[] = [];
+  const mergeNotes: string[] = [];
+  for (const { row, room, dates } of courseGroups.values()) {
+    const sorted = [...dates].sort();
+    const tagged = SECTION.exec(row.name)![4];
+    const key = tagged ? [room, row.start, row.end, sorted.join()].join("|") : `solo|${row.name}|${room}|${row.start}`;
+    const existing = merged.get(key);
+    if (existing) existing.partners.push(row);
+    else merged.set(key, { row, room, dates: sorted, partners: [] });
+  }
+  for (const { row, room, dates, partners } of merged.values()) {
+    const [, subject, catalog, section, , classNumber, term] = SECTION.exec(row.name)!;
+    const days = [...new Set(dates.map((d) => DAY_LETTERS[(new Date(`${d}T00:00:00Z`).getUTCDay() + 6) % 7]))]
+      .sort((a, b) => DAY_LETTERS.indexOf(a) - DAY_LETTERS.indexOf(b))
+      .join("");
+    const others = partners.map((p) => SECTION.exec(p.name)!).map((m) => `${m[1]} ${m[2]}.${m[3]}`);
+    if (others.length) mergeNotes.push(`${subject} ${catalog}.${section} with ${others.join(", ")} in ${room}`);
+    // Combined sections each carry the shared total, so take the largest rather than adding them up.
+    const headCount = Math.max(...[row, ...partners].map((r) => Number(r.expected) || Number(r.registered) || 0));
+    reservationsOut.push({
+      reservation_id: `25live:${classNumber}:${room}:${to24h(row.start).replace(":", "")}`,
+      event_name: row.name,
+      term_code: termName(term),
+      subject,
+      catalog_number: catalog,
+      section,
+      title: titleCase(row.title) + (others.length ? ` (combined with ${others.join(", ")})` : ""),
+      expected_head_count: headCount,
+      space_id: spaceIds.get(room)!,
+      meeting_pattern: { days, start_time: to24h(row.start), end_time: to24h(row.end) },
+      start_date: dates[0],
+      end_date: dates[dates.length - 1],
+    });
+  }
+
+  const notes = [
+    `${noLocation} rows had no location (mostly independent study like COMP 991) and were left out.`,
+    ...(outside.size
+      ? [`${[...outside.values()].reduce((a, b) => a + b, 0)} rows were in rooms we don't schedule and were left out: ${[...outside.entries()].sort((a, b) => b[1] - a[1]).map(([l, n]) => `${l} (${n})`).join(", ")}.`]
+      : []),
+    ...(mergeNotes.length ? [`Combined sections treated as one meeting: ${mergeNotes.join("; ")}.`] : []),
+  ];
+
+  return {
+    spaces: [...spaceIds].map(([name, id]) => ({ space_id: id, space_name: name, max_capacity: 0 })),
+    reservations: reservationsOut,
+    events: [...events.values()],
+    notes,
+  };
+}
+
+/** Serves an export file through the same client interface as the mock and (future) API. */
+export function exportFileClient(file: string, rooms: string[]): TwentyFiveLiveClient {
+  let data: ExportData | null = null;
+  const load = () => (data ??= readExport(fs.readFileSync(path.resolve(file), "utf8"), rooms));
+  return {
+    mode: "file",
+    async listSpaces() {
+      return load().spaces;
+    },
+    async listReservations(termCode) {
+      const all = load().reservations;
+      return termCode ? all.filter((r) => r.term_code === termCode) : all;
+    },
+    async listEvents() {
+      return load().events;
+    },
+    async notes() {
+      return load().notes;
+    },
+  };
+}
+
+/** "8/17/2026" -> "2026-08-17" */
+function isoDate(day: string): string {
+  const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(day);
+  if (!m) throw new Error(`Can't read date "${day}" in the 25Live export.`);
+  return `${m[3]}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}`;
+}
+
+/** "9:05 AM" -> "09:05", "3:30 PM" -> "15:30" */
+function to24h(time: string): string {
+  const m = /^(\d{1,2}):(\d{2})\s*(AM|PM)$/i.exec(time);
+  if (!m) throw new Error(`Can't read time "${time}" in the 25Live export.`);
+  const hour = (Number(m[1]) % 12) + (m[3].toUpperCase() === "PM" ? 12 : 0);
+  return `${String(hour).padStart(2, "0")}:${m[2]}`;
+}
+
+/** UNC term codes: "2269" is Fall 2026 (2 + year + term digit). Other terms keep their code for now. */
+function termName(code: string): string {
+  const m = /^2(\d{2})9$/.exec(code);
+  return m ? `20${m[1]}FA` : code;
+}
+
+/** 25Live titles are upper case: "READING AND RESEARCH" -> "Reading and Research". */
+function titleCase(title: string): string {
+  if (title !== title.toUpperCase()) return title;
+  const small = new Set(["and", "of", "in", "the", "for", "to", "a", "an", "on", "with"]);
+  return title
+    .toLowerCase()
+    .split(" ")
+    .map((w, i) => (i > 0 && small.has(w) ? w : w.charAt(0).toUpperCase() + w.slice(1)))
+    .join(" ")
+    .replace(/\b(Ii|Iii|Iv)\b/g, (s) => s.toUpperCase());
+}
+
+/** "ENGL 268H 001 BG 9429 2269" -> "ENGL 268H.001" */
+function shortSection(name: string): string {
+  const m = SECTION.exec(name);
+  return m ? `${m[1]} ${m[2]}.${m[3]}` : name;
+}
+
+function slug(text: string): string {
+  return text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+}
