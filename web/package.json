@@ -4,11 +4,13 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "dev:demo": "GOOGLE_CALENDAR_MODE=mock TWENTYFIVE_LIVE_MODE=mock TWENTYFIVE_LIVE_FIXTURE=demo SHEETS_MODE=off DATABASE_URL=\"postgresql://comp523:comp523@localhost:5432/scheduling_demo?schema=public\" next dev",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:e2e": "playwright test",
     "db:up": "docker compose up -d",
     "db:migrate": "prisma migrate dev",
     "db:seed": "prisma db seed",
@@ -28,6 +30,7 @@
     "zod": "^4.6.5"
   },
   "devDependencies": {
+    "@playwright/test": "^1.64.1",
     "@tailwindcss/postcss": "^4",
     "@types/node": "^20",
     "@types/react": "^19",
