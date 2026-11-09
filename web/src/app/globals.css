@@ -28,6 +28,19 @@ table td {
   padding: 0.5rem 0.75rem 0.5rem 0;
 }
 
+html { scroll-behavior: smooth; }
+button, summary, a, input, textarea, select { -webkit-tap-highlight-color: transparent; }
+button:not(:disabled), summary { cursor: pointer; }
+:focus-visible { outline: 2px solid #1876ad; outline-offset: 3px; }
+input, textarea, select { accent-color: #1876ad; }
+.workbench-calendar .fc { font-size: 11px; }
+.workbench-calendar .fc-toolbar-title { font-size: 1rem !important; font-weight: 600; color: #1e3348; }
+.workbench-calendar .fc-button { border-radius: 6px !important; font-size: 11px !important; }
+.workbench-calendar .fc-button-primary { background-color: #1b6d9f !important; border-color: #1b6d9f !important; }
+.workbench-calendar .fc-col-header-cell { background: #f8fafc; font-weight: 500; color: #64748b; }
+.workbench-calendar .fc-scrollgrid { border-radius: 8px; overflow: hidden; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+
 /* Week calendar: a booking with a problem keeps its source color, plus an outline and a small badge. */
 .event-conflict,
 .event-capacity {

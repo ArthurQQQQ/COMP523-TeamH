@@ -4,6 +4,18 @@ A web app for the UNC Computer Science department to view course/classroom sched
 catch room conflicts and capacity problems, and keep the department Google Calendar in sync with
 classroom assignments. Requirements: [docs/D1-specifications.md](docs/D1-specifications.md).
 
+## Agent workbench development copy
+
+This independent branch extends team main `f7b04ef` (2026-11-04) with a responsive calendar workspace,
+semester CSV planning, draft recovery, CSV/JSON review exports, and a read-only scheduling assistant.
+The original team workspace is preserved. See [the workbench guide](docs/agent-workbench.md) and
+[Agent configuration and limits](docs/agent-backend.md).
+
+The assistant can use the deterministic planning tool without a model. OpenRouter is optional and
+requires explicit enablement, key, model and approved usage. All proposals remain drafts: source
+coverage is unknown, and real-time 25Live access is still unimplemented. No production access or
+successful live model call is implied by this branch.
+
 ## Stack
 
 | Layer | Choice |
@@ -236,8 +248,9 @@ web/
 | NFR-4 | `Meeting.source` (LOCAL / TWENTYFIVE_LIVE / GOOGLE_CALENDAR) |
 | NFR-6, I-5 | `auth.ts` + `ADMIN_EMAILS` |
 
-**Not started yet:** web UI for availability, editing, and filtering (FR-2, I-6, FR-12); the real 25Live
-client; writing changes back to 25Live.
+**Still external/unimplemented:** the real-time 25Live client and writing changes back to 25Live.
+Room search, editing, filtering and conflict dialogs are implemented in the current UI. Semester
+planning adds read-only batch proposals; it does not move existing courses or create bookings.
 
 ## Workflow
 

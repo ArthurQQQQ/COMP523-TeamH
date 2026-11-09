@@ -59,6 +59,7 @@ describe("formatMinute", () => {
     expect(formatMinute(545)).toBe("9:05 AM");
     expect(formatMinute(720)).toBe("12:00 PM");
     expect(formatMinute(0)).toBe("12:00 AM");
+    expect(formatMinute(1440)).toBe("12:00 AM");
   });
 });
 

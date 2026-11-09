@@ -1,5 +1,7 @@
 import { defineConfig, devices } from '@playwright/test';
 
+const externalServer = process.env.COMP523_E2E_BASE_URL;
+
 /**
  * End-to-end tests for the scheduling app (tech talk demo).
  * The app runs on dummy data only: `npm run dev:demo` uses the scheduling_demo database,
@@ -8,13 +10,14 @@ import { defineConfig, devices } from '@playwright/test';
  */
 export default defineConfig({
   testDir: './e2e',
-  fullyParallel: true,
+  fullyParallel: false,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
-  workers: process.env.CI ? 1 : undefined,
+  workers: 1,
+  globalSetup: './e2e/global-setup.ts',
   reporter: 'html',
   use: {
-    baseURL: 'http://localhost:3000',
+    baseURL: externalServer ?? 'http://127.0.0.1:3000',
     trace: 'retain-on-failure',
   },
   projects: [
@@ -23,9 +26,9 @@ export default defineConfig({
     // The WebKit build for macOS 14 crashes on launch on 14.1, so it runs on CI (Linux) only.
     ...(process.env.CI ? [{ name: 'webkit', use: { ...devices['Desktop Safari'] } }] : []),
   ],
-  webServer: {
+  webServer: externalServer ? undefined : {
     command: 'npm run dev:demo',
-    url: 'http://localhost:3000',
-    reuseExistingServer: !process.env.CI,
+    url: 'http://127.0.0.1:3000',
+    reuseExistingServer: false,
   },
 });

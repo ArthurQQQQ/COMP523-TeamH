@@ -73,7 +73,7 @@ function sharedDays(a: MeetingSlot, b: MeetingSlot): Weekday[] {
 
 /** 545 -> "9:05 AM" */
 export function formatMinute(minute: number): string {
-  const h = Math.floor(minute / 60);
+  const h = Math.floor(minute / 60) % 24;
   const m = minute % 60;
   const suffix = h >= 12 ? "PM" : "AM";
   return `${((h + 11) % 12) + 1}:${m.toString().padStart(2, "0")} ${suffix}`;

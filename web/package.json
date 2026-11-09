@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "dev:demo": "GOOGLE_CALENDAR_MODE=mock TWENTYFIVE_LIVE_MODE=mock TWENTYFIVE_LIVE_FIXTURE=demo SHEETS_MODE=off DATABASE_URL=\"postgresql://comp523:comp523@localhost:5432/scheduling_demo?schema=public\" next dev",
+    "dev:demo": "node scripts/dev-demo.mjs",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
@@ -22,12 +22,12 @@
     "@fullcalendar/react": "^7.1.0",
     "@prisma/client": "^6.19.3",
     "googleapis": "^182.0.0",
-    "next": "16.3.6",
+    "next": "16.4.5",
     "next-auth": "^5.0.0-beta.32",
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "temporal-polyfill": "^1.0.5",
-    "zod": "^4.6.5"
+    "zod": "4.6.6"
   },
   "devDependencies": {
     "@playwright/test": "^1.64.1",
@@ -36,7 +36,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
-    "eslint-config-next": "16.3.6",
+    "eslint-config-next": "16.4.5",
     "prisma": "^6.19.3",
     "tailwindcss": "^4",
     "tsx": "^4.23.15",

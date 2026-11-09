@@ -1,6 +1,10 @@
 import { auth, devAdmin, isAdmin, signIn, signOut } from "@/auth";
 import type { CalendarItem } from "@/components/ScheduleCalendar";
 import ScheduleExplorer from "@/components/ScheduleExplorer";
+import SemesterPlanner from "@/components/SemesterPlanner";
+import AgentAssistant from "@/components/AgentAssistant";
+import { twentyFiveLiveMode } from "@/integrations/twentyfive-live";
+import { integrationMode } from "@/integrations/types";
 import { getSchedule } from "@/lib/schedule-data";
 import { seriesId } from "@/lib/sheet-rows";
 import { formatDays, formatMinute, formatTimeRange } from "@/lib/scheduling";
@@ -121,16 +125,20 @@ export default async function Home() {
   ];
 
   return (
-    <main className="mx-auto w-full max-w-6xl space-y-8 px-4 py-8">
-      <header className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold">UNC CS Classroom Scheduling</h1>
-          <p className="text-sm text-zinc-500">
-            Last synced — 25Live: {lastSynced("TWENTYFIVE_LIVE")} · Google Calendar: {lastSynced("GOOGLE_CALENDAR")}
-          </p>
-        </div>
+    <main className="min-h-screen bg-[#f5f7fa]">
+      <header className="border-b border-slate-200 bg-white">
+        <div className="mx-auto flex max-w-[1680px] flex-wrap items-center justify-between gap-4 px-5 py-4 sm:px-8">
+          <a href="#workspace" className="flex items-center gap-3 text-slate-950">
+            <span className="grid h-10 w-10 place-items-center rounded-xl bg-[#132e47] text-white" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" className="h-6 w-6"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 11h18m-13 5 3 3 5-5"/></svg>
+            </span>
+            <span><span className="block text-base font-bold tracking-tight">Schedule<span className="text-[#2978ad]">Sync</span></span><span className="block text-[10px] font-semibold uppercase tracking-[0.15em] text-slate-500">UNC Computer Science</span></span>
+          </a>
+          <nav aria-label="Workspace navigation" className="hidden items-center gap-7 text-xs font-medium text-slate-500 md:flex">
+            <a href="#workspace" className="text-[#176b9e]">Overview</a><a href="#schedule">Room schedule</a><a href="#semester-planning">Semester planning</a><a href="#courses">Course list</a>
+          </nav>
         {dev ? (
-          <span className="rounded bg-amber-100 px-2 py-1 text-xs text-amber-900">Dev admin: {dev}</span>
+          <span className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] font-medium text-amber-900">Demo admin · {dev}</span>
         ) : session?.user ? (
           <form action={async () => { "use server"; await signOut(); }}>
             <span className="mr-3 text-sm">
@@ -143,9 +151,40 @@ export default async function Home() {
             <button className="rounded bg-[#4b9cd3] px-3 py-1 text-sm text-white">Sign in with Google</button>
           </form>
         )}
+        </div>
       </header>
 
-      <section>
+      <div id="workspace" className="mx-auto max-w-[1680px] px-5 py-7 sm:px-8 sm:py-9">
+        <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <p className="mb-2 text-[10px] font-semibold uppercase tracking-[0.18em] text-[#337fab]">Room &amp; course management</p>
+            <h1 className="text-2xl font-semibold tracking-tight text-[#152c42] sm:text-3xl">Your scheduling workspace</h1>
+            <p className="mt-2 text-sm text-slate-500">See the schedule. Resolve conflicts. Plan the semester ahead.</p>
+          </div>
+          <a href="#semester-planning" className="inline-flex items-center gap-2 rounded-lg bg-[#1876ad] px-4 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-[#125f8d]">Plan a semester <span aria-hidden="true">↗</span></a>
+        </div>
+
+        <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {[
+            { label: "Rooms in workspace", value: rooms.length, note: "From loaded source data", color: "text-[#176b9e]" },
+            { label: "Course meetings", value: meetings.length, note: "Recurring course patterns", color: "text-slate-800" },
+            { label: "Conflict groups", value: conflictGroups.length, note: "Overlaps to review", color: conflictGroups.length ? "text-rose-600" : "text-slate-800" },
+            { label: "Unassigned meetings", value: meetings.filter((meeting) => !meeting.roomId).length, note: `${capacityIssues.length} capacity issues also flagged`, color: "text-amber-700" },
+          ].map((metric) => <div key={metric.label} className="rounded-xl border border-slate-200 bg-white px-4 py-4 sm:px-5"><p className="text-[11px] font-medium text-slate-500">{metric.label}</p><p className={`mt-2 text-3xl font-semibold tracking-tight ${metric.color}`}>{metric.value}</p><p className="mt-2 text-[10px] text-slate-400">{metric.note}</p></div>)}
+        </div>
+
+        <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_360px] 2xl:grid-cols-[minmax(0,1fr)_390px]">
+          <div className="min-w-0 space-y-5">
+            <section aria-label="Data sources" className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-[11px] text-slate-500">
+              <span className="font-semibold text-slate-700">Data sources</span>
+              <span><span className="mr-1.5 inline-block h-1.5 w-1.5 rounded-full bg-[#4b9cd3]"/>25Live · <strong className="font-medium text-slate-700">{twentyFiveLiveMode() === "file" ? "ITS export snapshot" : twentyFiveLiveMode() === "live" ? "Live adapter unavailable" : twentyFiveLiveMode()}</strong></span>
+              <span><span className="mr-1.5 inline-block h-1.5 w-1.5 rounded-full bg-slate-400"/>Google Calendar · <strong className="font-medium text-slate-700">{integrationMode("GOOGLE_CALENDAR_MODE")}</strong></span>
+              <span className="rounded-full bg-amber-50 px-2 py-1 text-[10px] font-medium text-amber-800">Full-semester coverage unverified</span>
+              <p className="w-full text-[10px] text-slate-400">Last recorded sync — 25Live: {lastSynced("TWENTYFIVE_LIVE")} · Google: {lastSynced("GOOGLE_CALENDAR")} · Sync times do not confirm current availability.</p>
+            </section>
+
+      <section id="schedule" aria-labelledby="schedule-heading" className="workbench-calendar scroll-mt-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
+        <div className="mb-5 flex items-center justify-between gap-3"><div><h2 id="schedule-heading" className="text-base font-semibold tracking-tight text-slate-900">Room schedule</h2><p className="mt-1 text-xs text-slate-500">Explore rooms, course meetings and bookings.</p></div><span className="rounded-md bg-slate-50 px-2 py-1 text-[10px] text-slate-500">America/New_York</span></div>
         <ScheduleExplorer
           canEdit={canEdit}
           conflictGroups={conflictGroups}
@@ -156,7 +195,9 @@ export default async function Home() {
         />
       </section>
 
-      {meetings.length > 0 && <section className="overflow-x-auto">
+      <div id="semester-planning" className="scroll-mt-5"><SemesterPlanner canEdit={canEdit} /></div>
+
+      {meetings.length > 0 && <details id="courses" className="scroll-mt-5 rounded-2xl border border-slate-200 bg-white p-5"><summary className="cursor-pointer text-sm font-semibold text-slate-800">Course list <span className="ml-2 font-normal text-slate-400">{meetings.length} meetings</span></summary><div className="mt-4 overflow-x-auto">
         <table className="w-full text-left text-sm">
           <thead className="border-b text-zinc-500">
             <tr>
@@ -183,7 +224,12 @@ export default async function Home() {
             ))}
           </tbody>
         </table>
-      </section>}
+      </div></details>}
+          </div>
+          <aside aria-label="Agent workspace" className="min-w-0 xl:sticky xl:top-5"><AgentAssistant canEdit={canEdit} /></aside>
+        </div>
+        <footer className="mt-7 flex flex-wrap justify-between gap-2 border-t border-slate-200 pt-4 text-[10px] text-slate-400"><span>ScheduleSync · COMP 523 Team H</span><span>Planning drafts require departmental review.</span></footer>
+      </div>
     </main>
   );
 }
