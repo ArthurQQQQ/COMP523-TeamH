@@ -8,6 +8,7 @@ import "@fullcalendar/react/skeleton.css";
 import "@fullcalendar/react/themes/classic/theme.css";
 import "@fullcalendar/react/themes/classic/palette.css";
 import { useState, useSyncExternalStore } from "react";
+import { noopSubscribe } from "@/lib/client-ready";
 import DetailDialog from "./DetailDialog";
 import { Legend, sourceColor } from "./event-style";
 
@@ -101,5 +102,3 @@ export default function ScheduleCalendar({ items, initialDate }: { items: Calend
     </>
   );
 }
-
-export const noopSubscribe = () => () => {};

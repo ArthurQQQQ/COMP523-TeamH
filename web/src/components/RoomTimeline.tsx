@@ -5,7 +5,8 @@ import { buildingName, OPEN_HOURS } from "@/lib/room-search";
 import { formatTimeRange, WEEKDAYS, type Weekday } from "@/lib/scheduling";
 import DetailDialog from "./DetailDialog";
 import { Legend, ProblemBadge, sourceColor } from "./event-style";
-import { noopSubscribe, type CalendarItem } from "./ScheduleCalendar";
+import { noopSubscribe } from "@/lib/client-ready";
+import type { CalendarItem } from "./ScheduleCalendar";
 
 export interface TimelineRoom {
   name: string;
@@ -67,9 +68,9 @@ export default function RoomTimeline({
   const pct = (minute: number) => `${((Math.min(Math.max(minute, OPEN_HOURS.start), OPEN_HOURS.end) - OPEN_HOURS.start) / SPAN) * 100}%`;
 
   return (
-    <div className="space-y-3">
+    <div className="room-timeline space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h3 className="text-xl font-semibold">{longDate(date)}</h3>
+        <h3 className="timeline-date">{longDate(date)}</h3>
         {!fixedDate && (
           <div className="flex items-center gap-2 text-sm">
             <button
@@ -89,11 +90,12 @@ export default function RoomTimeline({
         )}
       </div>
 
-      <div className="overflow-x-auto rounded-lg border border-zinc-200 bg-white">
+      <p className="timeline-scroll-hint">Scroll across to explore the day. Room names stay in view.</p>
+      <div className="timeline-scroll" role="region" aria-label="Room timeline" tabIndex={0}>
         <div className="min-w-[760px]">
           {/* Hour scale */}
-          <div className="grid grid-cols-[9.5rem_1fr] border-b border-zinc-200 text-xs text-zinc-500">
-            <div className="px-3 py-2">Room</div>
+          <div className="timeline-layout grid grid-cols-[9.5rem_1fr] border-b border-zinc-200 text-xs text-zinc-500">
+            <div className="timeline-room-heading px-3 py-2">Room</div>
             <div className="relative h-8">
               {HOURS.map((h) => (
                 <span
@@ -109,24 +111,24 @@ export default function RoomTimeline({
 
           {groups.map((group) => (
             <div key={group.label}>
-              <div className="border-b border-zinc-200 bg-zinc-50 px-3 py-1 text-xs font-medium uppercase tracking-wide text-zinc-500">
+              <div className="timeline-group-label">
                 {group.label}
               </div>
               {group.rooms.map((room) => {
                 const lanes = assignLanes(byRoom.get(room.name) ?? []);
                 const laneCount = Math.max(1, ...lanes.map((l) => l.lane + 1));
                 return (
-                  <div key={room.name} className="grid grid-cols-[9.5rem_1fr] border-b border-zinc-100 last:border-b-0">
+                  <div key={room.name} className="timeline-layout grid grid-cols-[9.5rem_1fr] border-b border-zinc-100 last:border-b-0">
                     <button
                       type="button"
                       onClick={() => onSelectRoom(room.name)}
-                      className="flex items-baseline justify-between gap-2 px-3 py-2 text-left hover:bg-sky-50"
+                      className="timeline-room-name"
                       title={`Show ${room.name}'s week`}
                     >
                       <span className="font-medium text-zinc-900 underline-offset-2 hover:underline">{room.name}</span>
                       <span className="text-xs tabular-nums text-zinc-500">{room.capacity} seats</span>
                     </button>
-                    <div className="relative" style={{ height: laneCount * LANE_HEIGHT + 10 }}>
+                    <div className="relative" style={{ height: Math.max(45, laneCount * LANE_HEIGHT + 10) }}>
                       {HOURS.map((h) => (
                         <div key={h} className="absolute inset-y-0 border-l border-zinc-100" style={{ left: pct(h) }} />
                       ))}
@@ -145,6 +147,7 @@ export default function RoomTimeline({
                           type="button"
                           onClick={() => setSelectedId(item.id)}
                           title={`${item.label} · ${formatTimeRange(item.startMinute, item.endMinute)}`}
+                          aria-label={`${item.label}, ${room.name}, ${longDate(date)}, ${formatTimeRange(item.startMinute, item.endMinute)}${item.problem ? `, ${item.problem === "conflict" ? "room conflict" : "room too small"}` : ""}`}
                           className={`absolute overflow-hidden whitespace-nowrap rounded px-1.5 text-left text-xs leading-[22px] text-white shadow-sm hover:brightness-110 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
                             item.problem === "conflict" ? "pr-5 ring-2 ring-red-600 ring-offset-1" : item.problem === "capacity" ? "pr-5 ring-2 ring-amber-500 ring-offset-1" : ""
                           }`}

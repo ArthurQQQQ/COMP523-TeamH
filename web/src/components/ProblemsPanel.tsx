@@ -24,30 +24,25 @@ export default function ProblemsPanel({
 }) {
   if (!conflicts.length && !capacityIssues.length) return null;
   return (
-    <section className="space-y-2 rounded border border-red-300 bg-red-50 p-4 text-sm text-red-900">
-      <h2 className="font-semibold">
-        Problems ({conflicts.length + capacityIssues.length})
-      </h2>
-      <ul className="space-y-1.5">
+    <details className="problems-panel">
+      <summary><span className="issue-summary-label"><span className="issue-symbol" aria-hidden="true">!</span>{conflicts.length + capacityIssues.length} issues need review</span><span className="issue-summary-action">Review issues</span></summary>
+      <ul>
         {conflicts.map((g) => (
           <li key={g.key} className="flex flex-wrap items-center justify-between gap-2">
-            <span>
-              {g.duplicate ? `Booked twice in ${g.roomName}: ${g.label}` : `Room conflict in ${g.roomName}: ${g.label} and ${g.otherLabel}`} · {g.days.join(", ")} {g.time}
-              {g.dates.length > 0 && ` · ${g.dates.length === 1 ? g.dates[0].toISOString().slice(0, 10) : `${g.dates.length} dates`}`}
-            </span>
+            <span><strong>{g.duplicate ? `${g.label} is booked twice` : `${g.label} overlaps ${g.otherLabel}`}</strong>{g.roomName}, {g.days.join(", ")} {g.time}{g.dates.length > 0 && `, ${g.dates.length === 1 ? g.dates[0].toISOString().slice(0, 10) : `${g.dates.length} dates`}`}</span>
             {canEdit && (
-              <button type="button" onClick={() => onResolve(g)} className="rounded border border-red-400 bg-white px-2 py-0.5 text-xs font-medium hover:bg-red-100">
-                Resolve…
+              <button type="button" onClick={() => onResolve(g)} aria-label={`Resolve ${g.label} conflict in ${g.roomName}`} className="ui-button">
+                Resolve
               </button>
             )}
           </li>
         ))}
         {capacityIssues.map((c) => (
           <li key={c.meetingId}>
-            {c.label} expects {c.expectedEnrollment} students but {c.roomName} seats {c.capacity}
+            <span><strong>{c.label} needs a larger room</strong>{c.expectedEnrollment} students; {c.roomName} has {c.capacity} seats.</span>
           </li>
         ))}
       </ul>
-    </section>
+    </details>
   );
 }

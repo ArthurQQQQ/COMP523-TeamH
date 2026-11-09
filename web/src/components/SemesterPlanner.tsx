@@ -9,6 +9,7 @@ import { downloadReview } from "@/lib/planning-export";
 const MAX_CSV_BYTES = 100_000;
 const DRAFT_KEY = "comp523.semester-planner.csv.v1";
 const DRAFT_CHANGED = "comp523-semester-planner-draft-changed";
+const focusStyle = "focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#247da5]";
 const EXAMPLE_CSV = [
   "id,title,enrollment,days,start,end,startDate,endDate,preferredBuilding",
   "DEMO-101,Fictional seminar,24,MWF,09:00,09:50,2027-01-11,2027-04-30,FB",
@@ -79,6 +80,7 @@ function showTimestamp(value: string | null): string {
 
 export default function SemesterPlanner({ canEdit }: { canEdit: boolean }) {
   const [csv, setCsv] = useState("");
+  const [undoDraft, setUndoDraft] = useState<{ csv: string; message: string } | null>(null);
   const [result, setResult] = useState<SemesterPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [storageError, setStorageError] = useState<string | null>(null);
@@ -120,6 +122,12 @@ export default function SemesterPlanner({ canEdit }: { canEdit: boolean }) {
     }
   };
 
+  const replaceCsv = (next: string) => {
+    const previous = csv.trim() ? csv : savedDraft?.csv ?? "";
+    setUndoDraft(previous.trim() && previous !== next ? { csv: previous, message: "Course requests replaced." } : null);
+    updateCsv(next);
+  };
+
   const uploadCsv = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.currentTarget.files?.[0];
     event.currentTarget.value = "";
@@ -133,7 +141,7 @@ export default function SemesterPlanner({ canEdit }: { canEdit: boolean }) {
     try {
       const text = await file.text();
       if (revision.current !== startedAt) return;
-      updateCsv(text);
+      replaceCsv(text);
     } catch {
       if (revision.current === startedAt) setError("The file could not be read. Try pasting the CSV text instead.");
     }
@@ -180,133 +188,152 @@ export default function SemesterPlanner({ canEdit }: { canEdit: boolean }) {
   };
 
   return (
-    <section aria-labelledby="semester-planner-heading" className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="semester-planner-heading" className="text-lg font-semibold tracking-tight text-slate-900">Semester planning assistant</h2>
-        <span className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-600">Read-only planning</span>
-      </div>
-      <p className="mt-1 text-sm text-slate-600">
-        Propose rooms for a batch of courses against the loaded schedule. Generating a draft does not save assignments or change any calendar.
-      </p>
+    <section aria-labelledby="semester-planner-heading" className="view-panel min-w-0 overflow-hidden">
+      <header className="border-b border-[#dfe7eb] px-5 py-5 sm:px-6">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 id="semester-planner-heading" className="text-base font-semibold text-[#182c35]">Course requests</h2>
+          <span className="rounded-md bg-[#edf6fb] px-2 py-1 text-xs font-medium text-[#247da5]">Read-only planning</span>
+        </div>
+        <p className="mt-2 max-w-2xl text-sm leading-6 text-[#617583]">Import a batch of courses to prepare room proposals. You can review and export the draft before taking any booking action.</p>
+      </header>
 
       {!canEdit ? (
-        <p className="mt-4 rounded-md bg-slate-50 p-3 text-sm text-slate-700">
+        <p className="px-5 py-6 text-sm leading-6 text-[#617583] sm:px-6">
           Sign in with an authorized admin account to upload courses and generate a planning draft.
         </p>
       ) : (
         <>
-          <form className="mt-4 space-y-3" onSubmit={(event) => { event.preventDefault(); void generate(); }}>
+          <form className="space-y-4 p-5 sm:p-6" onSubmit={(event) => { event.preventDefault(); void generate(); }}>
             <div>
-              <label htmlFor="semester-planner-csv" className="block text-sm font-medium text-slate-800">Course CSV</label>
-              <p id="semester-planner-csv-help" className="mt-1 text-xs text-slate-600">
-                Columns: id, title, enrollment, days, start, end, startDate, endDate, and optional preferredBuilding.
-                Use MWF or TR, 24-hour HH:mm times, and YYYY-MM-DD dates in the loaded schedule&apos;s time zone. Maximum 100 KB.
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <label htmlFor="semester-planner-csv" className="text-sm font-medium text-[#182c35]">Course CSV</label>
+                <div className="flex flex-wrap gap-2">
+                  <label className="ui-button cursor-pointer text-xs focus-within:outline-2 focus-within:outline-offset-4 focus-within:outline-[#247da5]">
+                    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" className="h-4 w-4" aria-hidden="true"><path d="M10 13V3m0 0L6 7m4-4 4 4M4 12v4a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-4" strokeLinecap="round" strokeLinejoin="round" /></svg>
+                    Upload CSV
+                    <input type="file" name="courseCsvUpload" accept=".csv,text/csv,text/plain" onChange={(event) => { void uploadCsv(event); }} className="sr-only" />
+                  </label>
+                  <button type="button" onClick={() => replaceCsv(EXAMPLE_CSV)} className="ui-button text-xs">Load fictional example</button>
+                </div>
+              </div>
+              <p id="semester-planner-csv-help" className="mt-3 text-xs leading-5 text-[#617583]">Paste a header row and course requests, or upload a file up to 100 KB.</p>
               <textarea
                 id="semester-planner-csv"
+                name="courseCsv"
+                autoComplete="off"
                 aria-describedby="semester-planner-csv-help"
                 value={csv}
-                onChange={(event) => updateCsv(event.target.value)}
-                rows={6}
+                onChange={(event) => { setUndoDraft(null); updateCsv(event.target.value); }}
+                rows={7}
                 spellCheck={false}
-                placeholder="Paste a CSV with a header row, or load the fictional example below."
-                className="mt-2 w-full rounded-md border border-slate-300 p-3 font-mono text-xs text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
+                placeholder="id,title,enrollment,days,start,end,startDate,endDate,preferredBuilding…"
+                className="ui-field mt-2 w-full min-w-0 resize-y font-mono text-xs leading-6"
               />
+              <details className="mt-2 text-xs leading-5 text-[#617583]">
+                <summary className={`w-fit cursor-pointer rounded ${focusStyle}`}>CSV format</summary>
+                <p className="mt-2 max-w-2xl break-words">Required columns: id, title, enrollment, days, start, end, startDate, endDate. Add preferredBuilding when needed. Use MWF or TR, 24-hour HH:mm times, and YYYY-MM-DD dates in the loaded schedule&apos;s time zone.</p>
+              </details>
             </div>
-            <div className="flex flex-wrap items-center gap-3 text-sm">
-              <label className="inline-flex cursor-pointer items-center gap-2 rounded-md border border-slate-300 px-3 py-2 text-slate-700 hover:bg-slate-50">
-                Upload CSV
-                <input type="file" accept=".csv,text/csv,text/plain" onChange={(event) => { void uploadCsv(event); }} className="max-w-48 text-xs" />
-              </label>
-              <button type="button" onClick={() => updateCsv(EXAMPLE_CSV)} className="rounded-md border border-slate-300 px-3 py-2 text-slate-700 hover:bg-slate-50">
-                Load fictional example
-              </button>
-              {savedDraft && (
-                <button type="button" onClick={() => updateCsv(savedDraft.csv)} className="rounded-md border border-slate-300 px-3 py-2 text-slate-700 hover:bg-slate-50">
-                  Restore saved draft
-                </button>
-              )}
-              <button type="button" onClick={() => {
-                invalidateResult();
-                setCsv("");
-                try {
-                  window.localStorage.removeItem(DRAFT_KEY);
-                  window.dispatchEvent(new Event(DRAFT_CHANGED));
-                  setStorageError(null);
-                } catch { setStorageError("The browser could not clear the saved draft."); }
-              }} className="rounded-md border border-slate-300 px-3 py-2 text-slate-700 hover:bg-slate-50">Clear draft</button>
-              <button type="submit" disabled={loading || !csv.trim()} className="rounded-md bg-blue-600 px-4 py-2 font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#dfe7eb] pt-4">
+              <div className="flex flex-wrap gap-2">
+                {savedDraft && (
+                  <button type="button" onClick={() => replaceCsv(savedDraft.csv)} className="ui-button text-xs">Restore saved draft</button>
+                )}
+                <button type="button" onClick={() => {
+                  const previous = csv.trim() ? csv : savedDraft?.csv ?? "";
+                  if (previous.trim()) setUndoDraft({ csv: previous, message: "Draft cleared." });
+                  invalidateResult();
+                  setCsv("");
+                  try {
+                    window.localStorage.removeItem(DRAFT_KEY);
+                    window.dispatchEvent(new Event(DRAFT_CHANGED));
+                    setStorageError(null);
+                  } catch { setStorageError("The browser could not clear the saved draft."); }
+                }} className="ui-button ui-button-subtle text-xs">Clear draft</button>
+              </div>
+              <button type="submit" disabled={loading || !csv.trim()} className="ui-button ui-button-primary max-sm:w-full max-sm:justify-center">
                 {loading ? "Generating draft…" : "Generate read-only draft"}
               </button>
             </div>
-            <p className="text-xs text-slate-600" role="status">
-              {storageError ?? (savedDraft ? `Saved in this browser: ${showTimestamp(savedDraft.savedAt)}. Restore is explicit; opening this page does not replace your draft.` : savedRaw ? "The saved draft could not be read. Your next edit will start a new local draft." : "Edits are saved in this browser. Restore a saved draft explicitly when returning.")}
+            {undoDraft && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#edf6fb] px-3 py-2">
+                <p role="status" className="text-xs leading-5 text-[#247da5]">{undoDraft.message} Your previous CSV is available to restore.</p>
+                <button type="button" onClick={() => { updateCsv(undoDraft.csv); setUndoDraft(null); }} className="ui-button ui-button-subtle text-xs">Undo</button>
+              </div>
+            )}
+            <p className={`text-xs leading-5 ${storageError ? "text-amber-900" : "text-[#617583]"}`} role="status">
+              {storageError ?? (savedDraft ? `Saved in this browser: ${showTimestamp(savedDraft.savedAt)}. Use Restore saved draft to load it.` : savedRaw ? "The saved draft could not be read. Your next edit will start a new local draft." : "Edits are saved in this browser. Restore them when you return.")}
             </p>
-            {error && <p role="alert" className="rounded-md bg-red-50 p-3 text-sm text-red-800">{error}</p>}
-            {loading && <p role="status" className="text-sm text-slate-600">Checking the requested course dates against the loaded schedule…</p>}
+            {error && <p role="alert" className="notice notice-error">{error}</p>}
+            {loading && <p role="status" className="rounded-lg bg-[#edf6fb] px-3 py-3 text-sm leading-6 text-[#247da5]">Checking the requested course dates against the loaded schedule…</p>}
           </form>
 
           {result && (
-            <div className="mt-5 space-y-4" aria-live="polite">
+            <div className="space-y-5 border-t border-[#dfe7eb] p-5 sm:p-6" aria-live="polite">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <h3 className="text-base font-semibold text-slate-900">Your review draft</h3>
-                <div className="flex gap-2">
-                  <button type="button" onClick={() => downloadReview(result, "csv")} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">Download CSV</button>
-                  <button type="button" onClick={() => downloadReview(result, "json")} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">Download JSON</button>
+                <div>
+                  <h3 className="text-base font-semibold text-[#182c35]">Your review draft</h3>
+                  <p className="mt-1 text-xs text-[#617583]">Generated {showTimestamp(result.generatedAt)}</p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" onClick={() => downloadReview(result, "csv")} className="ui-button text-xs">Download CSV</button>
+                  <button type="button" onClick={() => downloadReview(result, "json")} className="ui-button text-xs">Download JSON</button>
                 </div>
               </div>
-              <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
-                <p className="font-semibold">Draft proposals only. No rooms have been reserved.</p>
-                <p className="mt-1">
-                  These checks use loaded data and do not refresh Google Calendar or 25Live. The loaded schedule may not cover the full requested semester.
-                  Verify coverage, freshness, approved current availability and permissions before any booking or calendar update.
-                </p>
+              <dl className="grid grid-cols-3 divide-x divide-[#dfe7eb] border-y border-[#dfe7eb] py-4">
+                {[{ label: "Requested", value: result.plan.summary.requested }, { label: "Proposed", value: result.plan.summary.proposed }, { label: "Unassigned", value: result.plan.summary.unassigned }].map((item) => (
+                  <div key={item.label} className="min-w-0 px-3 first:pl-0 sm:px-5"><dt className="text-xs text-[#617583]">{item.label}</dt><dd className="mt-1 text-2xl font-semibold tabular-nums text-[#182c35]">{item.value}</dd></div>
+                ))}
+              </dl>
+              <div className="notice notice-warning">
+                <p className="font-medium">Draft proposals only. No rooms have been reserved.</p>
+                <p className="mt-1">Coverage unknown: {result.coverage.length} room/date checks need source verification. Recheck source freshness, approved current availability and permissions before booking.</p>
               </div>
-              <div className="text-xs leading-6 text-slate-600">
-                <p>Generated: {showTimestamp(result.generatedAt)}</p>
-                <p>Configured Google Calendar mode: <strong>{result.sources.googleCalendarMode}</strong>. Last recorded sync: {showTimestamp(result.sources.lastGoogleSync)}.</p>
-                <p>25Live source: <strong>{result.sources.twentyFiveLiveMode === "file" ? "ITS export snapshot" : result.sources.twentyFiveLiveMode}</strong>. Last recorded sync: {showTimestamp(result.sources.lastTwentyFiveLiveSync)}.</p>
-                <p className="font-medium text-amber-800">Coverage unknown: {result.coverage.length} room/date checks need source verification.</p>
-                <p>Configured modes and recorded sync times do not establish current live access, a successful refresh, or complete semester coverage.</p>
+              <div className="text-xs leading-5 text-[#617583]">
+                <div className="flex flex-wrap gap-x-5 gap-y-1"><p>Google Calendar: <strong className="font-medium text-[#182c35]">{result.sources.googleCalendarMode}</strong></p><p>25Live: <strong className="font-medium text-[#182c35]">{result.sources.twentyFiveLiveMode === "file" ? "ITS export snapshot" : result.sources.twentyFiveLiveMode}</strong></p></div>
+                <details className="mt-3">
+                  <summary className={`w-fit cursor-pointer rounded ${focusStyle}`}>Source freshness and coverage</summary>
+                  <div className="mt-2 space-y-1">
+                    <p>Last recorded Google Calendar sync: {showTimestamp(result.sources.lastGoogleSync)}.</p>
+                    <p>Last recorded 25Live sync: {showTimestamp(result.sources.lastTwentyFiveLiveSync)}.</p>
+                    <p className="max-w-2xl">These checks use loaded data and do not refresh Google Calendar or 25Live. Configured modes and sync times do not establish current live access or complete semester coverage.</p>
+                  </div>
+                </details>
               </div>
-              <p className="text-sm text-slate-800">
-                <strong>{result.plan.summary.requested}</strong> requested · <strong>{result.plan.summary.proposed}</strong> proposed · <strong>{result.plan.summary.unassigned}</strong> unassigned
-              </p>
               {result.plan.warnings.length > 0 && (
-                <ul className="list-disc space-y-1 pl-5 text-sm text-amber-900">
-                  {result.plan.warnings.map((warning, index) => <li key={index}>{warning}</li>)}
-                </ul>
+                <details className="notice notice-warning">
+                  <summary className={`cursor-pointer rounded font-medium ${focusStyle}`}>Review notes ({result.plan.warnings.length})</summary>
+                  <ul className="mt-3 list-disc space-y-2 pl-4">{result.plan.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>
+                </details>
               )}
               {result.plan.assignments.length > 0 && (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-sm">
-                    <caption className="mb-2 text-left font-medium text-slate-800">Room proposals checked against the loaded schedule</caption>
-                    <thead className="border-b border-slate-200 text-xs text-slate-600">
+                <div className="min-w-0 overflow-x-auto rounded-lg border border-[#dfe7eb]">
+                  <table className="w-full min-w-[650px] text-left text-sm">
+                    <caption className="border-b border-[#dfe7eb] px-4 py-3 text-left text-sm font-medium text-[#182c35]">Room proposals checked against the loaded schedule</caption>
+                    <thead className="border-b border-[#dfe7eb] bg-[#f5f8fa] text-xs font-medium text-[#617583]">
                       <tr>
-                        <th scope="col">Course and request</th>
-                        <th scope="col">Proposed room</th>
-                        <th scope="col">Dates checked</th>
-                        <th scope="col">Reasons</th>
+                        <th scope="col" className="px-4 py-3 font-medium">Course and request</th>
+                        <th scope="col" className="px-4 py-3 font-medium">Proposed room</th>
+                        <th scope="col" className="px-4 py-3 font-medium">Dates checked</th>
+                        <th scope="col" className="px-4 py-3 font-medium">Reasons</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100">
+                    <tbody className="divide-y divide-[#dfe7eb]">
                       {result.plan.assignments.map((assignment) => (
                         <tr key={assignment.request.id}>
-                          <td className="align-top">
-                            <p className="font-medium text-slate-900">{assignment.request.title}</p>
-                            <p className="text-xs text-slate-600">{assignment.request.id} · {assignment.request.enrollment} students</p>
-                            <p className="text-xs text-slate-600">{assignment.request.days.join("/")} {formatTimeRange(assignment.request.startMinute, assignment.request.endMinute)}</p>
-                            <p className="text-xs text-slate-600">{assignment.request.startDate} to {assignment.request.endDate}</p>
+                          <td className="min-w-56 max-w-80 px-4 py-4 align-top">
+                            <p className="break-words font-medium text-[#182c35]">{assignment.request.title}</p>
+                            <p className="mt-1 break-words text-xs leading-5 text-[#617583]">{assignment.request.id} · {assignment.request.enrollment} students</p>
+                            <p className="mt-2 text-xs leading-5 text-[#617583]">{assignment.request.days.join("/")} {formatTimeRange(assignment.request.startMinute, assignment.request.endMinute)}</p>
+                            <p className="text-xs leading-5 text-[#617583]">{assignment.request.startDate} to {assignment.request.endDate}</p>
                           </td>
-                          <td className="align-top">
-                            <p className="font-medium text-slate-900">{assignment.room.name}</p>
-                            <p className="text-xs text-slate-600">Recorded capacity: {assignment.room.capacity}</p>
+                          <td className="min-w-36 px-4 py-4 align-top">
+                            <p className="font-medium text-[#247da5]">{assignment.room.name}</p>
+                            <p className="mt-1 text-xs leading-5 text-[#617583]">{assignment.room.capacity} recorded seats</p>
                           </td>
-                          <td className="align-top text-slate-700">{assignment.datesChecked}</td>
-                          <td className="align-top text-slate-700">
-                            <ul className="list-disc space-y-1 pl-4">
-                              {assignment.reasons.map((reason, index) => <li key={index}>{reason}</li>)}
-                            </ul>
+                          <td className="px-4 py-4 align-top tabular-nums text-[#182c35]">{assignment.datesChecked}</td>
+                          <td className="min-w-40 max-w-72 px-4 py-4 align-top text-xs leading-5 text-[#617583]">
+                            <details><summary className={`w-fit cursor-pointer rounded ${focusStyle}`}>View reasoning</summary><ul className="mt-2 list-disc space-y-2 pl-4">{assignment.reasons.map((reason, index) => <li key={index}>{reason}</li>)}</ul></details>
                           </td>
                         </tr>
                       ))}
@@ -316,12 +343,12 @@ export default function SemesterPlanner({ canEdit }: { canEdit: boolean }) {
               )}
               {result.plan.unassigned.length > 0 && (
                 <div>
-                  <h3 className="font-medium text-slate-900">Unassigned courses</h3>
-                  <ul className="mt-2 space-y-3 text-sm">
+                  <h4 className="text-sm font-medium text-[#182c35]">Unassigned courses</h4>
+                  <ul className="mt-3 space-y-4 text-sm">
                     {result.plan.unassigned.map((item) => (
                       <li key={item.request.id} className="border-l-2 border-amber-300 pl-3">
-                        <p className="font-medium">{item.request.title} ({item.request.id})</p>
-                        <ul className="mt-1 list-disc space-y-1 pl-4 text-slate-700">
+                        <p className="break-words font-medium text-[#182c35]">{item.request.title} ({item.request.id})</p>
+                        <ul className="mt-2 list-disc space-y-1 pl-4 text-xs leading-5 text-[#617583]">
                           {item.reasons.map((reason, index) => <li key={index}>{reason}</li>)}
                         </ul>
                       </li>

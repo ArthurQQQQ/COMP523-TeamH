@@ -9,12 +9,12 @@ import { downloadReview } from "@/lib/planning-export";
 type Connection = { mode: "tools" | "model"; model: string | null };
 const MAX_CSV_BYTES = 100_000;
 const MAX_MESSAGE_LENGTH = 4_000;
+const PREVIEW_MESSAGE = "Preview room assignments for the attached course CSV.";
 const prompts = [
   { label: "Explore rooms", message: "Show the room inventory and recorded capacities." },
-  { label: "Plan from CSV", message: "Preview room assignments for the attached course CSV." },
+  { label: "Plan from CSV", message: PREVIEW_MESSAGE },
 ];
-const fieldStyle = "w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 py-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#4b9cd3] focus:outline-none focus:ring-2 focus:ring-[#4b9cd3]/25 disabled:cursor-not-allowed disabled:bg-slate-50";
-const focusStyle = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#27668d]";
+const focusStyle = "focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#247da5]";
 
 function errorMessage(value: unknown): string | null {
   if (!value || typeof value !== "object") return null;
@@ -53,6 +53,8 @@ export default function AgentAssistant({ canEdit }: { canEdit: boolean }) {
   const controller = useRef<AbortController | null>(null);
   const revision = useRef(0);
   const messageField = useRef<HTMLTextAreaElement | null>(null);
+  const csvField = useRef<HTMLTextAreaElement | null>(null);
+  const csvDisclosure = useRef<HTMLDetailsElement | null>(null);
 
   useEffect(() => {
     if (!canEdit) return;
@@ -95,11 +97,21 @@ export default function AgentAssistant({ canEdit }: { canEdit: boolean }) {
     setMessage(next);
   };
 
+  const focusCsv = () => {
+    if (csvDisclosure.current) csvDisclosure.current.open = true;
+    csvField.current?.focus();
+  };
+
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!canEdit || !connection || loading) return;
     invalidate();
-    if (!message.trim()) {
+    if (connection.mode === "tools" && !csv.trim()) {
+      setError("Attach a course CSV to continue.");
+      focusCsv();
+      return;
+    }
+    if (connection.mode === "model" && !message.trim()) {
       setError("Enter a scheduling question or choose a prompt.");
       return;
     }
@@ -119,7 +131,7 @@ export default function AgentAssistant({ canEdit }: { canEdit: boolean }) {
       const response = await fetch("/api/planning/assistant", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: message.trim(), ...(csv.trim() ? { csv } : {}) }),
+        body: JSON.stringify({ message: message.trim() || PREVIEW_MESSAGE, ...(csv.trim() ? { csv } : {}) }),
         signal: request.signal,
       });
       const payload: unknown = await response.json().catch(() => null);
@@ -140,108 +152,113 @@ export default function AgentAssistant({ canEdit }: { canEdit: boolean }) {
 
   const preview = result?.preview;
   const warnings = result ? [...new Set([...result.warnings, ...(preview?.plan.warnings ?? [])])] : [];
+  const toolsMode = connection?.mode === "tools";
   const modeLabel = !canEdit ? "Admin access" : connection ? (connection.mode === "model" ? "AI configured" : "Tools mode") : connectionError ? "Unavailable" : "Checking status…";
 
   return (
-    <section aria-labelledby="agent-assistant-heading" className="min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-      <header className="border-b border-slate-100 px-5 py-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+    <section aria-labelledby="agent-assistant-heading" className="view-panel min-w-0 overflow-hidden">
+      <header className="border-b border-[#dfe7eb] px-5 py-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2.5">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#eaf3fa] text-[#27668d]"><AssistantIcon /></span>
-            <h2 id="agent-assistant-heading" className="text-base font-semibold tracking-tight text-[#132d45]">Scheduling assistant</h2>
+            <span className="text-[#247da5]"><AssistantIcon /></span>
+            <h2 id="agent-assistant-heading" className="text-[15px] font-semibold text-[#182c35]">Scheduling assistant</h2>
           </div>
-          <span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${connectionError && canEdit ? "bg-amber-50 text-amber-900" : "bg-slate-100 text-slate-600"}`}>{modeLabel}</span>
+          <span className={`rounded-md px-2 py-1 text-xs font-medium ${connectionError && canEdit ? "bg-amber-50 text-amber-900" : "bg-[#edf6fb] text-[#247da5]"}`}>{modeLabel}</span>
         </div>
-        <p className="mt-3 text-sm leading-6 text-slate-500">Room questions, semester proposals, and a clear next step.</p>
       </header>
 
       {!canEdit ? (
-        <div className="px-5 py-6 text-sm leading-6 text-slate-600">Sign in with an authorized admin account to use the scheduling assistant.</div>
+        <div className="px-5 py-6 text-sm leading-6 text-[#617583]">Sign in with an authorized admin account to use the scheduling assistant.</div>
       ) : (
         <div className="space-y-5 p-5">
-          <div aria-live="polite" className="text-xs leading-5 text-slate-500">
+          <div aria-live="polite" className="text-xs leading-5 text-[#617583]">
             {connectionError ? (
-              <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-900">
+              <div className="notice notice-warning">
                 <p>{connectionError}</p>
-                <button type="button" onClick={() => { setConnectionError(null); setConnectionRevision((current) => current + 1); }} className={`mt-2 rounded font-semibold underline underline-offset-4 ${focusStyle}`}>Retry connection status</button>
+                <button type="button" onClick={() => { setConnectionError(null); setConnectionRevision((current) => current + 1); }} className={`mt-2 rounded font-medium underline underline-offset-4 ${focusStyle}`}>Retry connection status</button>
               </div>
             ) : connection ? (
-              <p>{connection.mode === "tools" ? "AI is not configured. Attach a course CSV to use the planning tool." : "AI explanations use scheduling tools. Review every proposal before booking."}</p>
+              <p>{connection.mode === "tools" ? "AI is not configured. CSV planning uses the loaded schedule." : "Uses stored room data and scheduling tools. Review proposals before booking."}</p>
             ) : <p>Checking available scheduling tools…</p>}
           </div>
 
           {!result && !loading && (
-            <div>
-              <p className="text-sm font-medium text-[#132d45]">What are you planning?</p>
-              <p className="mt-1 text-xs leading-5 text-slate-500">{connection?.mode === "model" ? "Explore the room inventory or attach course requests to prepare a draft." : "Attach course requests to prepare a draft against the loaded schedule."}</p>
-              <div className="mt-3 flex flex-wrap gap-2">
-                {prompts.filter((prompt) => connection?.mode === "model" || prompt.label === "Plan from CSV").map((prompt) => (
-                  <button key={prompt.label} type="button" onClick={() => { updateMessage(prompt.message); messageField.current?.focus(); }} className={`rounded-lg border border-[#cbdfea] bg-[#f3f8fc] px-3 py-2 text-xs font-medium text-[#27668d] transition hover:bg-[#eaf3fa] ${focusStyle}`}>{prompt.label}<span aria-hidden="true" className="ml-2">↗</span></button>
+            <div className="pb-1">
+              <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl border border-[#dbeaf3] bg-[#edf6fb] text-[#247da5] [&_svg]:h-6 [&_svg]:w-6"><AssistantIcon /></div>
+              <h3 className="text-base font-semibold text-[#182c35]">{connection?.mode === "model" ? "What would you like to plan?" : "Start with your course list"}</h3>
+              <p className="mt-2 text-sm leading-6 text-[#617583]">{connection?.mode === "model" ? "Explore recorded rooms or turn course requests into a draft." : "Bring your course requests. Get room proposals to review."}</p>
+              <div className="mt-4 flex flex-wrap gap-2">
+                {prompts.filter(() => connection?.mode === "model").map((prompt) => (
+                  <button key={prompt.label} type="button" onClick={() => {
+                    if (toolsMode) focusCsv();
+                    else { updateMessage(prompt.message); messageField.current?.focus(); }
+                  }} className="ui-button text-xs">{prompt.label}</button>
                 ))}
+                {connection?.mode !== "model" && <button type="button" onClick={focusCsv} className="ui-button text-xs">Add course requests</button>}
               </div>
             </div>
           )}
 
           <form onSubmit={(event) => { void submit(event); }} className="space-y-3">
             <div>
-              <label htmlFor="agent-message" className="mb-2 block text-xs font-semibold text-slate-700">Your request</label>
-              <textarea ref={messageField} id="agent-message" value={message} rows={4} maxLength={MAX_MESSAGE_LENGTH} onChange={(event) => updateMessage(event.target.value)} placeholder="Find room proposals for my semester courses…" aria-describedby="agent-input-help" className={fieldStyle} />
+              <label htmlFor="agent-message" className="mb-2 block text-sm font-medium text-[#182c35]">Your request</label>
+              <textarea ref={messageField} id="agent-message" name="request" autoComplete="off" value={message} rows={3} maxLength={MAX_MESSAGE_LENGTH} onChange={(event) => updateMessage(event.target.value)} placeholder={toolsMode ? "Add a note (optional)…" : "Preview rooms for my semester courses…"} aria-describedby="agent-input-help" className="ui-field w-full min-w-0 resize-y" />
             </div>
-            <details className="group rounded-xl border border-slate-200">
-              <summary className={`cursor-pointer rounded-xl px-3 py-3 text-xs font-medium text-slate-600 ${focusStyle}`}>Attach course CSV <span className="ml-1 text-slate-400">{csv.trim() ? "· attached" : "· optional"}</span></summary>
-              <div className="space-y-2 px-3 pb-3">
-                <label htmlFor="agent-csv" className="block text-xs font-semibold text-slate-700">Course requests CSV</label>
-                <p id="agent-csv-help" className="text-[11px] leading-5 text-slate-500">Paste the header and course rows. Use id, title, enrollment, days, start, end, startDate, endDate, and optional preferredBuilding. Maximum 100 KB.</p>
-                <textarea id="agent-csv" value={csv} onChange={(event) => { invalidate(); setCsv(event.target.value); }} aria-describedby="agent-csv-help" rows={6} spellCheck={false} placeholder="id,title,enrollment,days,start,end,startDate,endDate" className={`${fieldStyle} font-mono text-xs`} />
-                {csv && <button type="button" onClick={() => { invalidate(); setCsv(""); }} className={`rounded text-xs text-slate-600 underline underline-offset-4 ${focusStyle}`}>Remove attached CSV</button>}
+            <details ref={csvDisclosure} className="rounded-lg border border-[#dfe7eb]">
+              <summary className={`cursor-pointer rounded-lg px-3 py-3 text-xs font-medium text-[#617583] ${focusStyle}`}>Attach course CSV <span className="ml-1 font-normal">({csv.trim() ? "attached" : connection?.mode === "tools" ? "required for planning" : "optional"})</span></summary>
+              <div className="space-y-2 border-t border-[#dfe7eb] px-3 py-3">
+                <label htmlFor="agent-csv" className="block text-xs font-medium text-[#182c35]">Course requests CSV</label>
+                <p id="agent-csv-help" className="break-words text-xs leading-5 text-[#617583]">Include id, title, enrollment, days, start, end, startDate, endDate, and optional preferredBuilding. Maximum 100 KB.</p>
+                <textarea ref={csvField} id="agent-csv" name="courseCsv" autoComplete="off" value={csv} onChange={(event) => { invalidate(); setCsv(event.target.value); }} aria-describedby="agent-csv-help" rows={6} spellCheck={false} placeholder="id,title,enrollment,days,start,end,startDate,endDate…" className="ui-field w-full min-w-0 resize-y font-mono text-xs" />
+                {csv && <button type="button" onClick={() => { invalidate(); setCsv(""); }} className={`rounded text-xs text-[#617583] underline underline-offset-4 ${focusStyle}`}>Remove attached CSV</button>}
               </div>
             </details>
-            <button type="submit" disabled={loading || !connection || !message.trim()} className={`flex w-full items-center justify-center gap-2 rounded-xl bg-[#27668d] px-4 py-3 text-sm font-semibold text-white transition hover:bg-[#1c506f] disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500 ${focusStyle}`}>
-              {loading ? "Preparing response…" : "Ask assistant"}<span aria-hidden="true">{loading ? "…" : "→"}</span>
+            <button type="submit" disabled={loading || !connection || (toolsMode ? !csv.trim() : !message.trim())} className="ui-button ui-button-primary w-full justify-center">
+              {loading ? (toolsMode ? "Generating room proposals…" : "Preparing response…") : (toolsMode ? "Generate room proposals" : "Ask assistant")}
             </button>
-            <p id="agent-input-help" className="text-[11px] leading-5 text-slate-500">Read only. Proposals stay drafts; review and recheck before booking. Editing input clears the previous response.</p>
+            <p id="agent-input-help" className="text-xs leading-5 text-[#617583]">{toolsMode && !csv.trim() ? "Attach a course CSV to continue." : "Read only. Editing your request clears its previous response."}</p>
           </form>
 
           <div aria-live="polite" aria-atomic="false">
-            {loading && <p role="status" className="rounded-xl bg-[#f3f8fc] p-3 text-xs leading-5 text-[#27668d]">Checking scheduling tools against the loaded data…</p>}
-            {error && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm leading-6 text-red-800">{error}</p>}
+            {loading && <p role="status" className="rounded-lg bg-[#edf6fb] p-3 text-sm leading-6 text-[#247da5]">Checking scheduling tools against the loaded data…</p>}
+            {error && <p role="alert" className="notice notice-error">{error}</p>}
             {result && (
-              <div className="space-y-4 border-t border-slate-100 pt-5">
+              <div className="space-y-4 border-t border-[#dfe7eb] pt-5">
                 <div className="flex items-center justify-between gap-2">
-                  <h3 className="text-sm font-semibold text-[#132d45]">Assistant response</h3>
-                  <span className="rounded-md bg-amber-50 px-2 py-1 text-[10px] font-bold tracking-wider text-amber-900">DRAFT</span>
+                  <h3 className="text-sm font-semibold text-[#182c35]">Assistant response</h3>
+                  <span className="rounded-md bg-[#edf6fb] px-2 py-1 text-xs font-medium text-[#247da5]">Review draft</span>
                 </div>
-                <p className="whitespace-pre-wrap break-words text-sm leading-6 text-slate-700">{result.explanation}</p>
+                <p className="whitespace-pre-wrap break-words text-sm leading-6 text-[#182c35]">{result.explanation}</p>
                 {preview && (
                   <>
                     <div className="flex flex-wrap gap-2">
-                      <button type="button" onClick={() => downloadReview(preview, "csv")} className={`rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 ${focusStyle}`}>Download CSV</button>
-                      <button type="button" onClick={() => downloadReview(preview, "json")} className={`rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 ${focusStyle}`}>Download JSON</button>
+                      <button type="button" onClick={() => downloadReview(preview, "csv")} className="ui-button text-xs">Download CSV</button>
+                      <button type="button" onClick={() => downloadReview(preview, "json")} className="ui-button text-xs">Download JSON</button>
                     </div>
-                    <dl className="grid grid-cols-3 divide-x divide-slate-200 rounded-xl border border-slate-200 bg-slate-50 py-3 text-center">
+                    <dl className="grid grid-cols-3 divide-x divide-[#dfe7eb] border-y border-[#dfe7eb] py-3 text-center">
                       {[{ label: "Requested", value: preview.plan.summary.requested }, { label: "Proposed", value: preview.plan.summary.proposed }, { label: "Unassigned", value: preview.plan.summary.unassigned }].map((item) => (
-                        <div key={item.label} className="min-w-0 px-1"><dt className="text-[10px] text-slate-500">{item.label}</dt><dd className="mt-1 text-xl font-semibold text-[#132d45]">{item.value}</dd></div>
+                        <div key={item.label} className="min-w-0 px-1"><dt className="text-xs text-[#617583]">{item.label}</dt><dd className="mt-1 text-xl font-semibold tabular-nums text-[#182c35]">{item.value}</dd></div>
                       ))}
                     </dl>
-                    <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950"><strong>Coverage unknown · Review required</strong><p className="mt-1">These room proposals use the loaded schedule. No rooms have been reserved; current availability and full semester coverage need rechecking.</p></div>
+                    <div className="notice notice-warning"><strong>Coverage unknown · Review required</strong><p className="mt-1">No rooms have been reserved. Recheck current availability and full semester coverage before booking.</p></div>
                     {preview.plan.assignments.length > 0 && (
                       <div>
-                        <h4 className="text-xs font-semibold text-slate-700">Proposed rooms</h4>
-                        <ul className="mt-2 max-h-80 space-y-2 overflow-y-auto pr-1">
+                        <h4 className="text-sm font-medium text-[#182c35]">Proposed rooms</h4>
+                        <ul className="mt-2 max-h-96 divide-y divide-[#dfe7eb] overflow-y-auto rounded-lg border border-[#dfe7eb]">
                           {preview.plan.assignments.map((item) => (
-                            <li key={item.request.id} className="rounded-xl border border-slate-200 px-3 py-3">
-                              <div className="flex flex-wrap items-start justify-between gap-2"><p className="min-w-0 break-words text-xs font-semibold text-slate-800">{item.request.title}</p><span className="shrink-0 rounded-md bg-[#eaf3fa] px-2 py-1 text-[11px] font-semibold text-[#27668d]">{item.room.name}</span></div>
-                              <p className="mt-1 break-words text-[11px] leading-5 text-slate-500">{item.request.id} · {item.request.enrollment} students<br />{item.request.days.join("/")} · {formatTimeRange(item.request.startMinute, item.request.endMinute)}</p>
-                              <details className="mt-2 text-[11px] leading-5 text-slate-500"><summary className={`cursor-pointer rounded text-slate-600 ${focusStyle}`}>Why this proposal?</summary><ul className="mt-1 list-disc space-y-1 pl-4">{item.reasons.map((reason, index) => <li key={index}>{reason}</li>)}</ul></details>
+                            <li key={item.request.id} className="px-3 py-4">
+                              <div className="flex flex-wrap items-start justify-between gap-2"><p className="min-w-0 break-words text-sm font-medium text-[#182c35]">{item.request.title}</p><span className="shrink-0 rounded-md bg-[#edf6fb] px-2 py-1 text-xs font-medium text-[#247da5]">{item.room.name}</span></div>
+                              <p className="mt-2 break-words text-xs leading-5 text-[#617583]">{item.request.id} · {item.request.enrollment} students<br />{item.request.days.join("/")} {formatTimeRange(item.request.startMinute, item.request.endMinute)}<br />{item.request.startDate} to {item.request.endDate}</p>
+                              <details className="mt-2 text-xs leading-5 text-[#617583]"><summary className={`cursor-pointer rounded ${focusStyle}`}>Why this proposal?</summary><ul className="mt-2 list-disc space-y-1 pl-4">{item.reasons.map((reason, index) => <li key={index}>{reason}</li>)}</ul></details>
                             </li>
                           ))}
                         </ul>
                       </div>
                     )}
                     {preview.plan.unassigned.length > 0 && (
-                      <div><h4 className="text-xs font-semibold text-amber-900">Needs a room · {preview.plan.summary.unassigned} unassigned</h4><ul className="mt-2 max-h-64 space-y-3 overflow-y-auto text-xs leading-5">{preview.plan.unassigned.map((item) => <li key={item.request.id} className="border-l-2 border-amber-300 pl-3"><p className="break-words font-medium text-slate-800">{item.request.title} ({item.request.id})</p><ul className="mt-1 list-disc space-y-1 pl-4 text-slate-600">{item.reasons.map((reason, index) => <li key={index}>{reason}</li>)}</ul></li>)}</ul></div>
+                      <div><h4 className="text-sm font-medium text-amber-900">Needs a room ({preview.plan.summary.unassigned})</h4><ul className="mt-3 max-h-64 space-y-4 overflow-y-auto text-xs leading-5">{preview.plan.unassigned.map((item) => <li key={item.request.id} className="border-l-2 border-amber-300 pl-3"><p className="break-words text-sm font-medium text-[#182c35]">{item.request.title} ({item.request.id})</p><ul className="mt-2 list-disc space-y-1 pl-4 text-[#617583]">{item.reasons.map((reason, index) => <li key={index}>{reason}</li>)}</ul></li>)}</ul></div>
                     )}
-                    <details className="text-[11px] leading-5 text-slate-500">
+                    <details className="text-xs leading-5 text-[#617583]">
                       <summary className={`cursor-pointer rounded ${focusStyle}`}>Data sources and coverage</summary>
                       <p className="mt-2">Google Calendar: {preview.sources.googleCalendarMode}.<br />25Live: {preview.sources.twentyFiveLiveMode === "file" ? "ITS export snapshot" : preview.sources.twentyFiveLiveMode}.<br />Generated: {new Date(preview.generatedAt).toLocaleString()}.</p>
                       <p className="mt-1">Configured modes and recorded syncs do not prove complete coverage.</p>
@@ -249,8 +266,8 @@ export default function AgentAssistant({ canEdit }: { canEdit: boolean }) {
                     </details>
                   </>
                 )}
-                {warnings.length > 0 && <details className="rounded-xl bg-amber-50 px-3 py-3 text-xs leading-5 text-amber-950"><summary className={`cursor-pointer rounded font-medium ${focusStyle}`}>Review notes ({warnings.length})</summary><ul className="mt-2 list-disc space-y-2 pl-4">{warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul></details>}
-                {result.activity.length > 0 && <details className="text-[11px] leading-5 text-slate-500"><summary className={`cursor-pointer rounded ${focusStyle}`}>Tool activity ({result.activity.length})</summary><ul className="mt-2 space-y-1">{result.activity.map((item, index) => <li key={index} className="break-words">{item.tool === "preview_semester_plan" ? "Semester preview" : item.tool === "list_rooms" ? "Room inventory" : item.tool} · {item.status === "complete" ? "Completed" : "Failed"}</li>)}</ul></details>}
+                {warnings.length > 0 && <details className="notice notice-warning"><summary className={`cursor-pointer rounded font-medium ${focusStyle}`}>Review notes ({warnings.length})</summary><ul className="mt-2 list-disc space-y-2 pl-4">{warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul></details>}
+                {result.activity.length > 0 && <details className="text-xs leading-5 text-[#617583]"><summary className={`cursor-pointer rounded ${focusStyle}`}>Tool activity ({result.activity.length})</summary><ul className="mt-2 space-y-1">{result.activity.map((item, index) => <li key={index} className="break-words">{item.tool === "preview_semester_plan" ? "Semester preview" : item.tool === "list_rooms" ? "Room inventory" : item.tool} · {item.status === "complete" ? "Completed" : "Failed"}</li>)}</ul></details>}
               </div>
             )}
           </div>

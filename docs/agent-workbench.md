@@ -37,7 +37,12 @@ and model requests. It never inherits a different `DATABASE_URL` as a fallback.
 
 Open `http://127.0.0.1:3016`. Start with “Load fictional example” in semester planning, then generate a
 read-only draft. Review coverage and unresolved requests before downloading the results. To try the
-assistant's tools mode, choose “Plan from CSV”, attach the same request CSV and submit.
+assistant's tools mode, open Assistant, choose “Add course requests”, attach the same request CSV and
+choose “Generate room proposals”. A note is optional in tools mode.
+
+Calendar, Semester, Courses and Assistant are separate task views; narrow windows retain all four
+destinations. Clearing or replacing the planner CSV offers Undo, and browser history preserves the
+selected task. See [the redesign record](INTERFACE_REDESIGN.md).
 
 For normal authenticated operation use `npm run dev` with your legitimate Auth.js configuration and
 admin allowlist. The demo identity is not available in production. Never reuse the demo configuration

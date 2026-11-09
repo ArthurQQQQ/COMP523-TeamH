@@ -11,6 +11,10 @@ semester CSV planning, draft recovery, CSV/JSON review exports, and a read-only 
 The original team workspace is preserved. See [the workbench guide](docs/agent-workbench.md) and
 [Agent configuration and limits](docs/agent-backend.md).
 
+The current interface uses four task views and a responsive calendar-first workspace. The installed
+design/developer skills, review process and resulting changes are recorded in
+[Interface redesign](docs/INTERFACE_REDESIGN.md).
+
 The assistant can use the deterministic planning tool without a model. OpenRouter is optional and
 requires explicit enablement, key, model and approved usage. All proposals remain drafts: source
 coverage is unknown, and real-time 25Live access is still unimplemented. No production access or
@@ -50,8 +54,8 @@ Other scripts: `npm test`, `npm run lint`, `npm run db:studio` (browse the DB).
 
 - **Find a room**: the search box takes a room name or fragment (`SN014`, `SN`, `FB`, `009`) or a
   class you need to place (`Wednesday 1:15 min class with capacity at least 50`, `TR at 2pm 40+ seats`).
-  Filters and results open over the schedule while you search. "Free" means free on every matching
-  weekday in the loaded date range, or on one date if you pick one.
+  Filters and results open over the schedule while you search. "No loaded conflicts" describes the
+  matching weekdays/dates in the stored schedule; it does not confirm current availability or coverage.
 - **Rooms by time**: one day, one row per room (like 25Live's daily availability grid). Click a room
   for its week, or a booking for its details.
 - **Week calendar**: the same data as a weekly calendar.

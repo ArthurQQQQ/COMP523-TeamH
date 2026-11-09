@@ -4,7 +4,7 @@ import type { CalendarItem } from "./ScheduleCalendar";
 
 /** One color per data source, so you can tell where a booking came from at a glance (NFR-4). */
 export const SOURCES: Record<CalendarItem["edit"]["source"], { label: string; color: string }> = {
-  TWENTYFIVE_LIVE: { label: "25Live", color: "#4b9cd3" },
+  TWENTYFIVE_LIVE: { label: "25Live", color: "#2e739a" },
   GOOGLE_CALENDAR: { label: "Google Calendar booking", color: "#6b7280" },
   LOCAL: { label: "Made or edited in this app", color: "#7c3aed" },
 };

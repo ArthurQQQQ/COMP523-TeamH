@@ -1,6 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
+import dynamic from "next/dynamic";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ConflictGroup } from "@/lib/schedule-data";
 import {
@@ -22,8 +23,12 @@ import BookingDialog, { type BookingDialogState } from "./BookingDialog";
 import ProblemsPanel, { type CapacityProblem } from "./ProblemsPanel";
 import ResolveDialog from "./ResolveDialog";
 import RoomTimeline from "./RoomTimeline";
-import ScheduleCalendar, { type CalendarItem } from "./ScheduleCalendar";
+import type { CalendarItem } from "./ScheduleCalendar";
 import { followUps, ScheduleActionsContext, sendJson, type ScheduleActions } from "./schedule-actions";
+
+const ScheduleCalendar = dynamic(() => import("./ScheduleCalendar"), {
+  loading: () => <div className="calendar-loading" role="status">Loading week calendar…</div>,
+});
 
 export interface ExplorerRoom {
   id: string;
@@ -77,6 +82,16 @@ export default function ScheduleExplorer({
   // The filters and results open over the calendar while searching, so the calendar never moves.
   const [open, setOpen] = useState(false);
   const boxRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const suppressFocusOpen = useRef(false);
+  const closeSearch = (restoreFocus = false) => {
+    setOpen(false);
+    const input = inputRef.current;
+    if (restoreFocus && input && document.activeElement !== input) {
+      suppressFocusOpen.current = true;
+      input.focus();
+    }
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -84,7 +99,13 @@ export default function ScheduleExplorer({
       if (boxRef.current && !boxRef.current.contains(e.target as Node))
         setOpen(false);
     };
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setOpen(false);
+        const input = inputRef.current;
+        if (input && document.activeElement !== input) { suppressFocusOpen.current = true; input.focus(); }
+      }
+    };
     document.addEventListener("pointerdown", onPointer);
     document.addEventListener("keydown", onKey);
     return () => {
@@ -160,7 +181,8 @@ export default function ScheduleExplorer({
     },
     seriesIds: (item) => items.filter((i) => i.kind === "reservation" && i.edit.seriesKey === item.edit.seriesKey).map((i) => i.id),
   };
-  const newBooking = () =>
+  const newBooking = () => {
+    setOpen(false);
     setBookingDialog({
       draft: {
         title: "",
@@ -173,6 +195,7 @@ export default function ScheduleExplorer({
         endMinute: (query.startMinute ?? 10 * 60) + (query.duration ?? 60),
       },
     });
+  };
 
   const results = rooms
     .filter((r) => matchesRoom(r, query))
@@ -217,7 +240,7 @@ export default function ScheduleExplorer({
     setOverrides({});
     setSelectedRoom(null);
   };
-  const summary = `${describeQuery(query, query.date ? undefined : range.to)}${timeQuery ? ` · ${fitting} of ${results.length} free` : ` · ${results.length} rooms`}`;
+  const summary = `${describeQuery(query, query.date ? undefined : range.to)}${timeQuery ? `, ${fitting} of ${results.length} with no loaded conflicts` : `, ${results.length} rooms`}`;
 
   return (
     <ScheduleActionsContext.Provider value={actions}>
@@ -235,28 +258,33 @@ export default function ScheduleExplorer({
           </button>
         </div>
       )}
-      <div ref={boxRef} className="relative">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <div ref={boxRef} className="relative" onBlur={(event) => {
+        if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      }}>
+        <div className="schedule-search-row">
           <label htmlFor="room-search" className="sr-only">
             Find a room
           </label>
           <input
             id="room-search"
+            ref={inputRef}
+            name="roomSearch"
+            autoComplete="off"
             type="search"
             value={text}
-            onFocus={() => setOpen(true)}
+            onFocus={() => { if (suppressFocusOpen.current) suppressFocusOpen.current = false; else setOpen(true); }}
             onChange={(e) => {
               setText(e.target.value);
               setOverrides({});
               setSelectedRoom(null);
               setOpen(true);
             }}
-            placeholder="Find a room: SN014, FB, 009, or “Wednesday 1:15 min class with capacity at least 50”"
-            className="min-w-0 flex-1 basis-80 rounded border border-zinc-300 bg-white px-3 py-2 text-sm focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-200"
+            placeholder="Search rooms or describe a time…"
+            className="ui-field"
             aria-controls="room-search-panel"
           />
           {canEdit && (
-            <button type="button" onClick={newBooking} className="rounded bg-zinc-900 px-3 py-2 text-sm text-white hover:bg-zinc-700">
+            <button type="button" onClick={newBooking} className="ui-button ui-button-primary">
               Reserve a room
             </button>
           )}
@@ -411,7 +439,7 @@ export default function ScheduleExplorer({
                 )}
                 <button
                   type="button"
-                  onClick={() => setOpen(false)}
+                  onClick={() => closeSearch(true)}
                   className="text-zinc-600 underline underline-offset-2"
                 >
                   Done
@@ -421,11 +449,12 @@ export default function ScheduleExplorer({
             {!timeQuery &&
               (query.startMinute !== null || query.duration !== null) && (
                 <p className="text-sm text-amber-700">
-                  Add a day or a date to check when rooms are free.
+                  Add a day or date to check the loaded schedule.
                 </p>
               )}
 
             <div className="overflow-x-auto">
+              <p className="mb-3 text-xs leading-5 text-[#617583]">Matches use loaded records. Missing coverage means current availability is unverified.</p>
               <table className="w-full text-left text-sm">
                 <thead className="border-b text-zinc-500">
                   <tr>
@@ -444,7 +473,7 @@ export default function ScheduleExplorer({
                         key={room.name}
                         onClick={() => {
                           setSelectedRoom(selected ? null : room.name);
-                          setOpen(false);
+                          closeSearch(true);
                         }}
                         className={`cursor-pointer border-b hover:bg-sky-50 ${selected ? "bg-sky-100" : ""} ${
                           availability && !availability.fits
@@ -520,7 +549,7 @@ export default function ScheduleExplorer({
             <div
               role="group"
               aria-label="View"
-              className="inline-flex overflow-hidden rounded border border-zinc-300 text-sm"
+              className="calendar-view-toggle"
             >
               {(
                 [
@@ -533,7 +562,7 @@ export default function ScheduleExplorer({
                   type="button"
                   aria-pressed={view === value}
                   onClick={() => setView(value)}
-                  className={`px-3 py-1 ${view === value ? "bg-zinc-800 text-white" : "bg-white text-zinc-700 hover:bg-zinc-50"}`}
+                  className=""
                 >
                   {label}
                 </button>
@@ -601,8 +630,8 @@ function AvailabilityText({
       query.startMinute + (query.duration ?? DEFAULT_DURATION),
     );
     return a.fits ? (
-      <span className="text-emerald-700">
-        Free {time}
+      <span className="text-[#477080]">
+        No loaded conflicts {time}
         {every}
       </span>
     ) : (
@@ -616,13 +645,13 @@ function AvailabilityText({
   if (!a.fits)
     return (
       <span className="text-red-700">
-        No free {query.duration ?? 30}-minute window
+        No matching {query.duration ?? 30}-minute window
       </span>
     );
   const shown = a.freeWindows.slice(0, 4);
   return (
-    <span className="text-emerald-700">
-      Free {describeWindows(shown)}
+    <span className="text-[#477080]">
+      No loaded conflicts {describeWindows(shown)}
       {a.freeWindows.length > shown.length ? ", …" : ""}
       {every}
     </span>

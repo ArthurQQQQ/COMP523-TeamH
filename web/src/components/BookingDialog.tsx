@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { roomAvailability, type BusySlot } from "@/lib/room-search";
 import { formatTimeRange, WEEKDAYS, type Weekday } from "@/lib/scheduling";
 import { followUps, sendJson } from "./schedule-actions";
@@ -52,6 +52,7 @@ export default function BookingDialog({
   onDone: (messages: string[]) => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const headingId = useId();
   const [draft, setDraft] = useState<BookingDraft | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -125,6 +126,7 @@ export default function BookingDialog({
   return (
     <dialog
       ref={ref}
+      aria-labelledby={headingId}
       onClose={onClose}
       onClick={(e) => e.target === e.currentTarget && onClose()}
       className="m-auto w-[min(34rem,calc(100vw-2rem))] rounded-lg p-0 shadow-xl backdrop:bg-black/40"
@@ -139,7 +141,7 @@ export default function BookingDialog({
         >
           <div className="flex items-start justify-between gap-4">
             <div>
-              <h2 className="text-lg font-semibold text-zinc-900">{heading}</h2>
+              <h2 id={headingId} className="text-lg font-semibold text-zinc-900">{heading}</h2>
               {state?.replace && <p className="text-zinc-500">Clears {state.replace.label} and books this instead.</p>}
             </div>
             <button type="button" onClick={onClose} className="rounded px-2 py-1 text-zinc-500 hover:bg-zinc-100" aria-label="Close">

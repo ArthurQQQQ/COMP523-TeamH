@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { CalendarItem } from "./ScheduleCalendar";
 import { useScheduleActions } from "./schedule-actions";
 
 /** Details for one course meeting or room booking, opened by clicking it on either view. */
 export default function DetailDialog({ item, onClose }: { item: CalendarItem | null; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const headingId = useId();
 
   useEffect(() => {
     const dialog = ref.current;
@@ -19,6 +20,7 @@ export default function DetailDialog({ item, onClose }: { item: CalendarItem | n
   return (
     <dialog
       ref={ref}
+      aria-labelledby={headingId}
       onClose={onClose}
       // Clicking the backdrop (outside the panel) closes the dialog.
       onClick={(e) => e.target === e.currentTarget && onClose()}
@@ -35,7 +37,7 @@ export default function DetailDialog({ item, onClose }: { item: CalendarItem | n
               >
                 {d.kindLabel}
               </span>
-              <h2 className="text-lg font-semibold leading-snug text-zinc-900">{d.title}</h2>
+              <h2 id={headingId} className="text-lg font-semibold leading-snug text-zinc-900">{d.title}</h2>
             </div>
             <button onClick={onClose} className="rounded px-2 py-1 text-zinc-500 hover:bg-zinc-100" aria-label="Close">
               ✕

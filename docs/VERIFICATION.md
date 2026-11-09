@@ -4,6 +4,9 @@ This is the independent `feature/agent-workbench` branch based on team main `f7b
 the concrete design and local dependency installation, testing and preview on 2026-11-09. No shared
 branch, production database, real calendar or UNC authentication session was changed.
 
+The later interface correction installed and applied Anthropic Frontend Design and Vercel interface/
+React guidance. The current UI and its review workflow are described in [INTERFACE_REDESIGN.md](INTERFACE_REDESIGN.md).
+
 ## Actual environment and results
 
 Local macOS arm64, Node 24.16.0, npm 11.13.0, PostgreSQL 16.15. The existing CI remains Node 22;
@@ -16,10 +19,10 @@ matching eslint-config-next and Zod 4.6.6. No database schema migration was adde
 | Final type generation | Exit 0 |
 | Final TypeScript | Exit 0 |
 | Final ESLint | Exit 0 |
-| Final Vitest | 20 test files, **208 tests passed**, exit 0 |
+| Final Vitest | 21 test files, **222 tests passed**, exit 0 |
 | Final production build | Exit 0 |
-| Final Chromium suite | **12 tests passed**, exit 0, serial execution |
-| Desktop/mobile inspection | 1600×1050 desktop and 390px mobile screenshots inspected; no document overflow |
+| Final Chromium suite | **17 tests passed**, exit 0, serial execution |
+| Desktop/mobile inspection | Actual approximately446px in-app browser, plus1600px wide breakpoint; screenshots and bounds inspected; viewport restored |
 | Diff whitespace checks | Exit 0 |
 
 The final browser run includes the existing room search and duplicate-booking tests, plus source
@@ -27,6 +30,12 @@ status, complete assigned/unassigned previews, actual database preservation for 
 downloaded review data, explicit draft recovery/clear, invalidation of existing and late results,
 ITS file-mode UI compatibility, actual no-model tool execution, exact Agent snapshot downloads,
 rejection of forged apply/actor fields, recoverable errors and mobile layout.
+
+The redesign additionally verifies preserved drafts/back navigation, skip navigation without task
+changes, modified browser link gestures, reversible clear/example replacement, search-focus recovery,
+qualified availability wording, named booking dialogs, no-question CSV tools mode and on-demand week
+calendar/course detail rendering. No screenshots or test assertions are used as evidence of live
+university availability.
 
 An isolated new demo database was created on loopback, migrated and seeded with the repository's
 fictional fixtures. Booking tests wrote only to this disposable database. The demo launcher binds
