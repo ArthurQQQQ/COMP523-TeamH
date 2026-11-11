@@ -1,3 +1,4 @@
+import type { OtherBuildingCourse } from "./export-file";
 
 // Shapes are our best guess at 25Live's space/reservation data; adjust once we have real API access.
 
@@ -46,4 +47,6 @@ export interface TwentyFiveLiveClient {
   listEvents?(): Promise<TwentyFiveLiveEvent[]>;
   /** Notes for the import report, such as rows that were left out. */
   notes?(): Promise<string[]>;
+  /** Classes held outside Sitterson and Brooks, when the source has them (the export file does). */
+  listOtherBuildingCourses?(): Promise<OtherBuildingCourse[]>;
 }

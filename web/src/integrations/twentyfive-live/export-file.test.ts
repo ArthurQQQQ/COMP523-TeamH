@@ -80,6 +80,34 @@ describe("readExport", () => {
     expect(events.map((e) => e.name)).toEqual(["EXAM: ENGL 268.001 / ENGL 268H.001"]);
   });
 
+  it("lists classes in other buildings separately, as weekly meetings", () => {
+    const formal = (r: string) => r.replace('"Some Hall, Room 1"', '"Hanes Art Center, Room 0121, GPC"');
+    const csv = [
+      HEADER,
+      formal(row("COMP 110 001 7695 2269", "8/18/2026", "11:00 AM", "12:15 PM", "AR-0121", { title: "INTRO TO PROGRAMMING", exp: "300" })),
+      formal(row("COMP 110 001 7695 2269", "8/20/2026", "11:00 AM", "12:15 PM", "AR-0121", { title: "INTRO TO PROGRAMMING", exp: "300" })),
+      row("COMP 290 001 15196 2269", "8/18/2026", "1:00 PM", "2:00 PM", "SN-FB236"),
+    ].join("\n");
+    const { reservations, otherBuildingCourses } = readExport(csv, ROOMS);
+    expect(reservations).toHaveLength(0);
+    // FB236 is in Brooks, so it isn't an "other building" even though we don't schedule it.
+    expect(otherBuildingCourses).toEqual([
+      {
+        code: "COMP 110",
+        section: "001",
+        title: "Intro to Programming",
+        building: "Hanes Art Center",
+        room: "AR-0121",
+        days: "TR",
+        startTime: "11:00",
+        endTime: "12:15",
+        startDate: "2026-08-18",
+        endDate: "2026-08-20",
+        expectedEnrollment: 300,
+      },
+    ]);
+  });
+
   it("leaves out rows with no location or in rooms we don't schedule", () => {
     const csv = [
       HEADER,

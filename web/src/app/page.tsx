@@ -1,11 +1,18 @@
 import { auth, devAdmin, isAdmin, signIn, signOut } from "@/auth";
 import type { CalendarItem } from "@/components/ScheduleCalendar";
 import ScheduleExplorer from "@/components/ScheduleExplorer";
+import OtherBuildings from "@/components/OtherBuildings";
+import TableTabs from "@/components/TableTabs";
+import { getTwentyFiveLiveClient, twentyFiveLiveMode } from "@/integrations/twentyfive-live";
+import type { OtherBuildingCourse } from "@/integrations/twentyfive-live/export-file";
 import { getSchedule } from "@/lib/schedule-data";
 import { seriesId } from "@/lib/sheet-rows";
-import { formatDays, formatMinute, formatTimeRange } from "@/lib/scheduling";
+import { formatDays, formatMinute, formatTimeRange, parseDayPattern, parseTime } from "@/lib/scheduling";
 
 export const dynamic = "force-dynamic";
+
+/** "2026-08-18" -> "Aug 18" */
+const shortDate = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", month: "short", day: "numeric" });
 
 /** "Every week" searches check from today through the last date we have data for. */
 function searchRange(items: CalendarItem[]): { from: string; to: string } {
@@ -15,8 +22,19 @@ function searchRange(items: CalendarItem[]): { from: string; to: string } {
   return { from, to: to < from ? from : to };
 }
 
+/** CS classes in other buildings, from the 25Live export file. Read-only; empty for other 25Live modes. */
+async function otherBuildingCourses(): Promise<OtherBuildingCourse[]> {
+  if (twentyFiveLiveMode() !== "file") return [];
+  try {
+    return (await getTwentyFiveLiveClient().listOtherBuildingCourses?.()) ?? [];
+  } catch (err) {
+    console.error("Could not read the 25Live export:", err);
+    return [];
+  }
+}
+
 export default async function Home() {
-  const [session, schedule] = await Promise.all([auth(), getSchedule()]);
+  const [session, schedule, elsewhere] = await Promise.all([auth(), getSchedule(), otherBuildingCourses()]);
   const { rooms, meetings, reservations, conflicts, conflictGroups, capacityIssues, lastSyncs } = schedule;
   const dev = devAdmin();
   const canEdit = Boolean(dev) || isAdmin(session?.user?.email);
@@ -120,6 +138,44 @@ export default async function Home() {
     }),
   ];
 
+  // Classes in other buildings, for their week calendar. Read-only, so no problems or edit actions.
+  const elsewhereItems: CalendarItem[] = elsewhere.map((c) => {
+    const time = `${formatMinute(parseTime(c.startTime))}–${formatMinute(parseTime(c.endTime))}`;
+    return {
+      id: `elsewhere:${c.code}-${c.section}-${c.room}-${c.startTime}`,
+      label: `${c.code}-${c.section}`,
+      roomName: c.room,
+      days: parseDayPattern(c.days),
+      startMinute: parseTime(c.startTime),
+      endMinute: parseTime(c.endTime),
+      startRecur: c.startDate,
+      endRecur: endRecur(new Date(`${c.endDate}T00:00:00Z`)),
+      kind: "course" as const,
+      hasProblem: false,
+      problem: null,
+      details: {
+        title: `${c.code}-${c.section} ${c.title}`,
+        kindLabel: "Course (other building)",
+        rows: [
+          { label: "When", value: `${formatDays(parseDayPattern(c.days))} ${time}` },
+          { label: "Dates", value: `${shortDate(c.startDate)} – ${shortDate(c.endDate)}` },
+          { label: "Room", value: `${c.building}, ${c.room}` },
+          { label: "Enrollment", value: String(c.expectedEnrollment) },
+          { label: "Source", value: "25Live export" },
+        ],
+        problems: [],
+        description: null,
+        link: null,
+      },
+      edit: { title: c.title, description: null, roomId: null, source: "TWENTYFIVE_LIVE" as const, seriesKey: `elsewhere:${c.code}-${c.section}`, enrollment: c.expectedEnrollment },
+    };
+  });
+  // Open on this week while classes are on; otherwise on their first week.
+  const today = new Date().toISOString().slice(0, 10);
+  const elsewhereStart = elsewhere.some((c) => c.startDate <= today && today <= c.endDate)
+    ? undefined
+    : elsewhere.map((c) => c.startDate).sort()[0];
+
   return (
     <main className="mx-auto w-full max-w-6xl space-y-8 px-4 py-8">
       <header className="flex flex-wrap items-center justify-between gap-4">
@@ -156,7 +212,9 @@ export default async function Home() {
         />
       </section>
 
-      {meetings.length > 0 && <section className="overflow-x-auto">
+      {(meetings.length > 0 || elsewhere.length > 0) && <section>
+        <TableTabs tabs={[
+          { id: "cs-rooms", label: `CS rooms (${meetings.length})`, content: (
         <table className="w-full text-left text-sm">
           <thead className="border-b text-zinc-500">
             <tr>
@@ -183,6 +241,11 @@ export default async function Home() {
             ))}
           </tbody>
         </table>
+          ) },
+          ...(elsewhere.length ? [{ id: "other-buildings", label: `Other buildings (${elsewhere.length})`, content: (
+            <OtherBuildings courses={elsewhere} items={elsewhereItems} initialDate={elsewhereStart} />
+          ) }] : []),
+        ]} />
       </section>}
     </main>
   );
