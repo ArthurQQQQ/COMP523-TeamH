@@ -30,6 +30,32 @@ describe("planSemester", () => {
     expect(plan.summary).toEqual({ requested: 2, proposed: 1, unassigned: 1 });
   });
 
+  it("checks only meeting dates retained after explicit exclusions", () => {
+    const data = input([request({ excludedDates: ["2026-10-19"] })]);
+    data.busyByRoom.small = [{
+      label: "Department meeting", days: ["MON"], startMinute: 600, endMinute: 660,
+      startDate: "2026-10-19", endDate: "2026-10-19",
+    }];
+    expect(planSemester(data).assignments[0]).toMatchObject({ room: { id: "small" }, datesChecked: 2 });
+  });
+
+  it("leaves an excluded date open for another request in the same room", () => {
+    const plan = planSemester(input([
+      request({ id: "A", excludedDates: ["2026-10-19"] }),
+      request({ id: "B", startDate: "2026-10-19" }),
+    ], [small]));
+    expect(plan.assignments.map((assignment) => [assignment.request.id, assignment.room.id]))
+      .toEqual([["A", "small"], ["B", "small"]]);
+  });
+
+  it("offers an alternative when the only other draft skips the requested date", () => {
+    const plan = planSemester(input([
+      request({ id: "A", excludedDates: ["2026-10-19"] }),
+      request({ id: "B", startDate: "2026-10-19", preferredBuilding: "SN" }),
+    ]));
+    expect(plan.assignments[1]).toMatchObject({ room: { id: "large" }, alternativeRoomIds: ["small"] });
+  });
+
   it("places the most constrained request first instead of consuming its only room", () => {
     const plan = planSemester(input([request({ id: "A-flexible" }), request({ id: "B-large", enrollment: 50 })]));
     expect(plan.assignments.map((a) => [a.request.id, a.room.id])).toEqual([["A-flexible", "small"], ["B-large", "large"]]);

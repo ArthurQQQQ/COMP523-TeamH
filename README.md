@@ -6,10 +6,13 @@ classroom assignments. Requirements: [docs/D1-specifications.md](docs/D1-specifi
 
 ## Agent workbench development copy
 
-This independent branch extends team main `f7b04ef` (2026-11-04) with a responsive calendar workspace,
-semester CSV planning, draft recovery, CSV/JSON review exports, and a read-only scheduling assistant.
-The original team workspace is preserved. See [the workbench guide](docs/agent-workbench.md) and
-[Agent configuration and limits](docs/agent-backend.md).
+This independent branch combines team main's 25Live export importer and Other buildings view with
+a responsive calendar workspace, semester CSV planning, draft recovery, CSV/JSON review exports, and
+a read-only scheduling assistant. See [the workbench guide](docs/agent-workbench.md),
+[Agent configuration and limits](docs/agent-backend.md), and the [course handoff plan](docs/COURSE_HANDOFF.md).
+
+After unpacking a source archive, follow the handoff plan's local demo steps to reproduce the
+workbench with fictional data in a disposable PostgreSQL database.
 
 The current interface uses four task views and a responsive calendar-first workspace. The installed
 design/developer skills, review process and resulting changes are recorded in
@@ -33,13 +36,13 @@ successful live model call is implied by this branch.
 
 ## Getting started
 
-Prerequisites: Node 20+ and Docker Desktop.
+Prerequisites: Node 22+ and Docker Desktop.
 
 ```bash
 cd web
 cp .env.example .env         # then fill in values (see below)
 openssl rand -base64 32      # paste the output into AUTH_SECRET in .env
-npm install
+npm ci
 npm run db:up                # start Postgres in Docker
 npm run db:migrate           # apply migrations
 npm run db:seed              # load the dummy 25Live + Google Calendar data

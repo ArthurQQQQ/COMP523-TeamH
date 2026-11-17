@@ -11,9 +11,9 @@ const DRAFT_KEY = "comp523.semester-planner.csv.v1";
 const DRAFT_CHANGED = "comp523-semester-planner-draft-changed";
 const focusStyle = "focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#247da5]";
 const EXAMPLE_CSV = [
-  "id,title,enrollment,days,start,end,startDate,endDate,preferredBuilding",
-  "DEMO-101,Fictional seminar,24,MWF,09:00,09:50,2027-01-11,2027-04-30,FB",
-  "DEMO-102,Fictional workshop,45,TR,14:00,15:15,2027-01-11,2027-04-30,SN",
+  "id,title,enrollment,days,start,end,startDate,endDate,preferredBuilding,excludedDates",
+  "DEMO-101,Fictional seminar,24,MWF,09:00,09:50,2027-01-11,2027-04-30,FB,2027-03-15|2027-03-17",
+  "DEMO-102,Fictional workshop,45,TR,14:00,15:15,2027-01-11,2027-04-30,SN,",
 ].join("\n");
 
 interface StoredDraft {
@@ -226,12 +226,12 @@ export default function SemesterPlanner({ canEdit }: { canEdit: boolean }) {
                 onChange={(event) => { setUndoDraft(null); updateCsv(event.target.value); }}
                 rows={7}
                 spellCheck={false}
-                placeholder="id,title,enrollment,days,start,end,startDate,endDate,preferredBuilding…"
+                placeholder="id,title,enrollment,days,start,end,startDate,endDate,preferredBuilding,excludedDates"
                 className="ui-field mt-2 w-full min-w-0 resize-y font-mono text-xs leading-6"
               />
               <details className="mt-2 text-xs leading-5 text-[#617583]">
                 <summary className={`w-fit cursor-pointer rounded ${focusStyle}`}>CSV format</summary>
-                <p className="mt-2 max-w-2xl break-words">Required columns: id, title, enrollment, days, start, end, startDate, endDate. Add preferredBuilding when needed. Use MWF or TR, 24-hour HH:mm times, and YYYY-MM-DD dates in the loaded schedule&apos;s time zone.</p>
+                <p className="mt-2 max-w-2xl break-words">Include id, title, enrollment, days, start, end, startDate and endDate. Use MWF or TR, 24-hour HH:mm times, and YYYY-MM-DD dates in the loaded schedule&apos;s time zone. Add preferredBuilding when needed. To skip specific meetings, add an excludedDates column with dates separated by |, such as 2027-03-15|2027-03-17.</p>
               </details>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#dfe7eb] pt-4">

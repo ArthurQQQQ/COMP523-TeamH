@@ -12,6 +12,8 @@ export interface SemesterRequest {
   startDate: string;
   endDate: string;
   preferredBuilding?: string;
+  /** Explicit local calendar dates on which this course does not meet. */
+  excludedDates?: string[];
 }
 
 export interface PlannerRoom {
@@ -106,6 +108,24 @@ function matchingDates(request: SemesterRequest): number {
   return count;
 }
 
+function validateExcludedDates(dates: string[] | undefined, days: Weekday[], start: number, end: number, label: string): string[] | undefined {
+  if (dates === undefined) return undefined;
+  if (!Array.isArray(dates) || dates.length > MAX_DAYS) {
+    throw new Error(`${label} needs excludedDates as a list of at most ${MAX_DAYS} dates.`);
+  }
+  const excluded = new Set<string>();
+  for (const date of dates) {
+    const time = calendarDate(date, `${label} excluded date`);
+    if (time < start || time > end) throw new Error(`${label} excluded date ${date} is outside the date range.`);
+    if (!days.includes(JS_WEEKDAYS[new Date(time).getUTCDay()])) {
+      throw new Error(`${label} excluded date ${date} does not match the meeting days.`);
+    }
+    if (excluded.has(date)) throw new Error(`${label} has duplicate excluded date ${date}.`);
+    excluded.add(date);
+  }
+  return excluded.size ? [...excluded].sort(compareText) : undefined;
+}
+
 /** Validate and copy requests without changing the caller's objects. Shared by CSV import. */
 export function validateSemesterRequests(requests: SemesterRequest[]): SemesterRequest[] {
   if (!Array.isArray(requests)) throw new Error("requests must be an array.");
@@ -130,18 +150,23 @@ export function validateSemesterRequests(requests: SemesterRequest[]): SemesterR
     if (request.preferredBuilding !== undefined && typeof request.preferredBuilding !== "string") {
       throw new Error(`${label} preferredBuilding must be text.`);
     }
+    const days = cleanDays(request.days, label);
+    const excludedDates = validateExcludedDates(request.excludedDates, days, start, end, label);
     const cleaned: SemesterRequest = {
       id,
       title: request.title.trim(),
       enrollment: request.enrollment,
-      days: cleanDays(request.days, label),
+      days,
       startMinute: request.startMinute,
       endMinute: request.endMinute,
       startDate: request.startDate,
       endDate: request.endDate,
       preferredBuilding: request.preferredBuilding?.trim() || undefined,
+      ...(excludedDates ? { excludedDates } : {}),
     };
-    if (matchingDates(cleaned) === 0) throw new Error(`${label} has no matching meeting dates in its date range.`);
+    const meetingCount = matchingDates(cleaned);
+    if (meetingCount === 0) throw new Error(`${label} has no matching meeting dates in its date range.`);
+    if (meetingCount === excludedDates?.length) throw new Error(`${label} has no meeting dates remaining after exclusions.`);
     return cleaned;
   });
 }
@@ -173,8 +198,10 @@ function copyBusy(slots: PlannerBusySlot[], roomId: string): PlannerBusySlot[] {
     const label = `Loaded occupancy ${index + 1} for room "${roomId}"`;
     if (!slot || typeof slot.label !== "string") throw new Error(`${label} needs a label.`);
     validateTime(slot.startMinute, slot.endMinute, label);
-    dateRange(slot.startDate, slot.endDate, label);
-    return { ...slot, label: slot.label.trim() || "Existing occupancy", days: cleanDays(slot.days, label) };
+    const { start, end } = dateRange(slot.startDate, slot.endDate, label);
+    const days = cleanDays(slot.days, label);
+    const excludedDates = validateExcludedDates(slot.excludedDates, days, start, end, label);
+    return { ...slot, label: slot.label.trim() || "Existing occupancy", days, excludedDates };
   });
 }
 
@@ -202,7 +229,7 @@ function availability(request: SemesterRequest, slots: PlannerBusySlot[]) {
   return roomAvailability(
     slots,
     { ...EMPTY_QUERY, days: request.days, startMinute: request.startMinute, duration: request.endMinute - request.startMinute },
-    { from: request.startDate, to: request.endDate },
+    { from: request.startDate, to: request.endDate, excludedDates: request.excludedDates },
     ALL_DAY,
   )!;
 }
@@ -235,6 +262,8 @@ export function planSemester(input: SemesterPlanInput): SemesterPlan {
     pending.sort((a, b) => a.candidates.length - b.candidates.length || compareText(a.request.id, b.request.id));
     const { request, candidates } = pending.shift()!;
     const room = candidates[0];
+    const skipped = request.excludedDates?.length ?? 0;
+    const exclusionNotes = skipped ? [`Skipped ${skipped} meeting date${skipped === 1 ? "" : "s"} specified in the course CSV.`] : [];
     if (!room) {
       const fitting = rankRooms(request, rooms.filter((candidate) => candidate.capacity >= request.enrollment));
       const reasons = !rooms.length
@@ -248,7 +277,7 @@ export function planSemester(input: SemesterPlanInput): SemesterPlan {
               return `${candidate.name}: overlaps ${result.blockers.join(", ") || "an existing occupancy"}.`;
             }),
           ];
-      unassigned.push({ request, reasons });
+      unassigned.push({ request, reasons: [...reasons, ...exclusionNotes] });
       continue;
     }
 
@@ -260,6 +289,7 @@ export function planSemester(input: SemesterPlanInput): SemesterPlan {
       reasons: [
         `${room.name} has ${room.capacity} seats for ${request.enrollment} students.`,
         `No overlap was found on ${checked.dates} meeting date${checked.dates === 1 ? "" : "s"} in the loaded schedule and this draft.`,
+        ...exclusionNotes,
         ...(request.preferredBuilding
           ? [prefers(room, request) ? `Matches preferred building ${request.preferredBuilding}.` : `No feasible room matches preferred building ${request.preferredBuilding}; used another building.`]
           : []),
@@ -275,6 +305,7 @@ export function planSemester(input: SemesterPlanInput): SemesterPlan {
       endMinute: request.endMinute,
       startDate: request.startDate,
       endDate: request.endDate,
+      excludedDates: request.excludedDates,
     };
     busy.get(room.id)!.push(proposed);
 

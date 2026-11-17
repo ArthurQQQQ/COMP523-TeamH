@@ -23,6 +23,28 @@ describe("parseSemesterCsv", () => {
     expect(parseSemesterCsv(csv)[0].title).toBe("Lecture\nWorkshop");
   });
 
+  it("imports optional meeting exclusions without requiring them on other rows", () => {
+    const csv = `${header},excludedDates\n${row},2026-11-27 | 2026-11-25\n${row.replace("COMP-1", "COMP-2")},`;
+    const [first, second] = parseSemesterCsv(csv);
+    expect(first.excludedDates).toEqual(["2026-11-25", "2026-11-27"]);
+    expect(second.excludedDates).toBeUndefined();
+  });
+
+  it.each([
+    ["2026-11-31", /valid calendar date/],
+    ["2026-11-25|2026-11-25", /duplicate excluded date/i],
+    ["2026-12-09", /outside the.*date range/i],
+    ["2026-11-26", /does not match.*meeting days/i],
+    ["2026-11-25|", /ISO date/],
+  ])("rejects invalid excludedDates value %s", (dates, message) => {
+    expect(() => parseSemesterCsv(`${header},excludedDates\n${row},${dates}`)).toThrow(message);
+  });
+
+  it("rejects a course whose only meeting is excluded", () => {
+    const onlyMeeting = row.replace("2026-08-17,2026-12-07", "2026-11-25,2026-11-25");
+    expect(() => parseSemesterCsv(`${header},excludedDates\n${onlyMeeting},2026-11-25`)).toThrow(/no meeting dates remain/i);
+  });
+
   it("allows 24:00 as an end, but never a start or a reversed interval", () => {
     const csv = `${header}\nCOMP-1,Evening class,10,MON,23:00,24:00,2026-10-05,2026-10-05`;
     expect(parseSemesterCsv(csv)[0]).toMatchObject({ startMinute: 1380, endMinute: 1440 });

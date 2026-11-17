@@ -2,7 +2,7 @@ import { parseDayPattern, parseTime } from "./scheduling";
 import { validateSemesterRequests, type SemesterRequest } from "./semester-planner";
 
 const REQUIRED = ["id", "title", "enrollment", "days", "start", "end", "startDate", "endDate"] as const;
-const ALLOWED = [...REQUIRED, "preferredBuilding"];
+const ALLOWED = [...REQUIRED, "preferredBuilding", "excludedDates"];
 
 interface CsvRow {
   fields: string[];
@@ -66,7 +66,7 @@ function readRows(csv: string): CsvRow[] {
 
 /**
  * Import course requests, not bookings. Invalid rows reject the whole import instead of silently
- * dropping courses. The optional preferredBuilding column can be omitted entirely.
+ * dropping courses. The preferredBuilding and excludedDates columns are optional.
  */
 export function parseSemesterCsv(csv: string): SemesterRequest[] {
   if (typeof csv !== "string") throw new Error("CSV input must be text.");
@@ -99,6 +99,7 @@ export function parseSemesterCsv(csv: string): SemesterRequest[] {
     if (!/^\d+$/.test(enrollmentText) || !Number.isSafeInteger(enrollment) || enrollment <= 0) {
       throw new Error(`CSV line ${line}: enrollment must be a positive integer.`);
     }
+    const exclusions = value("excludedDates");
     try {
       return {
         id: value("id"),
@@ -111,6 +112,7 @@ export function parseSemesterCsv(csv: string): SemesterRequest[] {
         startDate: value("startDate"),
         endDate: value("endDate"),
         preferredBuilding: value("preferredBuilding") || undefined,
+        excludedDates: exclusions ? exclusions.split("|").map((date) => date.trim()) : undefined,
       };
     } catch (error) {
       throw new Error(`CSV line ${line}: ${error instanceof Error ? error.message : "invalid course data"}`);

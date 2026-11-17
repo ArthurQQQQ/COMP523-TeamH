@@ -10,6 +10,12 @@ implementation plan are in `docs/superpowers/`.
   existing booking/edit/cancel/conflict handling, and an expandable course list.
 - Semester CSV preview for fixed course times, capacity, building preferences and whole-semester
   stored conflicts. Requests that cannot be placed keep their explanations.
+- Add the optional `excludedDates` CSV column to skip individually confirmed dates for a course,
+  such as `2027-03-15|2027-03-17` for a Monday/Wednesday course. Dates must fall within the request
+  and match its weekdays. Both planning screens and exports retain the exclusions. Confirm dates
+  for each course, including any exams or make-up meetings, before importing the request.
+- In ITS file mode, administrators can open **Courses → Other buildings** for CS classes outside
+  Brooks and Sitterson. The reference calendar uses the meeting dates recorded in the export.
 - Explicit browser draft restoration and clearing. Editing input invalidates old results and pending
   responses cannot overwrite newer input.
 - Review CSV/JSON downloads with request IDs, assigned/unassigned results, source modes, warnings and
@@ -72,7 +78,8 @@ itself; its environment must include `COMP523_DEMO_DATABASE_URL`. It will not re
 - No service-client implementation or fresh approval exists for real-time 25Live. ITS files remain
   snapshots. Existing sync timestamps cannot establish room/date coverage; all current coverage rows
   therefore say `unknown`, and proposed rooms remain provisional.
-- The imported weekly pattern still needs verified holiday/exam/cancellation rules. The planner is
+- The weekly pattern for already imported in-building classes still needs verified
+  holiday/exam/cancellation rules. The planner is
   greedy, holds existing courses fixed and does not promise a globally optimal schedule.
 - Production calendar writes, university authentication/access, customer acceptance and deployment
   were not exercised. No shared GitHub branch was changed by this work.

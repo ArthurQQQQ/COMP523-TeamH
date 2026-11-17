@@ -208,7 +208,7 @@ export default function AgentAssistant({ canEdit }: { canEdit: boolean }) {
               <summary className={`cursor-pointer rounded-lg px-3 py-3 text-xs font-medium text-[#617583] ${focusStyle}`}>Attach course CSV <span className="ml-1 font-normal">({csv.trim() ? "attached" : connection?.mode === "tools" ? "required for planning" : "optional"})</span></summary>
               <div className="space-y-2 border-t border-[#dfe7eb] px-3 py-3">
                 <label htmlFor="agent-csv" className="block text-xs font-medium text-[#182c35]">Course requests CSV</label>
-                <p id="agent-csv-help" className="break-words text-xs leading-5 text-[#617583]">Include id, title, enrollment, days, start, end, startDate, endDate, and optional preferredBuilding. Maximum 100 KB.</p>
+                <p id="agent-csv-help" className="break-words text-xs leading-5 text-[#617583]">Include id, title, enrollment, days, start, end, startDate and endDate. Add preferredBuilding when needed. Use excludedDates to skip specific meetings, such as 2027-03-15|2027-03-17. Maximum 100 KB.</p>
                 <textarea ref={csvField} id="agent-csv" name="courseCsv" autoComplete="off" value={csv} onChange={(event) => { invalidate(); setCsv(event.target.value); }} aria-describedby="agent-csv-help" rows={6} spellCheck={false} placeholder="id,title,enrollment,days,start,end,startDate,endDate…" className="ui-field w-full min-w-0 resize-y font-mono text-xs" />
                 {csv && <button type="button" onClick={() => { invalidate(); setCsv(""); }} className={`rounded text-xs text-[#617583] underline underline-offset-4 ${focusStyle}`}>Remove attached CSV</button>}
               </div>

@@ -5,7 +5,7 @@ import { exportSemesterCsv, exportSemesterJson } from "./planning-export";
 
 const requests = [
   { id: "REQ-1", title: '=HYPERLINK("https://example.invalid")', enrollment: 20, days: ["MON" as const], startMinute: 540, endMinute: 600, startDate: "2027-01-11", endDate: "2027-04-30" },
-  { id: "REQ-2", title: "Topics, theory\nand practice", enrollment: 999, days: ["TUE" as const], startMinute: 600, endMinute: 660, startDate: "2027-01-11", endDate: "2027-04-30", preferredBuilding: "PREFERRED-BUILDING" },
+  { id: "REQ-2", title: "Topics, theory\nand practice", enrollment: 999, days: ["TUE" as const], startMinute: 600, endMinute: 660, startDate: "2027-01-11", endDate: "2027-04-30", preferredBuilding: "PREFERRED-BUILDING", excludedDates: ["2027-03-16", "2027-03-23"] },
 ];
 const preview: SemesterPreview = {
   plan: planSemester({ requests, rooms: [{ id: "room-1", name: "FB009", capacity: 80 }], busyByRoom: {} }),
@@ -27,6 +27,8 @@ describe("planning review exports", () => {
     expect(csv).toContain("999 students");
     expect(csv).toContain("preferred_building");
     expect(csv).toContain("PREFERRED-BUILDING");
+    expect(csv).toContain("excluded_dates");
+    expect(csv).toContain("2027-03-16|2027-03-23");
     expect(csv).toContain('"Topics, theory\nand practice"');
   });
 
@@ -36,6 +38,7 @@ describe("planning review exports", () => {
     const json = JSON.parse(exportSemesterJson(preview));
     expect(json.plan.assignments[0].request.title).toBe('=HYPERLINK("https://example.invalid")');
     expect(json.plan.unassigned[0].request.id).toBe("REQ-2");
+    expect(json.plan.unassigned[0].request.excludedDates).toEqual(["2027-03-16", "2027-03-23"]);
     expect(json.coverage).toEqual(preview.coverage);
     expect(json.sources.twentyFiveLiveMode).toBe("file");
   });

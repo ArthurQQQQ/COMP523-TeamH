@@ -35,7 +35,8 @@ function request(value: unknown): boolean {
     strings(value.days) && value.days.length > 0 && value.days.every((day) => weekdays.includes(day)) &&
     count(value.startMinute) && count(value.endMinute) && value.startMinute < value.endMinute && value.endMinute <= 1440 &&
     date(value.startDate) && date(value.endDate) && value.startDate <= value.endDate &&
-    (value.preferredBuilding === undefined || typeof value.preferredBuilding === "string");
+    (value.preferredBuilding === undefined || typeof value.preferredBuilding === "string") &&
+    (value.excludedDates === undefined || (strings(value.excludedDates) && value.excludedDates.every(date)));
 }
 
 function assignment(value: unknown): boolean {
