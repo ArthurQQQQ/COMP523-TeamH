@@ -5,7 +5,8 @@
 // - Combined sections that share a room and time all term ("ENGL 268 001 BG …" and "ENGL 268H 001 BG …")
 //   become one meeting, so they don't show up as a conflict with each other.
 // - Everything else (meetings, workshops, exams) becomes one booking per date.
-// - Rows with no location, or in rooms outside config/rooms.json, are left out and counted.
+// - Rows with no location, or in rooms outside config/rooms.json, are left out and counted. Classes held
+//   outside Sitterson and Brooks are kept as a separate read-only list (see `otherBuildingCourses`).
 import fs from "node:fs";
 import path from "node:path";
 import { normalizeRoomName } from "@/lib/scheduling";
@@ -49,6 +50,7 @@ const COLUMNS = {
   end: "Event End",
   takedown: "Takedown",
   location: "Location",
+  formalName: "Formal Name",
   expected: "Exp. Head Count",
   registered: "Reg. Head Count",
   title: "Event Title",
@@ -66,15 +68,62 @@ export interface ExportData {
   spaces: TwentyFiveLiveSpace[];
   reservations: TwentyFiveLiveReservation[];
   events: TwentyFiveLiveEvent[];
+  /** Course sections held outside Sitterson and Brooks: shown in the app, but not scheduled or checked for conflicts. */
+  otherBuildingCourses: OtherBuildingCourse[];
   /** What was left out or merged, for the import report. */
   notes: string[];
 }
 
+export interface OtherBuildingCourse {
+  code: string; // "COMP 110"
+  section: string;
+  title: string;
+  building: string; // "Hanes Art Center"
+  room: string; // "AR-0121", 25Live's room code
+  days: string; // "TR"
+  startTime: string; // "11:00"
+  endTime: string;
+  startDate: string;
+  endDate: string;
+  meetingDates: string[];
+  expectedEnrollment: number;
+}
+
+interface SectionGroup {
+  row: ExportRow;
+  room: string;
+  dates: Set<string>;
+}
+
+/** Combined sections (same room, times, and dates, all tagged as combined) folded into one weekly meeting. */
+function foldSections(groups: Iterable<SectionGroup>) {
+  const merged = new Map<string, { row: ExportRow; room: string; dates: string[]; partners: ExportRow[] }>();
+  for (const { row, room, dates } of groups) {
+    const sorted = [...dates].sort();
+    const tagged = SECTION.exec(row.name)![4];
+    const key = tagged ? [room, row.start, row.end, sorted.join()].join("|") : `solo|${row.name}|${room}|${row.start}|${row.end}`;
+    const existing = merged.get(key);
+    if (existing) existing.partners.push(row);
+    else merged.set(key, { row, room, dates: sorted, partners: [] });
+  }
+  return [...merged.values()].map(({ row, room, dates, partners }) => {
+    const [, subject, catalog, section, , classNumber, term] = SECTION.exec(row.name)!;
+    const days = [...new Set(dates.map((d) => DAY_LETTERS[(new Date(`${d}T00:00:00Z`).getUTCDay() + 6) % 7]))]
+      .sort((a, b) => DAY_LETTERS.indexOf(a) - DAY_LETTERS.indexOf(b))
+      .join("");
+    const others = partners.map((p) => SECTION.exec(p.name)!).map((m) => `${m[1]} ${m[2]}.${m[3]}`);
+    // Combined sections each carry the shared total, so take the largest rather than adding them up.
+    const headCount = Math.max(...[row, ...partners].map((r) => Number(r.expected) || Number(r.registered) || 0));
+    const title = titleCase(row.title) + (others.length ? ` (combined with ${others.join(", ")})` : "");
+    return { row, room, dates, subject, catalog, section, classNumber, term, days, others, headCount, title };
+  });
+}
+
 /** Reads the export. `rooms` are the room names we schedule (config/rooms.json). */
 export function readExport(csv: string, rooms: string[]): ExportData {
-  const [header, ...lines] = parseCsv(csv.replace(/^﻿/, ""));
+  const [header = [], ...lines] = parseCsv(csv.replace(/^﻿/, ""));
   const index = Object.fromEntries(Object.entries(COLUMNS).map(([key, column]) => [key, header.indexOf(column)])) as Record<keyof typeof COLUMNS, number>;
-  const missing = Object.entries(index).filter(([, i]) => i < 0).map(([key]) => COLUMNS[key as keyof typeof COLUMNS]);
+  const missing = Object.entries(index).filter(([key, i]) => key !== "formalName" && i < 0).map(([key]) => COLUMNS[key as keyof typeof COLUMNS]);
   if (missing.length) throw new Error(`The 25Live export is missing columns: ${missing.join(", ")}.`);
   const rows: ExportRow[] = lines.map((cells) => Object.fromEntries(Object.entries(index).map(([key, i]) => [key, (cells[i] ?? "").trim()])) as ExportRow);
 
@@ -82,7 +131,8 @@ export function readExport(csv: string, rooms: string[]): ExportData {
   const spaceIds = new Map<string, number>();
   const outside = new Map<string, number>();
   let noLocation = 0;
-  const courseGroups = new Map<string, { row: ExportRow; room: string; dates: Set<string> }>();
+  const courseGroups = new Map<string, SectionGroup>();
+  const otherBuildingGroups = new Map<string, SectionGroup>();
   const events = new Map<string, TwentyFiveLiveEvent>();
 
   for (const row of rows) {
@@ -94,6 +144,13 @@ export function readExport(csv: string, rooms: string[]): ExportData {
     const room = normalizeRoomName(row.location.replace(/^[A-Z]+-/, ""));
     if (!known.has(room)) {
       outside.set(row.location, (outside.get(row.location) ?? 0) + 1);
+      // "SN-" is Sitterson and Brooks; a class in any other building goes on the separate list.
+      if (SECTION.test(row.name) && !row.location.startsWith("SN-")) {
+        const key = [row.name, row.location, row.start, row.end].join("|");
+        const group = otherBuildingGroups.get(key) ?? { row, room: row.location, dates: new Set<string>() };
+        group.dates.add(isoDate(row.day));
+        otherBuildingGroups.set(key, group);
+      }
       continue;
     }
     if (!spaceIds.has(room)) spaceIds.set(room, spaceIds.size + 1);
@@ -143,27 +200,10 @@ export function readExport(csv: string, rooms: string[]): ExportData {
     });
   }
 
-  // Combined sections: same room, same times, same dates, and both tagged as combined.
-  const merged = new Map<string, { row: ExportRow; room: string; dates: string[]; partners: ExportRow[] }>();
   const reservationsOut: TwentyFiveLiveReservation[] = [];
   const mergeNotes: string[] = [];
-  for (const { row, room, dates } of courseGroups.values()) {
-    const sorted = [...dates].sort();
-    const tagged = SECTION.exec(row.name)![4];
-    const key = tagged ? [room, row.start, row.end, sorted.join()].join("|") : `solo|${row.name}|${room}|${row.start}`;
-    const existing = merged.get(key);
-    if (existing) existing.partners.push(row);
-    else merged.set(key, { row, room, dates: sorted, partners: [] });
-  }
-  for (const { row, room, dates, partners } of merged.values()) {
-    const [, subject, catalog, section, , classNumber, term] = SECTION.exec(row.name)!;
-    const days = [...new Set(dates.map((d) => DAY_LETTERS[(new Date(`${d}T00:00:00Z`).getUTCDay() + 6) % 7]))]
-      .sort((a, b) => DAY_LETTERS.indexOf(a) - DAY_LETTERS.indexOf(b))
-      .join("");
-    const others = partners.map((p) => SECTION.exec(p.name)!).map((m) => `${m[1]} ${m[2]}.${m[3]}`);
+  for (const { row, room, dates, subject, catalog, section, classNumber, term, days, others, headCount, title } of foldSections(courseGroups.values())) {
     if (others.length) mergeNotes.push(`${subject} ${catalog}.${section} with ${others.join(", ")} in ${room}`);
-    // Combined sections each carry the shared total, so take the largest rather than adding them up.
-    const headCount = Math.max(...[row, ...partners].map((r) => Number(r.expected) || Number(r.registered) || 0));
     reservationsOut.push({
       reservation_id: `25live:${classNumber}:${room}:${to24h(row.start).replace(":", "")}`,
       event_name: row.name,
@@ -171,7 +211,7 @@ export function readExport(csv: string, rooms: string[]): ExportData {
       subject,
       catalog_number: catalog,
       section,
-      title: titleCase(row.title) + (others.length ? ` (combined with ${others.join(", ")})` : ""),
+      title,
       expected_head_count: headCount,
       space_id: spaceIds.get(room)!,
       meeting_pattern: { days, start_time: to24h(row.start), end_time: to24h(row.end) },
@@ -179,6 +219,24 @@ export function readExport(csv: string, rooms: string[]): ExportData {
       end_date: dates[dates.length - 1],
     });
   }
+
+  const otherBuildingCourses: OtherBuildingCourse[] = foldSections(otherBuildingGroups.values())
+    .map(({ row, room, dates, subject, catalog, section, days, headCount, title }) => ({
+      code: `${subject} ${catalog}`,
+      section,
+      title,
+      // "Hanes Art Center, Room 0121, GPC, …" -> "Hanes Art Center"
+      building: row.formalName.split(",")[0].trim() || room,
+      room,
+      days,
+      startTime: to24h(row.start),
+      endTime: to24h(row.end),
+      startDate: dates[0],
+      endDate: dates[dates.length - 1],
+      meetingDates: dates,
+      expectedEnrollment: headCount,
+    }))
+    .sort((a, b) => a.code.localeCompare(b.code, "en", { numeric: true }) || a.section.localeCompare(b.section));
 
   const notes = [
     `${noLocation} rows had no location (mostly independent study like COMP 991) and were left out.`,
@@ -192,6 +250,7 @@ export function readExport(csv: string, rooms: string[]): ExportData {
     spaces: [...spaceIds].map(([name, id]) => ({ space_id: id, space_name: name, max_capacity: 0 })),
     reservations: reservationsOut,
     events: [...events.values()],
+    otherBuildingCourses,
     notes,
   };
 }
@@ -214,6 +273,9 @@ export function exportFileClient(file: string, rooms: string[]): TwentyFiveLiveC
     },
     async notes() {
       return load().notes;
+    },
+    async listOtherBuildingCourses() {
+      return load().otherBuildingCourses;
     },
   };
 }

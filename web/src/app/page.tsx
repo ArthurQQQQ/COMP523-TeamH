@@ -4,11 +4,14 @@ import ScheduleExplorer from "@/components/ScheduleExplorer";
 import SemesterPlanner from "@/components/SemesterPlanner";
 import AgentAssistant from "@/components/AgentAssistant";
 import WorkspaceShell from "@/components/WorkspaceShell";
-import { twentyFiveLiveMode } from "@/integrations/twentyfive-live";
 import { integrationMode } from "@/integrations/types";
+import OtherBuildings from "@/components/OtherBuildings";
+import TableTabs from "@/components/TableTabs";
+import { getTwentyFiveLiveClient, twentyFiveLiveMode } from "@/integrations/twentyfive-live";
+import type { OtherBuildingCourse } from "@/integrations/twentyfive-live/export-file";
 import { getSchedule } from "@/lib/schedule-data";
 import { seriesId } from "@/lib/sheet-rows";
-import { formatDays, formatMinute, formatTimeRange } from "@/lib/scheduling";
+import { formatDays, formatMinute, formatTimeRange, parseDayPattern, parseTime } from "@/lib/scheduling";
 
 export const dynamic = "force-dynamic";
 
@@ -20,11 +23,23 @@ function searchRange(items: CalendarItem[]): { from: string; to: string } {
   return { from, to: to < from ? from : to };
 }
 
+/** CS classes in other buildings, from the 25Live export file. Read-only; empty for other 25Live modes. */
+async function otherBuildingCourses(): Promise<OtherBuildingCourse[]> {
+  if (twentyFiveLiveMode() !== "file") return [];
+  try {
+    return (await getTwentyFiveLiveClient().listOtherBuildingCourses?.()) ?? [];
+  } catch (err) {
+    console.error("Could not read the 25Live export:", err);
+    return [];
+  }
+}
+
 export default async function Home() {
   const [session, schedule] = await Promise.all([auth(), getSchedule()]);
   const { rooms, meetings, reservations, conflicts, conflictGroups, capacityIssues, lastSyncs } = schedule;
   const dev = devAdmin();
   const canEdit = Boolean(dev) || isAdmin(session?.user?.email);
+  const elsewhere = canEdit ? await otherBuildingCourses() : [];
 
   const conflictIds = new Set(conflicts.flatMap((c) => [c.meetingId, c.otherMeetingId]));
   const capacityIds = new Set(capacityIssues.map((c) => c.meetingId));
@@ -139,6 +154,48 @@ export default async function Home() {
   );
   const liveMode = twentyFiveLiveMode();
   const googleMode = integrationMode("GOOGLE_CALENDAR_MODE");
+
+  // Use the exact exported dates for the reference calendar.
+  const elsewhereItems: CalendarItem[] = elsewhere.flatMap((c) => {
+    const startMinute = parseTime(c.startTime);
+    const endMinute = parseTime(c.endTime);
+    const days = parseDayPattern(c.days);
+    const time = formatTimeRange(startMinute, endMinute);
+    return c.meetingDates.map((date) => ({
+      id: `elsewhere:${c.code}-${c.section}-${c.room}-${c.startTime}-${c.endTime}-${date}`,
+      label: `${c.code}-${c.section}`,
+      roomName: c.room,
+      days,
+      startMinute,
+      endMinute,
+      startRecur: date,
+      endRecur: endRecur(new Date(`${date}T00:00:00Z`)),
+      kind: "course" as const,
+      hasProblem: false,
+      problem: null,
+      details: {
+        title: `${c.code}-${c.section} ${c.title}`,
+        kindLabel: "Course (other building)",
+        rows: [
+          { label: "When", value: time },
+          { label: "Date", value: day(new Date(`${date}T00:00:00Z`)) },
+          { label: "Room", value: `${c.building}, ${c.room}` },
+          { label: "Enrollment", value: String(c.expectedEnrollment) },
+          { label: "Source", value: "25Live export" },
+        ],
+        problems: [],
+        description: null,
+        link: null,
+      },
+      edit: { title: c.title, description: null, roomId: null, source: "TWENTYFIVE_LIVE" as const, seriesKey: `elsewhere:${c.code}-${c.section}`, enrollment: c.expectedEnrollment },
+    }));
+  });
+  // Open on this week while classes are on; otherwise on their first week.
+  const today = new Date().toISOString().slice(0, 10);
+  const elsewhereStart = elsewhere.some((c) => c.startDate <= today && today <= c.endDate)
+    ? undefined
+    : elsewhere.map((c) => c.startDate).sort()[0];
+
   return (
     <WorkspaceShell
       account={account}
@@ -164,14 +221,23 @@ export default async function Home() {
       </section>}
       semester={<SemesterPlanner canEdit={canEdit} />}
       assistant={<AgentAssistant canEdit={canEdit} />}
-      courses={<section className="course-panel view-panel"><div className="panel-heading"><h2>Loaded course meetings</h2><p>Review room assignments, enrollment and source data.</p></div>
+      courses={<TableTabs tabs={[
+        { id: "cs-rooms", label: `CS rooms (${meetings.length})`, content: <section className="course-panel view-panel"><div className="panel-heading"><h2>Loaded course meetings</h2><p>Review room assignments, enrollment and source data.</p></div>
         {meetings.length ? <div className="course-table-scroll"><table className="course-table">
           <thead><tr><th scope="col">Course</th><th scope="col">Title</th><th scope="col">Days</th><th scope="col">Time</th><th scope="col">Room</th><th scope="col">Enrollment / seats</th><th scope="col">Source</th></tr></thead>
           <tbody>{meetings.map((m) => <tr key={m.id} className={problemIds.has(m.id) ? "needs-review" : ""}>
             <td className="course-code">{m.course.code}-{m.course.section}</td><td>{m.course.title}</td><td>{formatDays(m.days)}</td><td className="whitespace-nowrap">{formatMinute(m.startMinute)}–{formatMinute(m.endMinute)}</td><td>{m.room?.name ?? <span className="unassigned-label">Needs a room</span>}</td><td>{m.course.expectedEnrollment} / {m.room?.capacity ?? "—"}</td><td><span className="table-source">{m.source === "LOCAL" ? "Edited here" : m.source === "TWENTYFIVE_LIVE" ? "25Live" : "Google Calendar"}</span></td>
           </tr>)}</tbody>
         </table></div> : <p className="empty-message">No course meetings are loaded. Import approved course data before planning.</p>}
-      </section>}
+      </section> },
+        ...(elsewhere.length ? [{
+          id: "other-buildings",
+          label: `Other buildings (${elsewhere.length})`,
+          content: <section className="course-panel view-panel" aria-label="CS courses in other buildings">
+            <OtherBuildings courses={elsewhere} items={elsewhereItems} initialDate={elsewhereStart} />
+          </section>,
+        }] : []),
+      ]} />}
     />
   );
 }
