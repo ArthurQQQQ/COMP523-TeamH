@@ -17,6 +17,9 @@ export interface TwentyFiveLiveReservation {
   subject: string;
   catalog_number: string;
   section: string;
+  class_number?: string;
+  /** Cross-listed sections occupying this same teaching activity. */
+  combined_sections?: { class_number: string; subject: string; catalog_number: string; section: string }[];
   title: string;
   instructor?: string;
   expected_head_count: number;
@@ -24,6 +27,7 @@ export interface TwentyFiveLiveReservation {
   meeting_pattern: { days: string; start_time: string; end_time: string };
   start_date: string;
   end_date: string;
+  meeting_dates?: string[];
 }
 
 /** One date of a non-course booking (a meeting, workshop, exam…). */

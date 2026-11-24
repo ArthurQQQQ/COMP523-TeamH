@@ -1,5 +1,10 @@
 # Agent workbench verification — 2026-11-09
 
+Historical record. For the current scheduling Agent changes, see
+[November 24 verification](VERIFICATION-2026-11-24.md) and
+[implementation/handoff](AGENT_COMPLETION_2026-11-24.md). Counts and schema statements below describe
+the November 9 revision only.
+
 This is the independent `feature/agent-workbench` branch based on team main `f7b04ef`. Arthur approved
 the concrete design and local dependency installation, testing and preview on 2026-11-09. No shared
 branch, production database, real calendar or UNC authentication session was changed.

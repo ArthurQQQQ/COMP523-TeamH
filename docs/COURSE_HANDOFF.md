@@ -1,5 +1,11 @@
 # COMP 523 Team H delivery plan
 
+November 24 implementation update: course identity, exact-date conflict evidence, instructor records,
+room metadata and bounded policy planning are implemented locally. See the [current handoff](AGENT_COMPLETION_2026-11-24.md)
+and [current verification](VERIFICATION-2026-11-24.md). Public-site publication, client acceptance and
+production release remain separate deliverables. The dated milestones and earlier demo below remain
+the delivery checklist.
+
 Status as of November 16, 2026: this is a review copy for the team, coach, and instructor. The local development copy runs the calendar, course browser, and semester planning workflow against a demonstration database. The department deployment, access approvals, and course submission status still need confirmation.
 
 ## Course milestones

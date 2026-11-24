@@ -83,3 +83,10 @@ describe("parseSemesterCsv", () => {
     expect(() => parseSemesterCsv(`${header}\n${row.replace("Example course", "")}`)).toThrow(/title is required/);
   });
 });
+
+it("preserves scoped Class Number and explicit instructor preferences", () => {
+  const csv = `${header},term,classNumber,instructorId,preferredRoomIds,requiredFeatures\n${row},2026FA,00079,instructor-1,room-1|room-2,projector|whiteboard`;
+  expect(parseSemesterCsv(csv)[0]).toMatchObject({ term: "2026FA", classNumber: "00079", instructorId: "instructor-1", preferredRoomIds: ["room-1", "room-2"], requiredFeatures: ["projector", "whiteboard"] });
+  expect(() => parseSemesterCsv(csv.replace(",2026FA,", ",,"))).toThrow(/explicit term/);
+  expect(() => parseSemesterCsv(csv + "\n" + csv.split("\n")[1].replace("COMP-1", "COMP-2"))).toThrow(/duplicates term and Class Number/);
+});

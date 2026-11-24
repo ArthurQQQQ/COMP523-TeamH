@@ -38,6 +38,8 @@ describe("readExport", () => {
       endMinute: 10 * 60 + 45,
       startDate: new Date("2026-08-18T00:00:00Z"),
       endDate: new Date("2026-12-03T00:00:00Z"),
+      classNumber: "7301",
+      meetingDates: ["2026-08-18", "2026-08-20", "2026-12-03"],
     });
   });
 
@@ -52,7 +54,36 @@ describe("readExport", () => {
     // Each combined row carries the shared total.
     expect(reservations[0]).toMatchObject({ subject: "ENGL", catalog_number: "268", expected_head_count: 60 });
     expect(reservations[0].title).toContain("combined with ENGL 268H.001");
+    expect(reservations[0].combined_sections).toEqual([{ class_number: "9429", subject: "ENGL", catalog_number: "268H", section: "001" }]);
     expect(notes.join(" ")).toContain("Combined sections");
+  });
+
+  it("distinguishes reused Class Numbers across terms and different end times", () => {
+    const csv = [
+      HEADER,
+      row("COMP 790 001 01234 2269", "8/19/2026", "9:00 AM", "9:50 AM", "SN-FB009"),
+      row("COMP 790 001 01234 2279", "8/18/2027", "9:00 AM", "9:50 AM", "SN-FB009"),
+      row("COMP 790 001 01234 2269", "8/19/2026", "9:00 AM", "10:50 AM", "SN-FB009"),
+    ].join("\n");
+    const { reservations } = readExport(csv, ROOMS);
+    expect(new Set(reservations.map((item) => item.reservation_id)).size).toBe(3);
+    expect(reservations.map((item) => item.class_number)).toEqual(["01234", "01234", "01234"]);
+    expect(reservations.map((item) => item.term_code)).toEqual(["2026FA", "2026FA", "2027FA"]);
+  });
+
+  it("retains combined aliases outside the scheduled buildings and keeps terms separate", () => {
+    const csv = [
+      HEADER,
+      row("ENGL 268 001 BG 09428 2269", "8/19/2026", "2:30 PM", "3:45 PM", "AR-0121"),
+      row("ENGL 268H 001 BG 09429 2269", "8/19/2026", "2:30 PM", "3:45 PM", "AR-0121"),
+      row("ENGL 268 001 BG 09428 2279", "8/18/2027", "2:30 PM", "3:45 PM", "AR-0121"),
+    ].join("\n");
+    const { otherBuildingCourses } = readExport(csv, ROOMS);
+    expect(otherBuildingCourses).toHaveLength(2);
+    expect(otherBuildingCourses.find((item) => item.term === "2026FA")).toMatchObject({
+      classNumber: "09428", combinedSections: [{ classNumber: "09429", code: "ENGL 268H", section: "001" }],
+    });
+    expect(otherBuildingCourses.find((item) => item.term === "2027FA")?.combinedSections).toEqual([]);
   });
 
   it("turns other bookings into one booking per date, held from setup to takedown", () => {
@@ -93,6 +124,9 @@ describe("readExport", () => {
     // FB236 is in Brooks, so it isn't an "other building" even though we don't schedule it.
     expect(otherBuildingCourses).toEqual([
       {
+        term: "2026FA",
+        classNumber: "7695",
+        combinedSections: [],
         code: "COMP 110",
         section: "001",
         title: "Intro to Programming",

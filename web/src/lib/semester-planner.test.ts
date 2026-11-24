@@ -134,3 +134,159 @@ describe("planSemester", () => {
     expect(JSON.stringify(data)).toBe(before);
   });
 });
+
+describe("policy allocation", () => {
+  it("recovers a complete solution that a first-choice greedy assignment would miss", () => {
+    // C has only the large room, so greedy places C first. It then puts A in the
+    // small room, leaving B blocked by A and C. The complete plan puts A and C
+    // back-to-back in the large room and B in the small room.
+    const data = input([
+      request({ id: "A", startMinute: 600, endMinute: 660 }),
+      request({ id: "B", startMinute: 630, endMinute: 690 }),
+      request({ id: "C", enrollment: 50, startMinute: 660, endMinute: 720 }),
+    ]);
+    const plan = planSemester(data);
+    expect(plan.summary.proposed).toBe(3);
+    expect(plan.assignments.map((item) => [item.request.id, item.room.id])).toEqual([["A", "large"], ["B", "small"], ["C", "large"]]);
+    expect(plan.search?.optimal).toBe(true);
+  });
+
+  it("rejects conference rooms and unknown equipment for teaching requests", () => {
+    const plan = planSemester(input([request({ requiredFeatures: ["projector"] })], [
+      { ...small, features: [], category: "Classroom" },
+      { ...large, features: ["projector"], category: "Conference Room" },
+    ]));
+    expect(plan.summary.proposed).toBe(0);
+    expect(plan.unassigned[0].reasons.join(" ")).toContain("required features");
+  });
+
+  it("matches room equipment after trimming and case folding without relaxing missing requirements", () => {
+    const data = input([request({ instructorId: "teacher", requiredFeatures: [" projector "] })], [
+      { ...small, features: ["PROJECTOR", " WhiteBoard "] },
+      { ...large, features: ["projector"] },
+    ]);
+    data.instructors = [{ id: "teacher", name: "Teacher", preferredRoomIds: [], requiredFeatures: [" whiteboard "] }];
+    const before = JSON.stringify(data);
+    const plan = planSemester(data);
+    expect(plan.assignments[0].room.id).toBe("small");
+    expect(plan.assignments[0].alternativeRoomIds).not.toContain("large");
+    expect(JSON.stringify(data)).toBe(before);
+  });
+
+  it("prevents a teacher from teaching simultaneous courses in different rooms", () => {
+    const plan = planSemester(input([request({ id: "A", instructorId: "teacher" }), request({ id: "B", instructorId: "teacher" })]));
+    expect(plan.summary.proposed).toBe(1);
+    expect(plan.unassigned[0].reasons.join(" ")).toContain("Draft A");
+  });
+
+  it("prevents clashes with the teacher's existing course even if its room differs", () => {
+    const data = input([request({ instructorId: "teacher" })]);
+    data.instructorBusy = [{ ...request(), label: "Existing teaching", instructorId: "teacher" }];
+    expect(planSemester(data).summary.proposed).toBe(0);
+  });
+
+  it("respects exact source meeting dates rather than inventing weekly occurrences", () => {
+    const data = input([request({ startDate: "2026-10-12", endDate: "2026-10-12" })], [small]);
+    data.busyByRoom.small = [{ ...request(), label: "Exported", meetingDates: ["2026-10-05", "2026-10-19"] }];
+    expect(planSemester(data).summary.proposed).toBe(1);
+  });
+
+  it("uses explicit historical unmet preferences to balance one contested room", () => {
+    const data = input([request({ id: "A", instructorId: "new", term: "2027SP" }), request({ id: "B", instructorId: "prior", term: "2027SP" })]);
+    data.instructors = [
+      { id: "new", name: "New", preferredRoomIds: ["small"], requiredFeatures: [] },
+      { id: "prior", name: "Prior", preferredRoomIds: ["small"], requiredFeatures: [] },
+    ];
+    data.history = [{ instructorId: "prior", term: "2026FA", courseLabel: "Prior course", roomId: "large", preferenceSatisfied: false }];
+    const balanced = planSemester(data);
+    expect(balanced.assignments.find((item) => item.request.id === "B")?.room.id).toBe("small");
+    const continuity = planSemester({ ...data, policy: "continuity" });
+    expect(continuity.assignments.find((item) => item.request.id === "B")?.room.id).toBe("large");
+    expect(continuity.metrics?.continuityChanges).toBe(0);
+  });
+
+  it("does not infer a new teacher's preferences and does not use future history", () => {
+    const data = input([request({ instructorId: "new", term: "2027SP" })]);
+    data.instructors = [{ id: "new", name: "New", preferredRoomIds: [], requiredFeatures: [] }];
+    data.history = [{ instructorId: "new", term: "2028FA", courseLabel: "Future", roomId: "large", preferenceSatisfied: false }];
+    const plan = planSemester(data);
+    expect(plan.assignments[0].room.id).toBe("small");
+    expect(plan.instructorOutcomes?.[0]).toMatchObject({ hasPreferences: false, preferenceMisses: 0, historyMisses: 0 });
+  });
+
+  it("counts an unassigned course once even when it has an unmet room preference", () => {
+    const data = input([
+      request({ id: "A", enrollment: 10, instructorId: "preferences", preferredRoomIds: ["unavailable"] }),
+      request({ id: "B", instructorId: "neutral" }),
+    ], [small]);
+    const plan = planSemester(data);
+    // Either allocation leaves one instructor dissatisfied. A's unavailable
+    // preference stays unmet in both, so capacity fit can select B fairly.
+    expect(plan.assignments.map((item) => item.request.id)).toEqual(["B"]);
+    expect(plan.metrics).toMatchObject({ assigned: 1, worstInstructorMisses: 1, totalPreferenceMisses: 1, wastedSeats: 10 });
+    expect(plan.instructorOutcomes?.find((item) => item.instructorId === "preferences")).toMatchObject({ assigned: 0, preferenceMisses: 1 });
+  });
+
+  it("uses only explicitly missed preferences in verifiably earlier academic terms", () => {
+    const data = input([request({ instructorId: "teacher", term: "2027FA" })]);
+    data.history = [
+      { instructorId: "teacher", term: "2026FA", courseLabel: "Earlier year", roomId: "small", preferenceSatisfied: false },
+      { instructorId: "teacher", term: "2027SP", courseLabel: "Spring", roomId: "small", preferenceSatisfied: false },
+      { instructorId: "teacher", term: "2027SU", courseLabel: "Summer", roomId: "small", preferenceSatisfied: false },
+      { instructorId: "teacher", term: "2027SP", courseLabel: "Satisfied", roomId: "small", preferenceSatisfied: true },
+      { instructorId: "teacher", term: "2027SP", courseLabel: "Unknown", roomId: "small", preferenceSatisfied: null },
+      { instructorId: "teacher", term: "2027FA", courseLabel: "Current", roomId: "large", preferenceSatisfied: false },
+      { instructorId: "teacher", term: "2028SP", courseLabel: "Future", roomId: "large", preferenceSatisfied: false },
+      { instructorId: "teacher", term: "Spring 2026", courseLabel: "Unordered", roomId: "large", preferenceSatisfied: false },
+      { instructorId: "other", term: "2027SP", courseLabel: "Other instructor", roomId: "large", preferenceSatisfied: false },
+    ];
+    expect(planSemester(data).instructorOutcomes?.[0]).toMatchObject({ historyMisses: 3, preferenceMisses: 0, hasPreferences: false });
+    data.requests[0] = request({ instructorId: "teacher", term: "unrecognized" });
+    expect(planSemester(data).instructorOutcomes?.[0].historyMisses).toBe(0);
+  });
+
+  it("deduplicates historical course facts and uses their latest recorded correction", () => {
+    const data = input([request({ instructorId: "teacher", term: "2027FA" })]);
+    data.history = [
+      { instructorId: "teacher", term: "2027SP", classNumber: "00079", courseLabel: "Old label", roomId: "large", preferenceSatisfied: false, recordedAt: "2027-05-01T12:00:00Z" },
+      { instructorId: "teacher", term: "2027SP", classNumber: "00079", courseLabel: "Corrected label", roomId: "small", preferenceSatisfied: false, recordedAt: "2027-05-02T12:00:00Z" },
+      { instructorId: "teacher", term: "2027SP", classNumber: "00080", courseLabel: "Another class", roomId: "large", preferenceSatisfied: false, recordedAt: "2027-05-01T12:00:00Z" },
+      { instructorId: "teacher", term: "2027SP", classNumber: "00080", courseLabel: "Another class", roomId: "small", preferenceSatisfied: true, recordedAt: "2027-05-02T12:00:00Z" },
+      { instructorId: "teacher", term: "2027SP", courseLabel: " comp 79  section 3 ", roomId: "small", preferenceSatisfied: false },
+      { instructorId: "teacher", term: "2027SP", courseLabel: "COMP 79 SECTION 3", roomId: "small", preferenceSatisfied: false },
+    ];
+    const plan = planSemester(data);
+    expect(plan.instructorOutcomes?.[0].historyMisses).toBe(2);
+    expect(plan.assignments[0].room.id).toBe("small");
+    expect(plan.warnings.join(" ")).toContain("only the latest verifiable record");
+  });
+
+  it("excludes contradictory historical facts whose latest correction cannot be established", () => {
+    const data = input([request({ instructorId: "teacher", term: "2027FA" })]);
+    data.history = [
+      { instructorId: "teacher", term: "2027SP", classNumber: "00079", courseLabel: "No timestamp", roomId: "large", preferenceSatisfied: false },
+      { instructorId: "teacher", term: "2027SP", classNumber: "00079", courseLabel: "No timestamp", roomId: "small", preferenceSatisfied: true, recordedAt: "2027-05-02T12:00:00Z" },
+      { instructorId: "teacher", term: "2027SP", classNumber: "00080", courseLabel: "Tied timestamps", roomId: "large", preferenceSatisfied: false, recordedAt: "2027-05-02T12:00:00Z" },
+      { instructorId: "teacher", term: "2027SP", classNumber: "00080", courseLabel: "Tied timestamps", roomId: "small", preferenceSatisfied: true, recordedAt: "2027-05-02T12:00:00Z" },
+    ];
+    const plan = planSemester(data);
+    expect(plan.instructorOutcomes?.[0].historyMisses).toBe(0);
+    expect(plan.metrics?.continuityChanges).toBe(0);
+    expect(plan.warnings.join(" ")).toContain("excluded from preference and continuity scoring");
+  });
+
+  it("replans only a matching term and Class Number, never a matching request ID", () => {
+    const data = input([request({ id: "same", term: "2026FA", classNumber: "00079" })], [small]);
+    data.busyByRoom.small = [{ ...request(), id: "same", label: "Current class", term: "2026FA", classNumber: "00079" }];
+    expect(planSemester(data).summary.proposed).toBe(1);
+    data.requests[0] = request({ id: "same", term: "2027SP", classNumber: "00079" });
+    expect(planSemester(data).summary.proposed).toBe(0);
+  });
+
+  it("discloses a bounded search without losing its valid incumbent", () => {
+    const plan = planSemester({ ...input([request({ id: "A" }), request({ id: "B" })]), maxSearchNodes: 1 });
+    expect(plan.summary.proposed).toBe(2);
+    expect(plan.search).toEqual({ explored: 1, limitReached: true, optimal: false });
+    expect(plan.warnings.join(" ")).toContain("optimality is unproven");
+  });
+});

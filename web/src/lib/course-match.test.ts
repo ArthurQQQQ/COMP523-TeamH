@@ -21,8 +21,9 @@ describe("parseCourseTitle", () => {
 });
 
 describe("isCourseMirror", () => {
-  const course = { code: "COMP 562", section: "001", roomName: "FB009", days: ["TUE", "THU"] as const, startMinute: 840, endMinute: 915 };
-  const booking = { title: "COMP 562 - FB009 (Instructor C)", roomName: "FB009", days: ["TUE"] as const, startMinute: 840, endMinute: 915 };
+  const dates = { startDate: new Date("2026-08-18"), endDate: new Date("2026-12-08") };
+  const course = { code: "COMP 562", section: "001", roomName: "FB009", days: ["TUE", "THU"] as const, startMinute: 840, endMinute: 915, ...dates };
+  const booking = { title: "COMP 562.001 - FB009 (Instructor C)", roomName: "FB009", days: ["TUE", "THU"] as const, startMinute: 840, endMinute: 915, ...dates };
 
   it("matches the calendar copy of a course", () => {
     expect(isCourseMirror({ ...booking, days: [...booking.days] }, [{ ...course, days: [...course.days] }])).toBe(true);
@@ -34,5 +35,20 @@ describe("isCourseMirror", () => {
     expect(isCourseMirror({ ...booking, days: ["TUE"], startMinute: 845 }, [c])).toBe(false);
     expect(isCourseMirror({ ...booking, days: ["TUE"], title: "COMP 562.002 - FB009" }, [c])).toBe(false);
     expect(isCourseMirror({ ...booking, days: ["TUE"], title: "Faculty Meeting" }, [c])).toBe(false);
+  });
+
+  it("keeps bookings with an unspecified section or partial date pattern occupied", () => {
+    const c = { ...course, days: [...course.days] };
+    expect(isCourseMirror({ ...booking, days: [...booking.days], title: "COMP 562 - FB009" }, [c])).toBe(false);
+    expect(isCourseMirror({ ...booking, days: ["TUE"] }, [c])).toBe(false);
+    expect(isCourseMirror({ ...booking, days: [...booking.days], endDate: new Date("2026-09-01") }, [c])).toBe(false);
+    expect(isCourseMirror({ ...booking, days: [...booking.days], term: "2027SP" }, [{ ...c, term: "2026FA" }])).toBe(false);
+    expect(isCourseMirror({ ...booking, days: [...booking.days], classNumber: "12345" }, [{ ...c, classNumber: "54321" }])).toBe(false);
+  });
+
+  it("checks all exported occurrences when reconciling mirrors", () => {
+    const c = { ...course, days: [...course.days], meetingDates: ["2026-08-18", "2026-08-27"] };
+    expect(isCourseMirror({ ...booking, days: [...booking.days], meetingDates: ["2026-08-18", "2026-08-27"] }, [c])).toBe(true);
+    expect(isCourseMirror({ ...booking, days: [...booking.days], meetingDates: ["2026-08-18", "2026-08-20", "2026-08-27"] }, [c])).toBe(false);
   });
 });

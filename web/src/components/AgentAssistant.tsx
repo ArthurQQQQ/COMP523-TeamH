@@ -5,14 +5,15 @@ import type { PlanningAssistantResult } from "@/lib/planning-agent-types";
 import { isPlanningAssistantResult } from "@/lib/planning-response";
 import { formatTimeRange } from "@/lib/scheduling";
 import { downloadReview } from "@/lib/planning-export";
+import { CourseResults, ConflictResults, RoomStats, PlanningInsights } from "./AssistantEvidence";
 
 type Connection = { mode: "tools" | "model"; model: string | null };
 const MAX_CSV_BYTES = 100_000;
 const MAX_MESSAGE_LENGTH = 4_000;
 const PREVIEW_MESSAGE = "Preview room assignments for the attached course CSV.";
 const prompts = [
-  { label: "Explore rooms", message: "Show the room inventory and recorded capacities." },
-  { label: "Plan from CSV", message: PREVIEW_MESSAGE },
+  { label: "Explore rooms", message: "Show the room inventory and recorded capacities.", action: "rooms" as const },
+  { label: "Plan from CSV", message: PREVIEW_MESSAGE, action: "plan" as const },
 ];
 const focusStyle = "focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#247da5]";
 
@@ -44,6 +45,9 @@ function AssistantIcon() {
 export default function AgentAssistant({ canEdit }: { canEdit: boolean }) {
   const [message, setMessage] = useState("");
   const [csv, setCsv] = useState("");
+  const [action, setAction] = useState<"plan" | "search" | "conflicts" | "rooms" | "auto">("plan");
+  const [term, setTerm] = useState("");
+  const [policy, setPolicy] = useState<"balanced" | "continuity">("balanced");
   const [connection, setConnection] = useState<Connection | null>(null);
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [connectionRevision, setConnectionRevision] = useState(0);
@@ -55,6 +59,9 @@ export default function AgentAssistant({ canEdit }: { canEdit: boolean }) {
   const messageField = useRef<HTMLTextAreaElement | null>(null);
   const csvField = useRef<HTMLTextAreaElement | null>(null);
   const csvDisclosure = useRef<HTMLDetailsElement | null>(null);
+  const usesCsv = action === "plan" || action === "auto";
+  const requiresMessage = action === "search" || action === "auto";
+  const messageLimit = action === "search" ? 200 : MAX_MESSAGE_LENGTH;
 
   useEffect(() => {
     if (!canEdit) return;
@@ -67,6 +74,7 @@ export default function AgentAssistant({ canEdit }: { canEdit: boolean }) {
         if (!response.ok) throw new Error(errorMessage(payload) ?? `Assistant status is unavailable (HTTP ${response.status}).`);
         if (!isConnection(payload)) throw new Error("Assistant status could not be read. Try again.");
         setConnection(payload);
+        if (payload.mode === "tools") setAction((current) => current === "auto" ? "plan" : current);
         setConnectionError(null);
       } catch (err) {
         if (request.signal.aborted) return;
@@ -106,20 +114,20 @@ export default function AgentAssistant({ canEdit }: { canEdit: boolean }) {
     event.preventDefault();
     if (!canEdit || !connection || loading) return;
     invalidate();
-    if (connection.mode === "tools" && !csv.trim()) {
+    if (action === "plan" && !csv.trim()) {
       setError("Attach a course CSV to continue.");
       focusCsv();
       return;
     }
-    if (connection.mode === "model" && !message.trim()) {
+    if (requiresMessage && !message.trim()) {
       setError("Enter a scheduling question or choose a prompt.");
       return;
     }
-    if (message.length > MAX_MESSAGE_LENGTH) {
-      setError("Keep your message to 4,000 characters or fewer.");
+    if (message.length > messageLimit) {
+      setError(`Keep your message to ${messageLimit.toLocaleString()} characters or fewer.`);
       return;
     }
-    if (new TextEncoder().encode(csv).length > MAX_CSV_BYTES) {
+    if (usesCsv && new TextEncoder().encode(csv).length > MAX_CSV_BYTES) {
       setError("The attached CSV must be no larger than 100 KB.");
       return;
     }
@@ -131,7 +139,7 @@ export default function AgentAssistant({ canEdit }: { canEdit: boolean }) {
       const response = await fetch("/api/planning/assistant", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: message.trim() || PREVIEW_MESSAGE, ...(csv.trim() ? { csv } : {}) }),
+        body: JSON.stringify({ message: message.trim() || (action === "conflicts" ? "Review loaded conflicts." : action === "rooms" ? "Show room statistics." : PREVIEW_MESSAGE), ...(action !== "auto" ? { action } : {}), policy, ...(action === "search" && term ? { term } : {}), ...(csv.trim() && usesCsv ? { csv } : {}) }),
         signal: request.signal,
       });
       const payload: unknown = await response.json().catch(() => null);
@@ -152,7 +160,6 @@ export default function AgentAssistant({ canEdit }: { canEdit: boolean }) {
 
   const preview = result?.preview;
   const warnings = result ? [...new Set([...result.warnings, ...(preview?.plan.warnings ?? [])])] : [];
-  const toolsMode = connection?.mode === "tools";
   const modeLabel = !canEdit ? "Admin access" : connection ? (connection.mode === "model" ? "AI configured" : "Tools mode") : connectionError ? "Unavailable" : "Checking status…";
 
   return (
@@ -178,45 +185,50 @@ export default function AgentAssistant({ canEdit }: { canEdit: boolean }) {
                 <button type="button" onClick={() => { setConnectionError(null); setConnectionRevision((current) => current + 1); }} className={`mt-2 rounded font-medium underline underline-offset-4 ${focusStyle}`}>Retry connection status</button>
               </div>
             ) : connection ? (
-              <p>{connection.mode === "tools" ? "AI is not configured. CSV planning uses the loaded schedule." : "Uses stored room data and scheduling tools. Review proposals before booking."}</p>
+              <p>{connection.mode === "tools" ? "AI is not configured. Search, source review and CSV planning use the loaded schedule." : "Uses stored room data and scheduling tools. Review proposals before booking."}</p>
             ) : <p>Checking available scheduling tools…</p>}
           </div>
 
           {!result && !loading && (
             <div className="pb-1">
               <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl border border-[#dbeaf3] bg-[#edf6fb] text-[#247da5] [&_svg]:h-6 [&_svg]:w-6"><AssistantIcon /></div>
-              <h3 className="text-base font-semibold text-[#182c35]">{connection?.mode === "model" ? "What would you like to plan?" : "Start with your course list"}</h3>
-              <p className="mt-2 text-sm leading-6 text-[#617583]">{connection?.mode === "model" ? "Explore recorded rooms or turn course requests into a draft." : "Bring your course requests. Get room proposals to review."}</p>
+              <h3 className="text-base font-semibold text-[#182c35]">{action === "plan" ? "Start with your course list" : action === "search" ? "Find the right course section" : action === "conflicts" ? "Compare the source records" : action === "rooms" ? "Explore your room inventory" : "What would you like to plan?"}</h3>
+              <p className="mt-2 text-sm leading-6 text-[#617583]">{action === "plan" ? "Bring your course requests. Get room proposals to review." : action === "search" ? "Search by Class Number, course code or topic. Add a term to narrow the result." : action === "conflicts" ? "Review overlapping meetings, possible duplicates and disagreements between sources." : action === "rooms" ? "Review recorded seats, buildings, equipment and missing location details." : "Ask a scheduling question using the loaded schedule."}</p>
               <div className="mt-4 flex flex-wrap gap-2">
                 {prompts.filter(() => connection?.mode === "model").map((prompt) => (
                   <button key={prompt.label} type="button" onClick={() => {
-                    if (toolsMode) focusCsv();
-                    else { updateMessage(prompt.message); messageField.current?.focus(); }
+                    updateMessage(prompt.message);
+                    setAction(prompt.action);
+                    if (prompt.action === "plan") focusCsv();
+                    else messageField.current?.focus();
                   }} className="ui-button text-xs">{prompt.label}</button>
                 ))}
-                {connection?.mode !== "model" && <button type="button" onClick={focusCsv} className="ui-button text-xs">Add course requests</button>}
+                {connection?.mode !== "model" && action === "plan" && <button type="button" onClick={focusCsv} className="ui-button text-xs">Add course requests</button>}
               </div>
             </div>
           )}
 
           <form onSubmit={(event) => { void submit(event); }} className="space-y-3">
-            <div>
+            <label className="block text-sm font-medium">Task<select aria-label="Assistant task" value={action} onChange={(event) => { invalidate(); setAction(event.target.value as typeof action); }} className="ui-field mt-2 w-full"><option value="plan">Plan courses</option><option value="search">Search courses</option><option value="conflicts">Review conflicts</option><option value="rooms">Room statistics</option>{connection?.mode === "model" && <option value="auto">Ask assistant (auto)</option>}</select></label>
+            {action === "plan" && <label className="block text-sm font-medium">Allocation policy<select aria-label="Assistant allocation policy" value={policy} onChange={(event) => { invalidate(); setPolicy(event.target.value as typeof policy); }} className="ui-field mt-2 w-full"><option value="balanced">Balanced preferences</option><option value="continuity">Preserve room continuity</option></select></label>}
+            {action === "search" && <label className="block text-sm font-medium">Term (optional)<input aria-label="Assistant search term" value={term} pattern="[0-9]{4}(SP|SU|FA)" placeholder="2026FA" onChange={(event) => { invalidate(); setTerm(event.target.value); }} className="ui-field mt-2 w-full"/></label>}
+            {action !== "rooms" && action !== "conflicts" && <div>
               <label htmlFor="agent-message" className="mb-2 block text-sm font-medium text-[#182c35]">Your request</label>
-              <textarea ref={messageField} id="agent-message" name="request" autoComplete="off" value={message} rows={3} maxLength={MAX_MESSAGE_LENGTH} onChange={(event) => updateMessage(event.target.value)} placeholder={toolsMode ? "Add a note (optional)…" : "Preview rooms for my semester courses…"} aria-describedby="agent-input-help" className="ui-field w-full min-w-0 resize-y" />
-            </div>
-            <details ref={csvDisclosure} className="rounded-lg border border-[#dfe7eb]">
-              <summary className={`cursor-pointer rounded-lg px-3 py-3 text-xs font-medium text-[#617583] ${focusStyle}`}>Attach course CSV <span className="ml-1 font-normal">({csv.trim() ? "attached" : connection?.mode === "tools" ? "required for planning" : "optional"})</span></summary>
+              <textarea ref={messageField} id="agent-message" name="request" autoComplete="off" value={message} rows={3} maxLength={messageLimit} onChange={(event) => updateMessage(event.target.value)} placeholder={action === "search" ? "Class Number, course code or topic…" : action === "auto" ? "Ask a scheduling question…" : "Add a note (optional)…"} aria-describedby="agent-input-help" className="ui-field w-full min-w-0 resize-y" />
+            </div>}
+            {(action === "plan" || action === "auto") && <details ref={csvDisclosure} className="rounded-lg border border-[#dfe7eb]">
+              <summary className={`cursor-pointer rounded-lg px-3 py-3 text-xs font-medium text-[#617583] ${focusStyle}`}>Attach course CSV <span className="ml-1 font-normal">({csv.trim() ? "attached" : action === "plan" ? "required for planning" : "optional"})</span></summary>
               <div className="space-y-2 border-t border-[#dfe7eb] px-3 py-3">
                 <label htmlFor="agent-csv" className="block text-xs font-medium text-[#182c35]">Course requests CSV</label>
-                <p id="agent-csv-help" className="break-words text-xs leading-5 text-[#617583]">Include id, title, enrollment, days, start, end, startDate and endDate. Add preferredBuilding when needed. Use excludedDates to skip specific meetings, such as 2027-03-15|2027-03-17. Maximum 100 KB.</p>
+                <p id="agent-csv-help" className="break-words text-xs leading-5 text-[#617583]">Include id, title, enrollment, days, start, end, startDate and endDate. Optional term, classNumber, instructorId, preferredBuilding, preferredRoomIds, requiredFeatures and excludedDates use the records maintained under Courses. Separate room IDs, features and excluded dates with |. Maximum 100 KB.</p>
                 <textarea ref={csvField} id="agent-csv" name="courseCsv" autoComplete="off" value={csv} onChange={(event) => { invalidate(); setCsv(event.target.value); }} aria-describedby="agent-csv-help" rows={6} spellCheck={false} placeholder="id,title,enrollment,days,start,end,startDate,endDate…" className="ui-field w-full min-w-0 resize-y font-mono text-xs" />
                 {csv && <button type="button" onClick={() => { invalidate(); setCsv(""); }} className={`rounded text-xs text-[#617583] underline underline-offset-4 ${focusStyle}`}>Remove attached CSV</button>}
               </div>
-            </details>
-            <button type="submit" disabled={loading || !connection || (toolsMode ? !csv.trim() : !message.trim())} className="ui-button ui-button-primary w-full justify-center">
-              {loading ? (toolsMode ? "Generating room proposals…" : "Preparing response…") : (toolsMode ? "Generate room proposals" : "Ask assistant")}
+            </details>}
+            <button type="submit" disabled={loading || !connection || (action === "plan" && !csv.trim()) || (requiresMessage && !message.trim())} className="ui-button ui-button-primary w-full justify-center">
+              {loading ? "Preparing response…" : action === "auto" ? "Ask assistant" : action === "plan" ? "Generate room proposals" : action === "search" ? "Search courses" : action === "conflicts" ? "Review conflicts" : "Show room statistics"}
             </button>
-            <p id="agent-input-help" className="text-xs leading-5 text-[#617583]">{toolsMode && !csv.trim() ? "Attach a course CSV to continue." : "Read only. Editing your request clears its previous response."}</p>
+            <p id="agent-input-help" className="text-xs leading-5 text-[#617583]">{action === "plan" && !csv.trim() ? "Attach a course CSV to continue." : "Read only. Editing your request clears its previous response."}</p>
           </form>
 
           <div aria-live="polite" aria-atomic="false">
@@ -229,8 +241,12 @@ export default function AgentAssistant({ canEdit }: { canEdit: boolean }) {
                   <span className="rounded-md bg-[#edf6fb] px-2 py-1 text-xs font-medium text-[#247da5]">Review draft</span>
                 </div>
                 <p className="whitespace-pre-wrap break-words text-sm leading-6 text-[#182c35]">{result.explanation}</p>
+                {result.courses && <CourseResults result={result.courses}/>}
+                {result.conflicts && <ConflictResults result={result.conflicts}/>}
+                {result.roomStats && <RoomStats result={result.roomStats}/>}
                 {preview && (
                   <>
+                    <PlanningInsights preview={preview}/>
                     <div className="flex flex-wrap gap-2">
                       <button type="button" onClick={() => downloadReview(preview, "csv")} className="ui-button text-xs">Download CSV</button>
                       <button type="button" onClick={() => downloadReview(preview, "json")} className="ui-button text-xs">Download JSON</button>

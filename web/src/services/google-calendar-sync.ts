@@ -63,9 +63,16 @@ export async function syncRoomsFromCalendars(client: CalendarClient = getCalenda
     if (configured && configured.capacity !== parsed.capacity) {
       result.capacityMismatches.push({ name: parsed.name, config: configured.capacity, calendar: parsed.capacity });
     }
-    const data = { capacity, category: configured?.category ?? null, googleCalendarId: cal.id };
-    await prisma.room.upsert({ where: { name: parsed.name }, create: { name: parsed.name, ...data }, update: data });
-    result.rooms.push({ name: parsed.name, capacity, calendarCapacity: parsed.capacity, calendar: cal.summary });
+    const room = await prisma.$transaction(async (db) => {
+      const existing = await db.room.findUnique({ where: { name: parsed.name }, select: { metadataOverrides: true } });
+      const data = { category: configured?.category ?? null, googleCalendarId: cal.id };
+      return db.room.upsert({
+        where: { name: parsed.name },
+        create: { name: parsed.name, capacity, ...data },
+        update: { ...data, ...(existing?.metadataOverrides.includes("capacity") ? {} : { capacity }) },
+      });
+    }, { isolationLevel: "Serializable" });
+    result.rooms.push({ name: parsed.name, capacity: room.capacity, calendarCapacity: parsed.capacity, calendar: cal.summary });
     seen.add(parsed.name);
   }
 

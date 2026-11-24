@@ -1,6 +1,6 @@
 // FR-4 / FR-5 / FR-6 / FR-8 / FR-11: change a meeting's room or time.
 import { prisma } from "@/lib/prisma";
-import { checkCapacity, conflictsForProposal, type CapacityIssue, type Weekday } from "@/lib/scheduling";
+import { checkCapacity, conflictsForProposal, meetingDatesFor, weekdayOf, WEEKDAYS, type CapacityIssue, type Weekday } from "@/lib/scheduling";
 import { describeChanges, type FieldChange } from "./changes";
 import { ServiceError } from "./errors";
 import { pushMeetingsToCalendar } from "./google-calendar-sync";
@@ -46,7 +46,12 @@ export async function assignMeeting(
   const current = await prisma.meeting.findUnique({ where: { id: meetingId }, include: { course: true, room: true } });
   if (!current) throw new ServiceError("Meeting not found.", 404);
 
-  const proposed = { ...current, ...changes };
+  if (changes.days && (!changes.days.length || changes.days.some((day) => !WEEKDAYS.includes(day)))) {
+    throw new ServiceError("Choose at least one valid weekday.");
+  }
+  const daysChanged = changes.days && WEEKDAYS.some((day) => current.days.includes(day) !== changes.days!.includes(day));
+  const recurrence = daysChanged ? rebuildWeekdays(current, changes.days!) : null;
+  const proposed = { ...current, ...changes, ...recurrence };
   if (proposed.endMinute <= proposed.startMinute) throw new ServiceError("End time must be after start time.");
   const room = proposed.roomId ? await prisma.room.findUnique({ where: { id: proposed.roomId } }) : null;
   if (proposed.roomId && !room) throw new ServiceError("Room not found.");
@@ -67,7 +72,13 @@ export async function assignMeeting(
     current.roomId && current.room && proposed.roomId !== current.roomId
       ? (await prisma.roomReservation.findMany({ where: { roomId: current.roomId, status: "ACTIVE" } })).filter((r) =>
           isCourseMirror({ ...r, roomName: current.room!.name }, [
-            { code: current.course.code, section: current.course.section, roomName: current.room!.name, days: current.days, startMinute: current.startMinute, endMinute: current.endMinute },
+            {
+              code: current.course.code, section: current.course.section, term: current.course.term,
+              classNumber: current.course.classNumber, roomName: current.room!.name,
+              days: current.days, startMinute: current.startMinute, endMinute: current.endMinute,
+              startDate: current.startDate, endDate: current.endDate,
+              meetingDates: current.meetingDates, excludedDates: current.excludedDates,
+            },
           ]),
         )
       : [];
@@ -79,9 +90,16 @@ export async function assignMeeting(
         data: { status: "CANCELLED", changes: { create: { field: "status", oldValue: "Active", newValue: `Cancelled: ${courseLabel(current.course)} moved out of ${current.room!.name}`, changedBy: options.actor } } },
       }),
     ),
-    prisma.changeLog.createMany({ data: fieldChanges.map((c) => ({ ...c, meetingId, changedBy: options.actor })) }),
+    prisma.changeLog.createMany({ data: [
+      ...fieldChanges.map((c) => ({ ...c, meetingId, changedBy: options.actor })),
+      ...(recurrence ? [{
+        field: "meetingDates", oldValue: meetingDatesFor(current).join("|"),
+        newValue: `Weekly dates selected by administrator: ${recurrence.meetingDates.join("|")}`,
+        meetingId, changedBy: options.actor,
+      }] : []),
+    ] }),
     // Once edited here, the meeting is local data: a 25Live import won't overwrite it without --overwrite.
-    prisma.meeting.update({ where: { id: meetingId }, data: { ...changes, source: "LOCAL" } }),
+    prisma.meeting.update({ where: { id: meetingId }, data: { ...changes, ...recurrence, source: "LOCAL" } }),
   ]);
   result.saved = true;
 
@@ -100,4 +118,13 @@ export async function assignMeeting(
   }
   if (options.syncSheet !== false) result.sheetSync = await syncSheet();
   return result;
+}
+
+/** A weekday edit creates the administrator's new weekly pattern inside the existing term. */
+function rebuildWeekdays(current: { startDate: Date; endDate: Date; excludedDates?: string[] }, days: Weekday[]) {
+  const normalized = WEEKDAYS.filter((day) => days.includes(day));
+  const excludedDates = (current.excludedDates ?? []).filter((date) => normalized.includes(weekdayOf(new Date(`${date}T00:00:00Z`))));
+  const meetingDates = meetingDatesFor({ startDate: current.startDate, endDate: current.endDate, days: normalized, excludedDates });
+  if (!meetingDates.length) throw new ServiceError("The selected weekdays have no remaining meeting dates in this date range.");
+  return { days: normalized, meetingDates, excludedDates };
 }

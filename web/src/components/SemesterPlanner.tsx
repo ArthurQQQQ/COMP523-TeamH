@@ -5,6 +5,7 @@ import { formatTimeRange } from "@/lib/scheduling";
 import type { SemesterPreview } from "@/services/semester-planning";
 import { isSemesterPreview } from "@/lib/planning-response";
 import { downloadReview } from "@/lib/planning-export";
+import { PlanningInsights } from "./AssistantEvidence";
 
 const MAX_CSV_BYTES = 100_000;
 const DRAFT_KEY = "comp523.semester-planner.csv.v1";
@@ -79,6 +80,7 @@ function showTimestamp(value: string | null): string {
 }
 
 export default function SemesterPlanner({ canEdit }: { canEdit: boolean }) {
+  const [policy, setPolicy] = useState<"balanced" | "continuity">("balanced");
   const [csv, setCsv] = useState("");
   const [undoDraft, setUndoDraft] = useState<{ csv: string; message: string } | null>(null);
   const [result, setResult] = useState<SemesterPreview | null>(null);
@@ -166,7 +168,7 @@ export default function SemesterPlanner({ canEdit }: { canEdit: boolean }) {
       const response = await fetch("/api/planning/semester", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ csv }),
+        body: JSON.stringify({ csv, policy }),
         signal: request.signal,
       });
       const payload: unknown = await response.json().catch(() => null);
@@ -204,6 +206,7 @@ export default function SemesterPlanner({ canEdit }: { canEdit: boolean }) {
       ) : (
         <>
           <form className="space-y-4 p-5 sm:p-6" onSubmit={(event) => { event.preventDefault(); void generate(); }}>
+            <label className="block text-sm font-medium">Allocation policy<select aria-label="Semester allocation policy" value={policy} onChange={(event) => { invalidateResult(); setPolicy(event.target.value as typeof policy); }} className="ui-field mt-2 w-full"><option value="balanced">Balanced preferences</option><option value="continuity">Preserve room continuity</option></select></label>
             <div>
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <label htmlFor="semester-planner-csv" className="text-sm font-medium text-[#182c35]">Course CSV</label>
@@ -231,7 +234,7 @@ export default function SemesterPlanner({ canEdit }: { canEdit: boolean }) {
               />
               <details className="mt-2 text-xs leading-5 text-[#617583]">
                 <summary className={`w-fit cursor-pointer rounded ${focusStyle}`}>CSV format</summary>
-                <p className="mt-2 max-w-2xl break-words">Include id, title, enrollment, days, start, end, startDate and endDate. Use MWF or TR, 24-hour HH:mm times, and YYYY-MM-DD dates in the loaded schedule&apos;s time zone. Add preferredBuilding when needed. To skip specific meetings, add an excludedDates column with dates separated by |, such as 2027-03-15|2027-03-17.</p>
+                <p className="mt-2 max-w-2xl break-words">Include id, title, enrollment, days, start, end, startDate and endDate. Use MWF or TR, 24-hour HH:mm times, and YYYY-MM-DD dates. Optional columns include term, classNumber, instructorId, preferredBuilding, preferredRoomIds, requiredFeatures and excludedDates. Separate room IDs, features and excluded dates with |. Copy instructor and room IDs from Courses records. Use the term and Class Number together to replan a recorded section.</p>
               </details>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#dfe7eb] pt-4">
@@ -270,6 +273,7 @@ export default function SemesterPlanner({ canEdit }: { canEdit: boolean }) {
 
           {result && (
             <div className="space-y-5 border-t border-[#dfe7eb] p-5 sm:p-6" aria-live="polite">
+              <PlanningInsights preview={result}/>
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h3 className="text-base font-semibold text-[#182c35]">Your review draft</h3>

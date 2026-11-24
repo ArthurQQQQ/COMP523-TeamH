@@ -141,6 +141,8 @@ export interface BusySlot {
   /** Inclusive YYYY-MM-DD dates. */
   startDate: string;
   endDate: string;
+  /** Nonempty exact exported occurrences override the recurring weekdays. */
+  meetingDates?: string[];
   /** Dates on which a recurring occupancy does not take place. */
   excludedDates?: string[];
 }
@@ -184,7 +186,8 @@ export function roomAvailability(
   for (const date of dates) {
     const weekday = weekdayOfDate(date);
     for (const b of busy) {
-      if (b.startDate <= date && date <= b.endDate && b.days.includes(weekday) && !b.excludedDates?.includes(date)) {
+      const occurs = b.meetingDates?.length ? b.meetingDates.includes(date) : b.days.includes(weekday);
+      if (b.startDate <= date && date <= b.endDate && occurs && !b.excludedDates?.includes(date)) {
         busyIntervals.push({ start: b.startMinute, end: b.endMinute, label: b.label });
       }
     }

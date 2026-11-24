@@ -12,12 +12,14 @@ const time = (minute: number) => `${Math.floor(minute / 60).toString().padStart(
 
 /** A departmental review artifact. Exporting never creates or changes a booking. */
 export function exportSemesterCsv(preview: SemesterPreview): string {
-  const header = ["request_id", "title", "enrollment", "days", "start", "end", "start_date", "end_date", "preferred_building", "proposed_room", "recorded_capacity", "status", "coverage", "reasons", "generated_at", "google_mode", "25live_mode", "last_google_sync", "last_25live_sync", "warnings", "excluded_dates"];
+  const header = ["request_id", "title", "enrollment", "days", "start", "end", "start_date", "end_date", "preferred_building", "proposed_room", "recorded_capacity", "status", "coverage", "reasons", "generated_at", "google_mode", "25live_mode", "last_google_sync", "last_25live_sync", "warnings", "excluded_dates", "term", "class_number", "instructor_id", "preferred_room_ids", "required_features", "allocation_policy", "optimization_proven", "instructor_outcomes"];
   const row = (request: SemesterRequest, room: string, capacity: number | "", status: string, reasons: string[]) => [
     request.id, request.title, request.enrollment, request.days.join("/"), time(request.startMinute), time(request.endMinute),
     request.startDate, request.endDate, request.preferredBuilding ?? "", room, capacity, status, "unknown", reasons.join(" | "), preview.generatedAt,
     preview.sources.googleCalendarMode, preview.sources.twentyFiveLiveMode, preview.sources.lastGoogleSync ?? "",
     preview.sources.lastTwentyFiveLiveSync ?? "", preview.plan.warnings.join(" | "), request.excludedDates?.join("|") ?? "",
+    request.term ?? "", request.classNumber ?? "", request.instructorId ?? "", request.preferredRoomIds?.join("|") ?? "", request.requiredFeatures?.join("|") ?? "",
+    preview.plan.policy ?? "", preview.plan.search ? String(preview.plan.search.optimal) : "", JSON.stringify(preview.plan.instructorOutcomes ?? []),
   ];
   const rows = [
     ...preview.plan.assignments.map((item) => row(item.request, item.room.name, item.room.capacity, "DRAFT", item.reasons)),

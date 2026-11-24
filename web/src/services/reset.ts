@@ -8,6 +8,8 @@ export async function resetAll(): Promise<void> {
     prisma.roomReservation.deleteMany(),
     prisma.meeting.deleteMany(),
     prisma.course.deleteMany(),
+    prisma.assignmentHistory.deleteMany(),
+    prisma.instructorProfile.deleteMany(),
     prisma.room.deleteMany(),
     prisma.syncRun.deleteMany(),
   ]);

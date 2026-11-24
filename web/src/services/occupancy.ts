@@ -23,10 +23,16 @@ export function standaloneReservations<R extends ReservationRow>(reservations: R
   const courses: CourseSlot[] = meetings.map((m) => ({
     code: m.course.code,
     section: m.course.section,
+    term: m.course.term,
+    classNumber: m.course.classNumber,
     roomName: m.room?.name ?? null,
     days: m.days,
     startMinute: m.startMinute,
     endMinute: m.endMinute,
+    startDate: m.startDate,
+    endDate: m.endDate,
+    meetingDates: m.meetingDates,
+    excludedDates: m.excludedDates,
   }));
   return reservations.filter((r) => r.status === "ACTIVE" && !isCourseMirror({ ...r, roomName: r.room.name }, courses));
 }

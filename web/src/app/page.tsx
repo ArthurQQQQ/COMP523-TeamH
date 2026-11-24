@@ -7,6 +7,7 @@ import WorkspaceShell from "@/components/WorkspaceShell";
 import { integrationMode } from "@/integrations/types";
 import OtherBuildings from "@/components/OtherBuildings";
 import TableTabs from "@/components/TableTabs";
+import SchedulingRecords from "@/components/SchedulingRecords";
 import { getTwentyFiveLiveClient, twentyFiveLiveMode } from "@/integrations/twentyfive-live";
 import type { OtherBuildingCourse } from "@/integrations/twentyfive-live/export-file";
 import { getSchedule } from "@/lib/schedule-data";
@@ -71,6 +72,8 @@ export default async function Home() {
       endMinute: m.endMinute,
       startRecur: m.startDate.toISOString().slice(0, 10),
       endRecur: endRecur(m.endDate),
+      meetingDates: m.meetingDates,
+      excludedDates: m.excludedDates,
       kind: "course" as const,
       hasProblem: problemIds.has(m.id),
       problem: problemOf(m.id),
@@ -83,6 +86,8 @@ export default async function Home() {
           { label: "Room", value: m.room ? `${m.room.name} (${m.room.capacity} seats)` : "No room assigned" },
           { label: "Enrollment", value: `${m.course.expectedEnrollment} expected` },
           { label: "Instructor", value: m.course.instructorName ?? "—" },
+          { label: "Course identity", value: `${m.course.term} · Class Number ${m.course.classNumber ?? "unrecorded"}` },
+          ...(m.meetingDates.length ? [{ label: "Recorded dates", value: `${m.meetingDates.length} exact occurrences` }] : []),
           { label: "Source", value: m.source === "LOCAL" ? "Edited here" : m.source === "TWENTYFIVE_LIVE" ? "25Live" : "Google Calendar" },
           { label: "Last synced", value: synced(m.lastSyncedAt) },
         ],
@@ -221,12 +226,12 @@ export default async function Home() {
       </section>}
       semester={<SemesterPlanner canEdit={canEdit} />}
       assistant={<AgentAssistant canEdit={canEdit} />}
-      courses={<TableTabs tabs={[
+      courses={<>{canEdit && <SchedulingRecords/>}<TableTabs tabs={[
         { id: "cs-rooms", label: `CS rooms (${meetings.length})`, content: <section className="course-panel view-panel"><div className="panel-heading"><h2>Loaded course meetings</h2><p>Review room assignments, enrollment and source data.</p></div>
         {meetings.length ? <div className="course-table-scroll"><table className="course-table">
           <thead><tr><th scope="col">Course</th><th scope="col">Title</th><th scope="col">Days</th><th scope="col">Time</th><th scope="col">Room</th><th scope="col">Enrollment / seats</th><th scope="col">Source</th></tr></thead>
           <tbody>{meetings.map((m) => <tr key={m.id} className={problemIds.has(m.id) ? "needs-review" : ""}>
-            <td className="course-code">{m.course.code}-{m.course.section}</td><td>{m.course.title}</td><td>{formatDays(m.days)}</td><td className="whitespace-nowrap">{formatMinute(m.startMinute)}–{formatMinute(m.endMinute)}</td><td>{m.room?.name ?? <span className="unassigned-label">Needs a room</span>}</td><td>{m.course.expectedEnrollment} / {m.room?.capacity ?? "—"}</td><td><span className="table-source">{m.source === "LOCAL" ? "Edited here" : m.source === "TWENTYFIVE_LIVE" ? "25Live" : "Google Calendar"}</span></td>
+            <td className="course-code">{m.course.code}-{m.course.section}<span className="mt-1 block text-xs font-normal text-[#617583]">{m.course.term}<br/>Class Number: {m.course.classNumber ?? "unrecorded"}</span></td><td>{m.course.title}</td><td>{formatDays(m.days)}</td><td className="whitespace-nowrap">{formatMinute(m.startMinute)}–{formatMinute(m.endMinute)}</td><td>{m.room?.name ?? <span className="unassigned-label">Needs a room</span>}</td><td>{m.course.expectedEnrollment} / {m.room?.capacity ?? "—"}</td><td><span className="table-source">{m.source === "LOCAL" ? "Edited here" : m.source === "TWENTYFIVE_LIVE" ? "25Live" : "Google Calendar"}</span></td>
           </tr>)}</tbody>
         </table></div> : <p className="empty-message">No course meetings are loaded. Import approved course data before planning.</p>}
       </section> },
@@ -237,7 +242,7 @@ export default async function Home() {
             <OtherBuildings courses={elsewhere} items={elsewhereItems} initialDate={elsewhereStart} />
           </section>,
         }] : []),
-      ]} />}
+      ]} /></>}
     />
   );
 }

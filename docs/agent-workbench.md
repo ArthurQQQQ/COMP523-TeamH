@@ -1,8 +1,8 @@
 # ScheduleSync Agent workbench
 
-This development copy starts at team main `f7b04ef` and integrates Arthur's previously uncommitted
-semester planning increment. The original repositories are not modified. The approved design and
-implementation plan are in `docs/superpowers/`.
+This development copy includes team main `f09d746`, Arthur's workbench and the November 24 scheduling
+Agent increment. The original worktree is preserved. The approved design and implementation plan are
+in `docs/superpowers/`. See the [current implementation and handoff](AGENT_COMPLETION_2026-11-24.md).
 
 ## What is available
 
@@ -20,8 +20,13 @@ implementation plan are in `docs/superpowers/`.
   responses cannot overwrite newer input.
 - Review CSV/JSON downloads with request IDs, assigned/unassigned results, source modes, warnings and
   generation time. CSV fields are escaped and formula-like cells protected; JSON retains original data.
-- An administrator-only Agent API with room-inventory and planning tools, bounded OpenRouter tool
-  execution and honest no-model tools mode. [Backend details](agent-backend.md).
+- Administrator tools for Class Number/course/topic search, dated conflict-source evidence, room
+  inventory statistics and semester planning. Explicit tasks work without a model; an optional
+  automatic Agent has bounded OpenRouter tool execution. [Backend details](agent-backend.md).
+- Instructor preferences, course links, correctable assignment history and room metadata under Courses.
+  Repeated history facts update instead of accumulating. Manual room data survives source refresh.
+- Balanced or continuity allocation policies, required features and teacher conflict checks, with
+  bounded global search, disclosed limits and instructor outcome summaries.
 
 ## Demo on a disposable database
 
@@ -44,7 +49,8 @@ and model requests. It never inherits a different `DATABASE_URL` as a fallback.
 Open `http://127.0.0.1:3016`. Start with “Load fictional example” in semester planning, then generate a
 read-only draft. Review coverage and unresolved requests before downloading the results. To try the
 assistant's tools mode, open Assistant, choose “Add course requests”, attach the same request CSV and
-choose “Generate room proposals”. A note is optional in tools mode.
+choose “Generate room proposals”. A note is optional. Other Assistant tasks directly search courses,
+review conflicts or summarize rooms without a CSV.
 
 Calendar, Semester, Courses and Assistant are separate task views; narrow windows retain all four
 destinations. Clearing or replacing the planner CSV offers Undo, and browser history preserves the
@@ -78,10 +84,13 @@ itself; its environment must include `COMP523_DEMO_DATABASE_URL`. It will not re
 - No service-client implementation or fresh approval exists for real-time 25Live. ITS files remain
   snapshots. Existing sync timestamps cannot establish room/date coverage; all current coverage rows
   therefore say `unknown`, and proposed rooms remain provisional.
-- The weekly pattern for already imported in-building classes still needs verified
-  holiday/exam/cancellation rules. The planner is
-  greedy, holds existing courses fixed and does not promise a globally optimal schedule.
+- Exact dates from new exports and explicitly supplied exclusions are preserved and used for conflicts.
+  Legacy sources without exact dates still need verified holiday/exam/cancellation rules. A uniquely
+  matched term/Class Number can replace its current assignment in a draft. The bounded search reports
+  whether optimality was established for the supplied constraints or remains unproven.
+- Real preferences, historical facts, equipment, locations and room-performance observations need
+  department verification. A room inventory total is not a performance or availability measurement.
 - Production calendar writes, university authentication/access, customer acceptance and deployment
   were not exercised. No shared GitHub branch was changed by this work.
 
-Actual verification results for this implementation are recorded in `VERIFICATION.md` after checks.
+Actual November 24 verification results are in [VERIFICATION-2026-11-24.md](VERIFICATION-2026-11-24.md).

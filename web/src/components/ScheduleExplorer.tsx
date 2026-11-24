@@ -131,6 +131,8 @@ export default function ScheduleExplorer({
         endMinute: i.endMinute,
         startDate: i.startRecur,
         endDate: dayBefore(i.endRecur),
+        meetingDates: i.meetingDates,
+        excludedDates: i.excludedDates,
       };
       map.set(i.roomName, [...(map.get(i.roomName) ?? []), slot]);
     }

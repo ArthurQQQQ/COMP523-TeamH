@@ -1,3 +1,4 @@
+import { validAssistantEvidence } from "./assistant-evidence";
 import type { SemesterPreview } from "@/services/semester-planning";
 import type { PlanningAssistantResult } from "@/lib/planning-agent-types";
 
@@ -36,7 +37,9 @@ function request(value: unknown): boolean {
     count(value.startMinute) && count(value.endMinute) && value.startMinute < value.endMinute && value.endMinute <= 1440 &&
     date(value.startDate) && date(value.endDate) && value.startDate <= value.endDate &&
     (value.preferredBuilding === undefined || typeof value.preferredBuilding === "string") &&
-    (value.excludedDates === undefined || (strings(value.excludedDates) && value.excludedDates.every(date)));
+    (value.excludedDates === undefined || (strings(value.excludedDates) && value.excludedDates.every(date))) &&
+    ["term", "classNumber", "instructorId"].every((key) => value[key] === undefined || text(value[key])) &&
+    ["preferredRoomIds", "requiredFeatures"].every((key) => value[key] === undefined || strings(value[key]));
 }
 
 function assignment(value: unknown): boolean {
@@ -46,6 +49,13 @@ function assignment(value: unknown): boolean {
     count(value.datesChecked) && value.datesChecked > 0 && strings(value.reasons) && strings(value.alternativeRoomIds);
 }
 
+function allocationEvidence(value: RecordValue): boolean {
+  if (value.policy !== undefined && value.policy !== "balanced" && value.policy !== "continuity") return false;
+  if (value.metrics !== undefined && (!record(value.metrics) || !["assigned", "worstInstructorMisses", "totalPreferenceMisses", "continuityChanges", "wastedSeats"].every((key) => count((value.metrics as RecordValue)[key])))) return false;
+  if (value.search !== undefined && (!record(value.search) || !count(value.search.explored) || typeof value.search.limitReached !== "boolean" || typeof value.search.optimal !== "boolean" || value.search.limitReached === value.search.optimal)) return false;
+  return value.instructorOutcomes === undefined || (Array.isArray(value.instructorOutcomes) && value.instructorOutcomes.every((item) => record(item) && text(item.instructorId) && text(item.name) && typeof item.hasPreferences === "boolean" && ["requested", "assigned", "preferencesMet", "preferenceMisses", "historyMisses"].every((key) => count(item[key]))));
+}
+
 function plan(value: unknown): boolean {
   if (!record(value) || !record(value.summary)) return false;
   return value.status === "DRAFT" && value.checkedAgainst === "loaded-schedule" && value.requiresLiveRecheck === true &&
@@ -53,7 +63,7 @@ function plan(value: unknown): boolean {
     Array.isArray(value.unassigned) && value.unassigned.every((item) => record(item) && request(item.request) && strings(item.reasons)) &&
     strings(value.warnings) && count(value.summary.requested) && count(value.summary.proposed) && count(value.summary.unassigned) &&
     value.summary.proposed === value.assignments.length && value.summary.unassigned === value.unassigned.length &&
-    value.summary.requested === value.assignments.length + value.unassigned.length;
+    value.summary.requested === value.assignments.length + value.unassigned.length && allocationEvidence(value);
 }
 
 export function isSemesterPreview(value: unknown): value is SemesterPreview {
@@ -70,7 +80,7 @@ export function isSemesterPreview(value: unknown): value is SemesterPreview {
 }
 
 export function isPlanningAssistantResult(value: unknown): value is PlanningAssistantResult {
-  return record(value) && value.status === "DRAFT" && (value.mode === "tools" || value.mode === "model") &&
+  return record(value) && validAssistantEvidence(value) && value.status === "DRAFT" && (value.mode === "tools" || value.mode === "model") &&
     typeof value.explanation === "string" && strings(value.warnings) &&
     (value.preview === null || isSemesterPreview(value.preview)) &&
     Array.isArray(value.activity) && value.activity.every((item) =>

@@ -5,6 +5,7 @@ vi.mock("@/auth", () => ({ requireAdmin: deps.admin }));
 vi.mock("@/services/semester-planning", () => ({ previewSemesterPlan: deps.preview }));
 
 import { GET, POST } from "./route";
+import { ServiceError } from "@/services/errors";
 
 const csv = "id,title,enrollment,days,start,end,startDate,endDate\nnew-1,Example course,30,MWF,09:00,09:50,2027-01-11,2027-04-30";
 const request = (body: unknown) => new Request("http://localhost/api/planning/semester", {
@@ -64,6 +65,13 @@ describe("semester planning API", () => {
     const body = await response.text();
     expect(body).not.toContain("private database detail");
     expect(body).toContain("No rooms were reserved");
+  });
+  it("returns actionable identity errors as validation failures", async () => {
+    deps.preview.mockRejectedValue(new ServiceError("Confirm all meeting patterns before replanning this course.", 400));
+    const response = await POST(request({ csv }));
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "Confirm all meeting patterns before replanning this course." });
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
   });
   it("stops oversized multichunk bodies before buffering the remaining stream", async () => {
     const stream = oversizedStreamRequest();

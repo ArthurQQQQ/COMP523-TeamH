@@ -1,7 +1,7 @@
 // Department room calendars already hold an event for most course sections, titled like
 // "COMP 523.001 - FB009 (Instructor A)". When 25Live gives us the same section, that calendar event is
 // a mirror of the course, not a second booking, and must not count as a conflict.
-import { normalizeRoomName, type Weekday } from "./scheduling";
+import { meetingDatesFor, normalizeRoomName, type Weekday } from "./scheduling";
 
 // Also "COMP 590.080 SN011 (Instructor F)" (no dash) and a bare "COMP 631" (no room: the calendar it's on is the room).
 const COURSE_TITLE = /^\s*COMP\s*(\d{2,3}[A-Z]?)(?:[.-](\d{3}))?(?:\s*-?\s*([A-Z]{2})\s*-?\s*(\d{2,3})\b|\s*(?:\(|$))/i;
@@ -23,6 +23,12 @@ interface Slot {
   days: Weekday[];
   startMinute: number;
   endMinute: number;
+  startDate?: Date | string;
+  endDate?: Date | string;
+  meetingDates?: string[];
+  excludedDates?: string[];
+  term?: string | null;
+  classNumber?: string | null;
 }
 
 export interface CourseSlot extends Slot {
@@ -30,17 +36,26 @@ export interface CourseSlot extends Slot {
   section: string;
 }
 
-/** True when a calendar booking is the calendar's copy of one of these course meetings. */
+/** Suppress only a matching explicit section and complete date pattern; uncertainty stays occupied. */
 export function isCourseMirror(booking: Slot & { title: string }, courses: CourseSlot[]): boolean {
   const parsed = parseCourseTitle(booking.title);
-  if (!parsed) return false;
+  if (!parsed?.section || !booking.startDate || !booking.endDate) return false;
+  const dates = meetingDatesFor({ ...booking, startDate: booking.startDate, endDate: booking.endDate });
+  if (!dates.length) return false;
   return courses.some(
     (c) =>
       c.code === parsed.code &&
-      (parsed.section === null || c.section === parsed.section) &&
+      c.section === parsed.section &&
+      (!booking.term || !c.term || booking.term === c.term) &&
+      (!booking.classNumber || !c.classNumber || booking.classNumber === c.classNumber) &&
       c.roomName === booking.roomName &&
       c.startMinute === booking.startMinute &&
       c.endMinute === booking.endMinute &&
-      booking.days.some((d) => c.days.includes(d)),
+      Boolean(c.startDate && c.endDate && matchingDates(dates, { ...c, startDate: c.startDate, endDate: c.endDate })),
   );
+}
+
+function matchingDates(dates: string[], course: Parameters<typeof meetingDatesFor>[0]): boolean {
+  const other = meetingDatesFor(course);
+  return dates.length === other.length && dates.every((date, index) => date === other[index]);
 }

@@ -75,6 +75,9 @@ export interface ExportData {
 }
 
 export interface OtherBuildingCourse {
+  term: string;
+  classNumber: string;
+  combinedSections: { classNumber: string; code: string; section: string }[];
   code: string; // "COMP 110"
   section: string;
   title: string;
@@ -98,10 +101,11 @@ interface SectionGroup {
 /** Combined sections (same room, times, and dates, all tagged as combined) folded into one weekly meeting. */
 function foldSections(groups: Iterable<SectionGroup>) {
   const merged = new Map<string, { row: ExportRow; room: string; dates: string[]; partners: ExportRow[] }>();
-  for (const { row, room, dates } of groups) {
+  for (const { row, room, dates } of [...groups].sort((a, b) => a.row.name.localeCompare(b.row.name))) {
     const sorted = [...dates].sort();
-    const tagged = SECTION.exec(row.name)![4];
-    const key = tagged ? [room, row.start, row.end, sorted.join()].join("|") : `solo|${row.name}|${room}|${row.start}|${row.end}`;
+    const match = SECTION.exec(row.name)!;
+    const tagged = match[4];
+    const key = tagged ? [match[6], tagged, room, row.start, row.end, sorted.join()].join("|") : `solo|${row.name}|${room}|${row.start}|${row.end}`;
     const existing = merged.get(key);
     if (existing) existing.partners.push(row);
     else merged.set(key, { row, room, dates: sorted, partners: [] });
@@ -112,10 +116,11 @@ function foldSections(groups: Iterable<SectionGroup>) {
       .sort((a, b) => DAY_LETTERS.indexOf(a) - DAY_LETTERS.indexOf(b))
       .join("");
     const others = partners.map((p) => SECTION.exec(p.name)!).map((m) => `${m[1]} ${m[2]}.${m[3]}`);
+    const combinedSections = partners.map((p) => SECTION.exec(p.name)!).map((m) => ({ classNumber: m[5], code: `${m[1]} ${m[2]}`, section: m[3] }));
     // Combined sections each carry the shared total, so take the largest rather than adding them up.
     const headCount = Math.max(...[row, ...partners].map((r) => Number(r.expected) || Number(r.registered) || 0));
     const title = titleCase(row.title) + (others.length ? ` (combined with ${others.join(", ")})` : "");
-    return { row, room, dates, subject, catalog, section, classNumber, term, days, others, headCount, title };
+    return { row, room, dates, subject, catalog, section, classNumber, term, days, others, combinedSections, headCount, title };
   });
 }
 
@@ -202,26 +207,35 @@ export function readExport(csv: string, rooms: string[]): ExportData {
 
   const reservationsOut: TwentyFiveLiveReservation[] = [];
   const mergeNotes: string[] = [];
-  for (const { row, room, dates, subject, catalog, section, classNumber, term, days, others, headCount, title } of foldSections(courseGroups.values())) {
+  for (const { row, room, dates, subject, catalog, section, classNumber, term, days, others, combinedSections, headCount, title } of foldSections(courseGroups.values())) {
     if (others.length) mergeNotes.push(`${subject} ${catalog}.${section} with ${others.join(", ")} in ${room}`);
     reservationsOut.push({
-      reservation_id: `25live:${classNumber}:${room}:${to24h(row.start).replace(":", "")}`,
+      reservation_id: `25live:${termName(term)}:${classNumber}:${room}:${to24h(row.start).replace(":", "")}:${to24h(row.end).replace(":", "")}`,
       event_name: row.name,
       term_code: termName(term),
       subject,
       catalog_number: catalog,
       section,
+      class_number: classNumber,
+      combined_sections: combinedSections.map((s) => {
+        const [subject, catalog_number] = s.code.split(" ");
+        return { class_number: s.classNumber, subject, catalog_number, section: s.section };
+      }),
       title,
       expected_head_count: headCount,
       space_id: spaceIds.get(room)!,
       meeting_pattern: { days, start_time: to24h(row.start), end_time: to24h(row.end) },
       start_date: dates[0],
       end_date: dates[dates.length - 1],
+      meeting_dates: dates,
     });
   }
 
   const otherBuildingCourses: OtherBuildingCourse[] = foldSections(otherBuildingGroups.values())
-    .map(({ row, room, dates, subject, catalog, section, days, headCount, title }) => ({
+    .map(({ row, room, dates, subject, catalog, section, classNumber, term, combinedSections, days, headCount, title }) => ({
+      term: termName(term),
+      classNumber,
+      combinedSections,
       code: `${subject} ${catalog}`,
       section,
       title,
@@ -284,7 +298,12 @@ export function exportFileClient(file: string, rooms: string[]): TwentyFiveLiveC
 function isoDate(day: string): string {
   const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(day);
   if (!m) throw new Error(`Can't read date "${day}" in the 25Live export.`);
-  return `${m[3]}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}`;
+  const iso = `${m[3]}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}`;
+  const parsed = new Date(`${iso}T00:00:00Z`);
+  if (!Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== iso) {
+    throw new Error(`Invalid calendar date "${day}" in the 25Live export.`);
+  }
+  return iso;
 }
 
 /** "9:05 AM" -> "09:05", "3:30 PM" -> "15:30" */

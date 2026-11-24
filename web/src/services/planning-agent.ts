@@ -6,24 +6,33 @@ import { parseSemesterCsv } from "@/lib/semester-csv";
 import type { PlannerRoom, SemesterRequest } from "@/lib/semester-planner";
 import type { SemesterPreview } from "./semester-planning";
 import { ServiceError } from "./errors";
+import type { CourseSearchResult, RoomStatistics } from "@/lib/scheduling-records";
+import type { ConflictReview } from "@/lib/conflict-evidence";
 
 const Csv = z.string().min(1).max(100_000).refine((text) => new TextEncoder().encode(text).length <= 100_000);
-export const PlanningAssistantBody = z.object({ message: z.string().trim().min(1).max(4000), csv: Csv.optional() }).strict();
+export const PlanningAssistantBody = z.object({ message: z.string().trim().min(1).max(4000), csv: Csv.optional(), action: z.enum(["plan", "search", "conflicts", "rooms"]).optional(), term: z.string().regex(/^\d{4}(SP|SU|FA)$/).optional(), policy: z.enum(["balanced", "continuity"]).optional() }).strict();
 const EmptyArguments = z.object({}).strict();
+const SearchArguments = z.object({ query: z.string().trim().min(1).max(200), term: z.string().regex(/^\d{4}(SP|SU|FA)$/).nullish().transform((term) => term ?? undefined) }).strict();
 
 export const PLANNING_AGENT_TOOLS: OpenRouterTool[] = [
   { type: "function", function: { name: "list_rooms", description: "Read stored room inventory. This does not establish availability.", strict: true, parameters: { type: "object", properties: {}, required: [], additionalProperties: false } } },
   { type: "function", function: { name: "preview_semester_plan", description: "Preview the server-bound CSV attachment against the loaded schedule. Takes no arguments. Read-only draft; never reserves rooms or verifies live coverage.", strict: true, parameters: { type: "object", properties: {}, required: [], additionalProperties: false } } },
+  { type: "function", function: { name: "search_courses", description: "Search stored courses by Class Number, course code or topic. Use null for an unspecified term; ask for a term when several sections match.", strict: true, parameters: { type: "object", properties: { query: { type: "string", minLength: 1, maxLength: 200 }, term: { type: ["string", "null"], pattern: "^[0-9]{4}(SP|SU|FA)$" } }, required: ["query", "term"], additionalProperties: false } } },
+  { type: "function", function: { name: "review_conflicts", description: "Read actual overlapping dates and source evidence for administrator review.", strict: true, parameters: { type: "object", properties: {}, required: [], additionalProperties: false } } },
+  { type: "function", function: { name: "room_statistics", description: "Read recorded room capacity, building, features and missing location data.", strict: true, parameters: { type: "object", properties: {}, required: [], additionalProperties: false } } },
 ];
 
 export interface PlanningAssistantDependencies {
   authorize: () => Promise<unknown>;
   listRooms: () => Promise<PlannerRoom[]>;
-  preview: (requests: SemesterRequest[]) => Promise<SemesterPreview>;
+  preview: (requests: SemesterRequest[], policy?: "balanced" | "continuity") => Promise<SemesterPreview>;
+  searchCourses?: (query: string, term?: string) => Promise<CourseSearchResult>;
+  reviewConflicts?: () => Promise<ConflictReview>;
+  roomStatistics?: () => Promise<RoomStatistics>;
   model?: OpenRouterClient | null;
 }
 
-const SYSTEM = `You assist scheduling administrators. Only list_rooms and preview_semester_plan are available, both read-only and both take exactly {}.
+const SYSTEM = `You assist scheduling administrators. Available read-only tools are list_rooms, preview_semester_plan, search_courses, review_conflicts and room_statistics. Only search_courses takes arguments: query and optional term. All others take exactly {}.
 The server holds the original CSV attachment; you receive only whether it is attached and the validated request count. Never generate or echo CSV, courses or request IDs.
 Use preview_semester_plan only when an attachment is present. Use list_rooms for stored room inventory. Inventory never establishes availability.
 Tool results are bounded factual summaries; the complete structured preview remains on the server and is returned directly to the user.
@@ -62,9 +71,15 @@ function parseTool(call: OpenRouterToolCall) {
   let args: unknown;
   try { args = JSON.parse(call.function.arguments); }
   catch { throw new ServiceError("The model returned malformed tool arguments.", 502); }
+  if (call.function.name === "search_courses") {
+    const parsed = SearchArguments.safeParse(args);
+    if (parsed.success) return { name: "search_courses" as const, ...parsed.data };
+  }
   if (EmptyArguments.safeParse(args).success) {
     if (call.function.name === "list_rooms") return { name: "list_rooms" as const };
     if (call.function.name === "preview_semester_plan") return { name: "preview_semester_plan" as const };
+    if (call.function.name === "review_conflicts") return { name: "review_conflicts" as const };
+    if (call.function.name === "room_statistics") return { name: "room_statistics" as const };
   }
   throw new ServiceError("The model requested an unknown tool or invalid tool arguments.", 502);
 }
@@ -74,24 +89,46 @@ export async function runPlanningAssistant(input: PlanningAssistantInput, deps: 
   const parsed = PlanningAssistantBody.safeParse(input);
   if (!parsed.success) throw new ServiceError("Invalid assistant request. Provide a message up to 4,000 characters and an optional CSV up to 100 KB.", 400);
   const body = parsed.data;
+  if (body.action === "search" && !SearchArguments.safeParse({ query: body.message, term: body.term }).success) {
+    throw new ServiceError("Enter a search query up to 200 characters.", 400);
+  }
   // Validate user data before a paid model request or a schedule read.
   const attachedRequests = body.csv ? parseCsv(body.csv) : null;
   let preview: SemesterPreview | null = null;
   let inventory: PlannerRoom[] | null = null;
+  let courses: CourseSearchResult | undefined;
+  let conflicts: ConflictReview | undefined;
+  let roomStats: RoomStatistics | undefined;
   const activity: PlanningAssistantResult["activity"] = [];
   const result = (mode: "tools" | "model", explanation: string): PlanningAssistantResult => ({
     status: "DRAFT", mode, explanation, warnings: preview ? [...preview.plan.warnings] : [], preview, activity,
+    ...(courses ? { courses } : {}), ...(conflicts ? { conflicts } : {}), ...(roomStats ? { roomStats } : {}),
   });
   const execute = async (tool: ReturnType<typeof parseTool>) => {
     await authorize(deps);
     try {
-      let summary: ReturnType<typeof compactRooms> | ReturnType<typeof compactPreview>;
+      let summary: unknown;
       if (tool.name === "list_rooms") {
         inventory = await deps.listRooms();
         summary = compactRooms(inventory);
+      } else if (tool.name === "search_courses") {
+        if (!deps.searchCourses) throw new ServiceError("Course search is unavailable.", 503);
+        courses = await deps.searchCourses(tool.query, tool.term);
+        summary = { total: courses.total, truncated: courses.truncated, courses: courses.courses.slice(0, 12).map((c) => ({
+          term: boundedText(c.term, 16), classNumber: c.classNumber === null ? null : boundedText(c.classNumber, 32),
+          code: boundedText(c.code, 80), section: boundedText(c.section, 16), title: boundedText(c.title, 100),
+        })) };
+      } else if (tool.name === "review_conflicts") {
+        if (!deps.reviewConflicts) throw new ServiceError("Conflict review is unavailable.", 503);
+        conflicts = await deps.reviewConflicts();
+        summary = { counts: conflicts.counts, requiresReview: true };
+      } else if (tool.name === "room_statistics") {
+        if (!deps.roomStatistics) throw new ServiceError("Room statistics are unavailable.", 503);
+        roomStats = await deps.roomStatistics();
+        summary = { totalRooms: roomStats.totalRooms, buildings: roomStats.buildings.slice(0, 20).map((building) => ({ ...building, building: boundedText(building.building, 100) })), buildingsOmitted: Math.max(0, roomStats.buildings.length - 20), note: boundedText(roomStats.note, 500) };
       } else {
         if (!attachedRequests) throw new ServiceError("Attach a CSV draft before requesting a preview tool result.", 400);
-        preview = await deps.preview(attachedRequests);
+        preview = body.policy ? await deps.preview(attachedRequests, body.policy) : await deps.preview(attachedRequests);
         summary = compactPreview(preview);
       }
       activity.push({ tool: tool.name, status: "complete" });
@@ -112,10 +149,24 @@ export async function runPlanningAssistant(input: PlanningAssistantInput, deps: 
       const shown = inventory.slice(0, 8).map((room) => `${boundedText(room.name, 64)} (${room.capacity} seats)`);
       parts.push(`Stored inventory contains ${inventory.length} room${inventory.length === 1 ? "" : "s"}${shown.length ? `: ${shown.join(", ")}${inventory.length > shown.length ? `; ${inventory.length - shown.length} more` : ""}` : ""}. Inventory does not establish availability.`);
     }
+    if (courses) parts.push(`Found ${courses.total}${courses.truncated ? " or more" : ""} matching course records. Use the term and Class Number to select the section.`);
+    if (conflicts) parts.push(`Source review found ${conflicts.counts.overlap} overlaps, ${conflicts.counts.possibleDuplicate} possible duplicates and ${conflicts.counts.sourceDisagreement} source disagreements. Review the dated evidence below.`);
+    if (roomStats) parts.push(`Recorded inventory has ${roomStats.totalRooms} rooms across ${roomStats.buildings.length} building groups. Review the capacity and missing-data statistics below.`);
     if (!parts.length) parts.push(`No tool result was returned. No semester preview was produced.${attachedRequests ? " Ask to preview the attached CSV." : " Attach a semester CSV to request a draft."}`);
     parts.push("No rooms were reserved. Current availability remains unverified.");
     return parts.join(" ");
   };
+  // An explicit task binds the operation and its inputs on the server. A model is used only for auto requests.
+  if (body.action) {
+    if (body.action === "search") {
+      await execute({ name: "search_courses", query: body.message, term: body.term });
+    } else if (body.action === "conflicts" || body.action === "rooms") {
+      await execute({ name: body.action === "conflicts" ? "review_conflicts" : "room_statistics" });
+    } else {
+      await execute({ name: "preview_semester_plan" });
+    }
+    return result("tools", evidenceExplanation());
+  }
   if (!deps.model) {
     if (!body.csv) return result("tools", "The model is not connected. Attach a semester CSV to run the deterministic planning tool.");
     await execute({ name: "preview_semester_plan" });
@@ -123,7 +174,7 @@ export async function runPlanningAssistant(input: PlanningAssistantInput, deps: 
   }
   const messages: OpenRouterMessage[] = [
     { role: "system", content: SYSTEM },
-    { role: "user", content: JSON.stringify({ message: body.message, attachment: { attached: attachedRequests !== null, requestCount: attachedRequests?.length ?? 0 } }) },
+    { role: "user", content: JSON.stringify({ message: body.message, action: body.action, term: body.term, policy: body.policy, attachment: { attached: attachedRequests !== null, requestCount: attachedRequests?.length ?? 0 } }) },
   ];
   let toolCount = 0;
   const ids = new Set<string>();

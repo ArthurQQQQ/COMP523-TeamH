@@ -7,7 +7,7 @@ import type { SemesterRequest } from "@/lib/semester-planner";
 import { SEMESTER_PLANNING_TOOL } from "@/lib/semester-planning-tool";
 import { previewSemesterPlan } from "@/services/semester-planning";
 
-const PreviewBody = z.object({ csv: z.string().min(1).max(100_000) }).strict();
+const PreviewBody = z.object({ csv: z.string().min(1).max(100_000), policy: z.enum(["balanced", "continuity"]).optional() }).strict();
 
 /** The public description contains no schedule data or credentials. */
 export async function GET() {
@@ -38,8 +38,8 @@ export async function POST(request: Request) {
   }
 
   try {
-    return Response.json(await previewSemesterPlan(requests), { headers: { "Cache-Control": "no-store" } });
-  } catch {
-    return Response.json({ error: "The stored schedule could not be checked. No rooms were reserved; refresh the schedule and try again." }, { status: 500 });
+    return Response.json(body.data.policy ? await previewSemesterPlan(requests, body.data.policy) : await previewSemesterPlan(requests), { headers: { "Cache-Control": "no-store" } });
+  } catch (error) {
+    return Response.json({ error: error instanceof ServiceError ? error.message : "The stored schedule could not be checked. No rooms were reserved; refresh the schedule and try again." }, { status: error instanceof ServiceError ? error.status : 500, headers: { "Cache-Control": "no-store" } });
   }
 }

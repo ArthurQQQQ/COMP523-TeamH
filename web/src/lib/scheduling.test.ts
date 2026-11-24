@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkCapacity, conflictsForProposal, findConflicts, formatMinute, parseDayPattern, parseTime, type MeetingSlot } from "./scheduling";
+import { checkCapacity, conflictsForProposal, findConflicts, formatMinute, meetingDatesFor, sharedMeetingDates, parseDayPattern, parseTime, type MeetingSlot } from "./scheduling";
 
 const term = { startDate: new Date("2026-08-18"), endDate: new Date("2026-12-08") };
 
@@ -31,6 +31,31 @@ describe("findConflicts", () => {
   it("ignores non-overlapping date ranges", () => {
     const later = { startDate: new Date("2027-01-10"), endDate: new Date("2027-05-01") };
     expect(findConflicts([slot({ id: "a" }), slot({ id: "b", ...later })])).toEqual([]);
+  });
+
+  it("requires an actual shared weekday inside the intersecting date range", () => {
+    const a = slot({ id: "a", days: ["MON"], startDate: new Date("2026-08-17"), endDate: new Date("2026-08-19") });
+    const b = slot({ id: "b", days: ["MON"], startDate: new Date("2026-08-18"), endDate: new Date("2026-08-24") });
+    expect(findConflicts([a, b])).toEqual([]);
+  });
+
+  it("honors exact source dates and cancelled meetings", () => {
+    const a = slot({ id: "a", meetingDates: ["2026-08-19", "2026-08-26"], excludedDates: ["2026-08-26"] });
+    const b = slot({ id: "b", meetingDates: ["2026-08-26", "2026-09-02"] });
+    expect(findConflicts([a, b])).toEqual([]);
+    expect(sharedMeetingDates({ ...a, excludedDates: [] }, b)).toEqual(["2026-08-26"]);
+  });
+});
+
+describe("meetingDatesFor", () => {
+  it("expands legacy weekly patterns across daylight saving using calendar dates", () => {
+    expect(meetingDatesFor({ days: ["SUN"], startDate: "2026-10-25", endDate: "2026-11-08", excludedDates: ["2026-11-01"] }))
+      .toEqual(["2026-10-25", "2026-11-08"]);
+  });
+
+  it("preserves actual occurrences without adding missing weekly dates", () => {
+    expect(meetingDatesFor({ days: ["TUE", "THU"], startDate: "2026-08-18", endDate: "2026-08-27", meetingDates: ["2026-08-27", "2026-08-18", "2026-08-18"] }))
+      .toEqual(["2026-08-18", "2026-08-27"]);
   });
 });
 

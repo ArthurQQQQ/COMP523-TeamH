@@ -49,10 +49,15 @@ model Room {
   building         String?
   category         String? // "Classroom", "Conference Room"
   capacity         Int
+  features         String[]          @default([])
+  location         String?
+  /// Fields confirmed by an administrator that external room syncs must preserve.
+  metadataOverrides String[]         @default([])
   /// The room's own Google Calendar (the department keeps one calendar per room).
   googleCalendarId String?           @unique
   meetings         Meeting[]
   reservations     RoomReservation[]
+  assignmentHistory AssignmentHistory[]
   createdAt        DateTime          @default(now())
   updatedAt        DateTime          @updatedAt
 }
@@ -62,15 +67,68 @@ model Course {
   term               String // e.g. "2026FA"
   code               String // e.g. "COMP 523"
   section            String // e.g. "001"
+  classNumber        String?
   title              String
   instructorName     String?
   instructorEmail    String?
+  instructor         InstructorProfile? @relation(fields: [instructorId], references: [id], onDelete: SetNull)
+  instructorId       String?
   expectedEnrollment Int
   meetings           Meeting[]
+  sourceIdentities   CourseSourceIdentity[]
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
 
   @@unique([term, code, section])
+  @@unique([term, classNumber])
+}
+
+/// Stable section identities and historical reservation IDs from imported sources.
+model CourseSourceIdentity {
+  id          String @id @default(cuid())
+  course      Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  courseId    String
+  meeting     Meeting? @relation(fields: [meetingId], references: [id], onDelete: SetNull)
+  meetingId   String?
+  system      ExternalSystem
+  externalId  String
+  term        String
+  classNumber String?
+  code        String
+  section     String
+
+  @@unique([system, externalId])
+  @@index([term, classNumber])
+}
+
+/// Explicit administrator-maintained preferences, independent of observed history.
+model InstructorProfile {
+  id                String @id @default(cuid())
+  name              String
+  email             String? @unique
+  preferredRoomIds  String[] @default([])
+  preferredBuilding String?
+  requiredFeatures  String[] @default([])
+  notes             String?
+  courses           Course[]
+  history           AssignmentHistory[]
+}
+
+model AssignmentHistory {
+  id                  String @id @default(cuid())
+  instructor          InstructorProfile @relation(fields: [instructorId], references: [id], onDelete: Restrict)
+  instructorId        String
+  term                String
+  classNumber         String?
+  identityKey         String?
+  courseLabel         String
+  room                Room @relation(fields: [roomId], references: [id], onDelete: Restrict)
+  roomId              String
+  preferenceSatisfied Boolean?
+  recordedAt          DateTime @default(now())
+
+  @@index([instructorId, term])
+  @@unique([instructorId, term, identityKey])
 }
 
 /// One recurring meeting pattern of a course (e.g. MWF 9:05-9:55 in SN 014).
@@ -86,11 +144,15 @@ model Meeting {
   endMinute     Int
   startDate     DateTime    @db.Date
   endDate       DateTime    @db.Date
+  /// Nonempty exact dates from the source; empty means a legacy weekly pattern.
+  meetingDates  String[]    @default([])
+  excludedDates String[]    @default([])
   source        DataSource  @default(LOCAL)
   externalId    String?     @unique // reservation ID in 25Live, if imported
   googleEventId String? // recurring event ID on the department Google Calendar
   lastSyncedAt  DateTime?
   changes       ChangeLog[]
+  sourceIdentities CourseSourceIdentity[]
   createdAt     DateTime    @default(now())
   updatedAt     DateTime    @updatedAt
 

@@ -1,7 +1,7 @@
 import { courseLabel } from "@/services/labels";
 import { loadOccupants, standaloneReservations, type Occupant } from "@/services/occupancy";
 import { prisma } from "./prisma";
-import { checkCapacity, findConflicts, formatTimeRange, WEEKDAYS, type Weekday } from "./scheduling";
+import { checkCapacity, findConflicts, formatTimeRange, sharedMeetingDates, WEEKDAYS, type Weekday } from "./scheduling";
 
 /** Everything the schedule views need, with conflicts and capacity issues precomputed and labeled. */
 export async function getSchedule(term?: string) {
@@ -55,7 +55,7 @@ export interface ConflictGroup {
   otherLabel: string;
   time: string;
   days: Weekday[];
-  /** Dates the two overlap; empty when both repeat weekly (they clash every week). */
+  /** Actual dates on which these two occupancies overlap. */
   dates: Date[];
   /** Same title at the same time: most likely the same thing booked twice. */
   duplicate: boolean;
@@ -97,8 +97,10 @@ function groupConflicts(
       if (!s.ids.includes(o.id)) s.ids.push(o.id);
       s.days = WEEKDAYS.filter((d) => s.days.includes(d) || o.days.includes(d));
     }
-    const single = [a, b].find((x) => x.startDate.getTime() === x.endDate.getTime());
-    if (single && !group.dates.some((d) => d.getTime() === single.startDate.getTime())) group.dates.push(single.startDate);
+    const knownDates = new Set(group.dates.map((date) => date.toISOString().slice(0, 10)));
+    for (const date of sharedMeetingDates(a, b)) {
+      if (!knownDates.has(date)) group.dates.push(new Date(`${date}T00:00:00Z`));
+    }
     group.meetingIds.push(a.id, b.id);
     groups.set(key, group);
   }

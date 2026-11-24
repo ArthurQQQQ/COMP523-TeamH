@@ -11,6 +11,51 @@ export interface MeetingSlot {
   endMinute: number;
   startDate: Date;
   endDate: Date;
+  meetingDates?: string[];
+  excludedDates?: string[];
+}
+
+export interface MeetingDatePattern {
+  days: Weekday[];
+  startDate: Date | string;
+  endDate: Date | string;
+  /** Nonempty exact source dates take precedence over the weekly pattern. */
+  meetingDates?: string[];
+  excludedDates?: string[];
+}
+
+function calendarDay(value: Date | string): string {
+  const date = value instanceof Date ? value : new Date(`${value}T00:00:00Z`);
+  if (!Number.isFinite(date.getTime())) throw new Error("A meeting needs valid calendar dates.");
+  const iso = date.toISOString().slice(0, 10);
+  if (typeof value === "string" && value !== iso) throw new Error("Meeting dates must use YYYY-MM-DD.");
+  return iso;
+}
+
+/** Expand local calendar dates with UTC arithmetic so daylight-saving changes do not lose a day. */
+export function meetingDatesFor(slot: MeetingDatePattern): string[] {
+  const from = calendarDay(slot.startDate);
+  const to = calendarDay(slot.endDate);
+  if (to < from) return [];
+  const excluded = new Set((slot.excludedDates ?? []).map(calendarDay));
+  if (slot.meetingDates?.length) {
+    return [...new Set(slot.meetingDates.map(calendarDay))]
+      .filter((date) => from <= date && date <= to && !excluded.has(date)).sort();
+  }
+  const dates: string[] = [];
+  const cursor = new Date(`${from}T00:00:00Z`);
+  while (calendarDay(cursor) <= to) {
+    const date = calendarDay(cursor);
+    if (slot.days.includes(weekdayOf(cursor)) && !excluded.has(date)) dates.push(date);
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+  }
+  return dates;
+}
+
+/** Actual dates on which both patterns occur. */
+export function sharedMeetingDates(a: MeetingDatePattern, b: MeetingDatePattern): string[] {
+  const dates = new Set(meetingDatesFor(b));
+  return meetingDatesFor(a).filter((date) => dates.has(date));
 }
 
 export interface Conflict {
@@ -27,13 +72,11 @@ export interface CapacityIssue {
   expectedEnrollment: number;
 }
 
-/** Two meetings conflict when they share a room, a weekday, overlapping dates, and overlapping times. */
+/** Two meetings conflict when they occupy the same room on an actual date at overlapping times. */
 export function meetingsConflict(a: MeetingSlot, b: MeetingSlot): boolean {
   if (a.id === b.id || !a.roomId || a.roomId !== b.roomId) return false;
-  if (!sharedDays(a, b).length) return false;
-  const datesOverlap = a.startDate <= b.endDate && b.startDate <= a.endDate;
   const timesOverlap = a.startMinute < b.endMinute && b.startMinute < a.endMinute;
-  return datesOverlap && timesOverlap;
+  return timesOverlap && sharedMeetingDates(a, b).length > 0;
 }
 
 /** Returns every conflicting pair, each reported once. */
@@ -68,7 +111,8 @@ export function checkCapacity(
 }
 
 function sharedDays(a: MeetingSlot, b: MeetingSlot): Weekday[] {
-  return a.days.filter((d) => b.days.includes(d));
+  const days = new Set(sharedMeetingDates(a, b).map((date) => weekdayOf(new Date(`${date}T00:00:00Z`))));
+  return WEEKDAYS.filter((day) => days.has(day));
 }
 
 /** 545 -> "9:05 AM" */

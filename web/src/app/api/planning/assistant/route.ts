@@ -5,6 +5,8 @@ import { readPlanningJson } from "@/lib/planning-request";
 import { runPlanningAssistant } from "@/services/planning-agent";
 import { previewSemesterPlan } from "@/services/semester-planning";
 import { ServiceError } from "@/services/errors";
+import { searchCourses, roomStatistics } from "@/services/scheduling-records";
+import { reviewScheduleConflicts } from "@/services/conflict-review";
 
 const headers = { "Cache-Control": "no-store" };
 const forbidden = () => Response.json({ error: "Sign in as an authorized administrator to use the planning assistant." }, { status: 403, headers });
@@ -26,6 +28,9 @@ export async function POST(request: Request) {
       listRooms: () => prisma.room.findMany({ select: { id: true, name: true, capacity: true, category: true }, orderBy: { name: "asc" } }),
       preview: previewSemesterPlan,
       model: createOpenRouter(),
+      searchCourses,
+      roomStatistics,
+      reviewConflicts: reviewScheduleConflicts,
     });
     return Response.json(result, { headers });
   } catch (error) { return failed(error); }

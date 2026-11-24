@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const deps = vi.hoisted(() => ({ rooms: vi.fn(), meetings: vi.fn(), reservations: vi.fn(), syncs: vi.fn() }));
+const deps = vi.hoisted(() => ({ rooms: vi.fn(), meetings: vi.fn(), reservations: vi.fn(), syncs: vi.fn(), profiles: vi.fn(), history: vi.fn(), courses: vi.fn() }));
 vi.mock("@/lib/prisma", () => ({ prisma: {
   room: { findMany: deps.rooms }, meeting: { findMany: deps.meetings },
   roomReservation: { findMany: deps.reservations }, syncRun: { findMany: deps.syncs },
+  instructorProfile: { findMany: deps.profiles }, assignmentHistory: { findMany: deps.history },
+  course: { findMany: deps.courses },
 } }));
 
 import { previewSemesterPlan } from "./semester-planning";
@@ -16,6 +18,9 @@ beforeEach(() => {
   deps.meetings.mockResolvedValue([]);
   deps.reservations.mockResolvedValue([]);
   deps.syncs.mockResolvedValue([]);
+  deps.profiles.mockResolvedValue([]);
+  deps.history.mockResolvedValue([]);
+  deps.courses.mockResolvedValue([]);
 });
 
 afterEach(() => { vi.unstubAllEnvs(); });
@@ -87,5 +92,107 @@ describe("previewSemesterPlan", () => {
     expect(result.plan.requiresLiveRecheck).toBe(true);
     expect(result.plan.warnings.join(" ")).toContain("does not establish coverage");
     expect(result.plan.warnings.join(" ")).toContain("25Live live access is not implemented");
+  });
+
+  it("replans a unique combined-section alias while preserving its requested Class Number", async () => {
+    deps.courses.mockResolvedValue([{
+      id: "combined", term: "2027SP", classNumber: "01234",
+      sourceIdentities: [{ term: "2027SP", classNumber: "01234" }, { term: "2027SP", classNumber: "01235" }],
+    }]);
+    deps.meetings.mockResolvedValue([{
+      id: "current", roomId: "room-1",
+      course: { id: "combined", term: "2027SP", classNumber: "01234", code: "COMP 79", section: "001", instructorId: "teacher" },
+      days: course.days, startMinute: course.startMinute, endMinute: course.endMinute,
+      startDate: new Date(`${course.startDate}T00:00:00Z`), endDate: new Date(`${course.endDate}T00:00:00Z`),
+      meetingDates: [], excludedDates: [],
+    }]);
+    const result = await previewSemesterPlan([{ ...course, term: "2027SP", classNumber: "01235", instructorId: "teacher" }]);
+    expect(result.plan.assignments).toHaveLength(1);
+    expect(result.plan.assignments[0].request.classNumber).toBe("01235");
+  });
+
+  it("rejects two requests that refer to the same combined activity", async () => {
+    deps.courses.mockResolvedValue([{
+      id: "combined", term: "2027SP", classNumber: "01234",
+      sourceIdentities: [{ term: "2027SP", classNumber: "01235" }],
+    }]);
+    await expect(previewSemesterPlan([
+      { ...course, id: "A", term: "2027SP", classNumber: "01234" },
+      { ...course, id: "B", term: "2027SP", classNumber: "01235" },
+    ])).rejects.toThrow(/combined sections of the same stored course/);
+  });
+
+  it("keeps distinct special-topic sections separate despite the shared course code", async () => {
+    deps.rooms.mockResolvedValue([
+      { id: "room-1", name: "FB009", capacity: 80, category: "Classroom" },
+      { id: "room-2", name: "SN014", capacity: 60, category: "Classroom" },
+    ]);
+    deps.courses.mockResolvedValue([
+      { id: "section-a", term: "2027SP", classNumber: "01234", sourceIdentities: [] },
+      { id: "section-b", term: "2027SP", classNumber: "01235", sourceIdentities: [] },
+    ]);
+    const result = await previewSemesterPlan([
+      { ...course, id: "A", title: "COMP 79", term: "2027SP", classNumber: "01234" },
+      { ...course, id: "B", title: "COMP 79", term: "2027SP", classNumber: "01235" },
+    ]);
+    expect(result.plan.summary.proposed).toBe(2);
+  });
+
+  it("rejects an alias linked to multiple stored courses rather than releasing either occupancy", async () => {
+    deps.courses.mockResolvedValue([
+      { id: "section-a", term: "2027SP", classNumber: "01234", sourceIdentities: [{ term: "2027SP", classNumber: "01235" }] },
+      { id: "section-b", term: "2027SP", classNumber: "01235", sourceIdentities: [] },
+    ]);
+    await expect(previewSemesterPlan([{ ...course, term: "2027SP", classNumber: "01235" }])).rejects.toThrow(/ambiguous stored/);
+  });
+
+  it("does not accept an alias whose stored course belongs to a different term", async () => {
+    deps.courses.mockResolvedValue([{
+      id: "wrong-term", term: "2026FA", classNumber: "01235", sourceIdentities: [{ term: "2027SP", classNumber: "01235" }],
+    }]);
+    await expect(previewSemesterPlan([{ ...course, term: "2027SP", classNumber: "01235" }])).rejects.toThrow(/ambiguous stored/);
+  });
+
+  it("rejects replanning one row of a course with multiple stored meeting patterns", async () => {
+    const stored = { id: "multi-pattern", term: "2027SP", classNumber: "01234", code: "COMP 79", section: "001" };
+    deps.courses.mockResolvedValue([{ ...stored, instructorId: null, sourceIdentities: [{ term: "2027SP", classNumber: "01235" }] }]);
+    const meeting = {
+      roomId: "room-1", course: stored, days: course.days, startMinute: course.startMinute, endMinute: course.endMinute,
+      startDate: new Date(`${course.startDate}T00:00:00Z`), endDate: new Date(`${course.endDate}T00:00:00Z`),
+    };
+    deps.meetings.mockResolvedValue([
+      { ...meeting, id: "lecture" },
+      { ...meeting, id: "lab", days: ["TUE"], startMinute: 800, endMinute: 860 },
+    ]);
+    await expect(previewSemesterPlan([{ ...course, term: "2027SP", classNumber: "01235" }])).rejects.toThrow(/multiple meeting patterns/);
+  });
+
+  it("preserves the linked teacher when CSV omits it, including teacher clashes, profile and history", async () => {
+    const stored = { id: "current-course", term: "2027SP", classNumber: "01234", code: "COMP 79", section: "001", instructorId: "teacher" };
+    deps.courses.mockResolvedValue([{ ...stored, sourceIdentities: [] }]);
+    const meeting = {
+      days: course.days, startMinute: course.startMinute, endMinute: course.endMinute,
+      startDate: new Date(`${course.startDate}T00:00:00Z`), endDate: new Date(`${course.endDate}T00:00:00Z`),
+    };
+    deps.meetings.mockResolvedValue([
+      { ...meeting, id: "current", roomId: "room-1", course: stored },
+      { ...meeting, id: "other", roomId: null, course: { ...stored, id: "other-course", classNumber: "99999", code: "COMP 999" } },
+    ]);
+    deps.profiles.mockResolvedValue([{ id: "teacher", name: "Demo Teacher", preferredRoomIds: ["room-1"], requiredFeatures: [] }]);
+    deps.history.mockResolvedValue([{ instructorId: "teacher", term: "2026FA", courseLabel: "Prior class", roomId: "room-1", preferenceSatisfied: false }]);
+    const result = await previewSemesterPlan([{ ...course, term: "2027SP", classNumber: "01234" }]);
+    expect(deps.profiles).toHaveBeenCalledWith({ where: { id: { in: ["teacher"] } } });
+    expect(deps.history).toHaveBeenCalledWith({ where: { instructorId: { in: ["teacher"] } }, orderBy: { recordedAt: "desc" } });
+    expect(result.plan.summary.proposed).toBe(0);
+    expect(result.plan.unassigned[0].request.instructorId).toBe("teacher");
+    expect(result.plan.unassigned[0].reasons.join(" ")).toContain("Instructor: COMP 999");
+    expect(result.plan.instructorOutcomes?.[0]).toMatchObject({ instructorId: "teacher", hasPreferences: true, historyMisses: 1 });
+  });
+
+  it("rejects a CSV teacher change instead of bypassing the stored teacher's hard constraint", async () => {
+    deps.courses.mockResolvedValue([{
+      id: "current-course", term: "2027SP", classNumber: "01234", instructorId: "linked-teacher", sourceIdentities: [],
+    }]);
+    await expect(previewSemesterPlan([{ ...course, term: "2027SP", classNumber: "01234", instructorId: "different-teacher" }])).rejects.toThrow(/preserves the linked teacher/);
   });
 });

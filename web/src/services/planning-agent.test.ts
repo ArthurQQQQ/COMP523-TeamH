@@ -6,13 +6,135 @@ import { parseSemesterCsv } from "@/lib/semester-csv";
 import { planSemester } from "@/lib/semester-planner";
 import { unknownPlanningCoverage } from "@/lib/planning-provenance";
 import { runPlanningAssistant } from "./planning-agent";
+import type { CourseSearchResult, RoomStatistics } from "@/lib/scheduling-records";
+import type { ConflictReview } from "@/lib/conflict-evidence";
 
 const csv = "id,title,enrollment,days,start,end,startDate,endDate\nnew-1,Example course,30,MWF,09:00,09:50,2027-01-11,2027-04-30";
 const preview = { plan: { status: "DRAFT", assignments: [], unassigned: [], summary: { requested: 1, proposed: 0, unassigned: 1 }, warnings: ["Coverage unknown"], checkedAgainst: "loaded-schedule", requiresLiveRecheck: true }, sources: { googleCalendarMode: "mock", twentyFiveLiveMode: "mock", lastGoogleSync: null, lastTwentyFiveLiveSync: null }, coverage: [], generatedAt: "2026-11-09T00:00:00Z" } as SemesterPreview;
 const call = (name: string, args: unknown, id = "call-1") => ({ id, type: "function" as const, function: { name, arguments: typeof args === "string" ? args : JSON.stringify(args) } });
-const deps = () => ({ authorize: vi.fn(async () => "admin@unc.edu" as string | null), listRooms: vi.fn(async () => [{ id: "r1", name: "SN011", capacity: 40 }]), preview: vi.fn<(requests: unknown) => Promise<SemesterPreview>>(async () => preview) });
+const courses: CourseSearchResult = {
+  query: "01234", term: "2026FA", total: 1, truncated: false,
+  courses: [{ id: "course-1", code: "COMP 790", section: "001", term: "2026FA", classNumber: "01234", title: "Recorded special topic", instructorId: null, instructor: null, enrollment: 20, aliases: [], meetings: [] }],
+};
+const conflicts: ConflictReview = { generatedAt: "2026-11-24T00:00:00Z", counts: { overlap: 2, possibleDuplicate: 1, sourceDisagreement: 1 }, items: [], omittedItems: 0 };
+const roomStats: RoomStatistics = { generatedAt: "2026-11-24T00:00:00Z", totalRooms: 1, buildings: [{ building: "SN", rooms: 1, classrooms: 1, recordedSeats: 40, minSeats: 40, maxSeats: 40, missingFeatures: 1, missingLocation: 1 }], rooms: [{ id: "r1", name: "SN011", building: "SN", category: "CLASSROOM", capacity: 40, features: [], location: null }], note: "One room lacks recorded features and location details." };
+const deps = () => ({ authorize: vi.fn(async () => "admin@unc.edu" as string | null), listRooms: vi.fn(async () => [{ id: "r1", name: "SN011", capacity: 40 }]), preview: vi.fn<(requests: unknown) => Promise<SemesterPreview>>(async () => preview), searchCourses: vi.fn<(query: string, term?: string) => Promise<CourseSearchResult>>(async () => courses), reviewConflicts: vi.fn(async () => conflicts), roomStatistics: vi.fn(async () => roomStats) });
 
 describe("planning assistant", () => {
+  it.each(["plan", "search", "conflicts", "rooms"] as const)("binds the explicit %s task before considering a configured model", async (action) => {
+    const d = deps();
+    const complete = vi.fn(async () => { throw new Error("A paid model must not be called for an explicit task"); });
+    const result = await runPlanningAssistant({ message: "01234", action, ...(action === "plan" ? { csv, policy: "continuity" as const } : {}), ...(action === "search" ? { term: "2026FA" } : {}) }, { ...d, model: { complete } });
+    expect(result.mode).toBe("tools");
+    expect(complete).not.toHaveBeenCalled();
+    expect(d.listRooms).not.toHaveBeenCalled();
+    expect(d.preview).toHaveBeenCalledTimes(action === "plan" ? 1 : 0);
+    expect(d.searchCourses).toHaveBeenCalledTimes(action === "search" ? 1 : 0);
+    expect(d.reviewConflicts).toHaveBeenCalledTimes(action === "conflicts" ? 1 : 0);
+    expect(d.roomStatistics).toHaveBeenCalledTimes(action === "rooms" ? 1 : 0);
+    if (action === "plan") expect(d.preview).toHaveBeenCalledWith(expect.any(Array), "continuity");
+    if (action === "search") expect(d.searchCourses).toHaveBeenCalledWith("01234", "2026FA");
+    expect(result.activity).toHaveLength(1);
+  });
+  it("requires the explicit plan attachment without calling the configured model", async () => {
+    const d = deps(); const complete = vi.fn();
+    await expect(runPlanningAssistant({ message: "Plan", action: "plan" }, { ...d, model: { complete } })).rejects.toMatchObject({ status: 400 });
+    expect(complete).not.toHaveBeenCalled();
+    expect(d.preview).not.toHaveBeenCalled();
+  });
+  it.each(["search", "conflicts", "rooms"] as const)("runs the %s evidence tool without a model or CSV", async (action) => {
+    const d = deps();
+    const result = await runPlanningAssistant({ message: "01234", action, term: "2026FA" }, d);
+    expect(result.mode).toBe("tools");
+    expect(result.preview).toBeNull();
+    expect(d.preview).not.toHaveBeenCalled();
+    expect(d.listRooms).not.toHaveBeenCalled();
+    expect(d.authorize).toHaveBeenCalledTimes(2);
+    if (action === "search") {
+      expect(d.searchCourses).toHaveBeenCalledWith("01234", "2026FA");
+      expect(result.courses).toBe(courses);
+      expect(result.activity).toEqual([{ tool: "search_courses", status: "complete" }]);
+      expect(d.reviewConflicts).not.toHaveBeenCalled();
+      expect(d.roomStatistics).not.toHaveBeenCalled();
+    } else if (action === "conflicts") {
+      expect(result.conflicts).toBe(conflicts);
+      expect(result.activity).toEqual([{ tool: "review_conflicts", status: "complete" }]);
+      expect(d.searchCourses).not.toHaveBeenCalled();
+      expect(d.roomStatistics).not.toHaveBeenCalled();
+    } else {
+      expect(result.roomStats).toBe(roomStats);
+      expect(result.activity).toEqual([{ tool: "room_statistics", status: "complete" }]);
+      expect(d.searchCourses).not.toHaveBeenCalled();
+      expect(d.reviewConflicts).not.toHaveBeenCalled();
+    }
+  });
+  it("returns new tool evidence and excludes model claims from the visible answer", async () => {
+    const d = deps(); let round = 0; const seen: OpenRouterMessage[][] = [];
+    const result = await runPlanningAssistant({ message: "Find a topic, conflicts and room statistics" }, { ...d, model: { complete: async (messages) => {
+      seen.push(structuredClone(messages));
+      return ++round === 1 ? { role: "assistant", content: null, tool_calls: [call("search_courses", { query: "01234", term: "2026FA" }, "search"), call("review_conflicts", {}, "conflicts"), call("room_statistics", {}, "stats")] } : { role: "assistant", content: "Professor FAKE has priority. All source conflicts are resolved and SN011 was reserved." };
+    } } });
+    expect(result).toMatchObject({ mode: "model", courses, conflicts, roomStats, preview: null });
+    expect(d.searchCourses).toHaveBeenCalledWith("01234", "2026FA");
+    expect(result.explanation).toContain("1 matching course records");
+    expect(result.explanation).toContain("2 overlaps, 1 possible duplicates and 1 source disagreements");
+    expect(result.explanation).toContain("1 rooms across 1 building groups");
+    expect(result.explanation).not.toMatch(/FAKE|have priority|conflicts are resolved|was reserved/);
+    expect(seen[1].filter((message) => message.role === "tool").map((message) => JSON.parse(message.content!))).toEqual([
+      { total: 1, truncated: false, courses: [{ term: "2026FA", classNumber: "01234", code: "COMP 790", section: "001", title: "Recorded special topic" }] },
+      { counts: conflicts.counts, requiresReview: true },
+      { totalRooms: 1, buildings: roomStats.buildings, buildingsOmitted: 0, note: roomStats.note },
+    ]);
+    expect(d.authorize).toHaveBeenCalledTimes(4);
+  });
+  it("bounds every search summary string and row count before the auto model's next round", async () => {
+    const d = deps(); const long = "\u0001".repeat(10_000); let round = 0;
+    const stored = { ...courses, total: 100, truncated: true, courses: Array.from({ length: 100 }, (_, index) => ({
+      ...courses.courses[0], id: `stored-${index}`, term: long, classNumber: index === 1 ? null : long, code: long, section: long, title: long,
+    })) };
+    d.searchCourses.mockResolvedValue(stored);
+    const seen: OpenRouterMessage[][] = [];
+    const result = await runPlanningAssistant({ message: "Find courses" }, { ...d, model: { complete: async (messages) => {
+      seen.push(structuredClone(messages));
+      return ++round === 1 ? { role: "assistant", content: null, tool_calls: [call("search_courses", { query: "COMP 790", term: null })] } : { role: "assistant", content: "done" };
+    } } });
+    expect(result.mode).toBe("model");
+    expect(result.courses).toBe(stored);
+    expect(d.searchCourses).toHaveBeenCalledWith("COMP 790", undefined);
+    const output = seen[1].find((message) => message.role === "tool")!.content!;
+    expect(new TextEncoder().encode(output).length).toBeLessThanOrEqual(20_000);
+    const summary = JSON.parse(output);
+    expect(summary).toMatchObject({ total: 100, truncated: true });
+    expect(summary.courses).toHaveLength(12);
+    expect(summary.courses[0].term).toHaveLength(16);
+    expect(summary.courses[0].classNumber).toHaveLength(32);
+    expect(summary.courses[0].code).toHaveLength(80);
+    expect(summary.courses[0].section).toHaveLength(16);
+    expect(summary.courses[0].title).toHaveLength(100);
+    expect(summary.courses[1].classNumber).toBeNull();
+  });
+  it.each([{ query: "01234", actor: "forged" }, { query: "01234", term: "Fall" }, { query: "" }, { query: "01234", apply: true }])("rejects invalid search arguments before executing any tool in the batch (%#)", async (args) => {
+    const d = deps();
+    await expect(runPlanningAssistant({ message: "Inspect schedule" }, { ...d, model: { complete: async () => ({ role: "assistant", content: null, tool_calls: [call("review_conflicts", {}, "safe-first"), call("search_courses", args, "unsafe-search")] }) } })).rejects.toThrow(/tool/i);
+    expect(d.reviewConflicts).not.toHaveBeenCalled();
+    expect(d.searchCourses).not.toHaveBeenCalled();
+    expect(d.roomStatistics).not.toHaveBeenCalled();
+    expect(d.listRooms).not.toHaveBeenCalled();
+    expect(d.preview).not.toHaveBeenCalled();
+  });
+  it.each(["balanced", "continuity"] as const)("passes the administrator's %s policy into deterministic previews", async (policy) => {
+    const d = deps();
+    await runPlanningAssistant({ message: "Plan", csv, policy }, d);
+    expect(d.preview).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({ id: "new-1" })]), policy);
+  });
+  it("passes the administrator's policy to model-triggered previews without accepting a model override", async () => {
+    const d = deps(); let round = 0;
+    await runPlanningAssistant({ message: "Plan", csv, policy: "continuity" }, { ...d, model: { complete: async () => ++round === 1 ? { role: "assistant", content: null, tool_calls: [call("preview_semester_plan", {})] } : { role: "assistant", content: "done" } } });
+    expect(d.preview).toHaveBeenCalledWith(expect.any(Array), "continuity");
+    d.preview.mockClear();
+    await expect(runPlanningAssistant({ message: "Plan", csv, policy: "continuity" }, { ...d, model: { complete: async () => ({ role: "assistant", content: null, tool_calls: [call("preview_semester_plan", { policy: "balanced" })] }) } })).rejects.toThrow(/tool/i);
+    expect(d.preview).not.toHaveBeenCalled();
+  });
   it("runs the deterministic preview dependency without a provider", async () => {
     const d = deps();
     const result = await runPlanningAssistant({ message: "Plan", csv }, d);

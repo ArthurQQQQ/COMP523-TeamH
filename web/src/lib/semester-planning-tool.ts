@@ -13,7 +13,7 @@ export const SEMESTER_PLANNING_TOOL = {
       csv: {
         type: "string",
         maxLength: 100_000,
-        description: "CSV with id,title,enrollment,days,start,end,startDate,endDate and optional preferredBuilding and excludedDates. Use pipe-separated YYYY-MM-DD dates in excludedDates to skip specific course meetings. The date range is inclusive and times are local to America/New_York. Each row is a new planning request.",
+        description: "CSV with id,title,enrollment,days,start,end,startDate,endDate and optional preferredBuilding, excludedDates, term, classNumber, instructorId, preferredRoomIds and requiredFeatures. Pipe-separate room IDs and required features. Class Number must be scoped by term. Use pipe-separated YYYY-MM-DD dates in excludedDates to skip specific course meetings. The date range is inclusive and times are local to America/New_York. Each row is a new planning request.",
       },
     },
     required: ["csv"],

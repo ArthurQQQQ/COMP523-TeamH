@@ -54,7 +54,8 @@ export default function RoomTimeline({
   const step = (dir: 1 | -1) => setViewDate(nextAllowed(addDays(date, dir), allowed, dir));
   const weekday = weekdayOf(date);
 
-  const onDay = items.filter((i) => i.roomName && i.startRecur <= date && date < i.endRecur && i.days.includes(weekday));
+  const onDay = items.filter((i) => i.roomName && i.startRecur <= date && date < i.endRecur &&
+    (i.meetingDates?.length ? i.meetingDates.includes(date) : i.days.includes(weekday)) && !i.excludedDates?.includes(date));
   const byRoom = new Map<string, CalendarItem[]>();
   for (const i of onDay) byRoom.set(i.roomName!, [...(byRoom.get(i.roomName!) ?? []), i]);
 
