@@ -19,4 +19,9 @@ describe("isolated demo startup", () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("must end in _demo");
   });
+  it("requires model credentials and an approved budget for the separate real-Agent launcher", () => {
+    const result = spawnSync(process.execPath, [script], { encoding: "utf8", env: { NODE_ENV: "test", PATH: process.env.PATH, COMP523_DEMO_DATABASE_URL: "postgresql://localhost/comp523_agent_demo", COMP523_DEMO_MODEL: "true" }, timeout: 3000 });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("approved test budget");
+  });
 });

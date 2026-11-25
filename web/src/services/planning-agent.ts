@@ -1,16 +1,17 @@
 import { z } from "zod";
 import { OpenRouterError } from "@/integrations/openrouter";
 import type { OpenRouterClient, OpenRouterMessage, OpenRouterTool, OpenRouterToolCall } from "@/integrations/openrouter";
-import type { PlanningAssistantInput, PlanningAssistantResult } from "@/lib/planning-agent-types";
+import type { PlanningAssistantInput, PlanningAssistantResult, PlanningInstructorCatalog, PlanningTermCatalog } from "@/lib/planning-agent-types";
 import { parseSemesterCsv } from "@/lib/semester-csv";
 import type { PlannerRoom, SemesterRequest } from "@/lib/semester-planner";
 import type { SemesterPreview } from "./semester-planning";
 import { ServiceError } from "./errors";
 import type { CourseSearchResult, RoomStatistics } from "@/lib/scheduling-records";
 import type { ConflictReview } from "@/lib/conflict-evidence";
+import { runConversationalAssistant } from "./conversational-planning-agent";
 
 const Csv = z.string().min(1).max(100_000).refine((text) => new TextEncoder().encode(text).length <= 100_000);
-export const PlanningAssistantBody = z.object({ message: z.string().trim().min(1).max(4000), csv: Csv.optional(), action: z.enum(["plan", "search", "conflicts", "rooms"]).optional(), term: z.string().regex(/^\d{4}(SP|SU|FA)$/).optional(), policy: z.enum(["balanced", "continuity"]).optional() }).strict();
+export const PlanningAssistantBody = z.object({ message: z.string().trim().min(1).max(4000), csv: Csv.optional(), action: z.enum(["plan", "search", "conflicts", "rooms", "chat"]).optional(), term: z.string().regex(/^\d{4}(SP|SU|FA)$/).optional(), policy: z.enum(["balanced", "continuity"]).optional(), history: z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().trim().min(1).max(4000) }).strict()).max(12).optional() }).strict();
 const EmptyArguments = z.object({}).strict();
 const SearchArguments = z.object({ query: z.string().trim().min(1).max(200), term: z.string().regex(/^\d{4}(SP|SU|FA)$/).nullish().transform((term) => term ?? undefined) }).strict();
 
@@ -30,6 +31,11 @@ export interface PlanningAssistantDependencies {
   reviewConflicts?: () => Promise<ConflictReview>;
   roomStatistics?: () => Promise<RoomStatistics>;
   model?: OpenRouterClient | null;
+  listPlanningTerms?: () => Promise<PlanningTermCatalog>;
+  queryStoredCourses?: (input: { query?: string | null; term?: string | null; instructorId?: string | null }) => Promise<CourseSearchResult>;
+  findPlanningInstructors?: (query: string) => Promise<PlanningInstructorCatalog>;
+  previewStoredCourses?: (courseIds: string[], policy?: "balanced" | "continuity") => Promise<SemesterPreview>;
+  reviewCourseConflicts?: (courseIds?: string[]) => Promise<ConflictReview>;
 }
 
 const SYSTEM = `You assist scheduling administrators. Available read-only tools are list_rooms, preview_semester_plan, search_courses, review_conflicts and room_statistics. Only search_courses takes arguments: query and optional term. All others take exactly {}.
@@ -94,6 +100,7 @@ export async function runPlanningAssistant(input: PlanningAssistantInput, deps: 
   }
   // Validate user data before a paid model request or a schedule read.
   const attachedRequests = body.csv ? parseCsv(body.csv) : null;
+  if (body.action === "chat") return runConversationalAssistant(body, deps, attachedRequests);
   let preview: SemesterPreview | null = null;
   let inventory: PlannerRoom[] | null = null;
   let courses: CourseSearchResult | undefined;

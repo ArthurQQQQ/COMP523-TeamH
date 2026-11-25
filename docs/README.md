@@ -6,3 +6,5 @@ belong with the code). The canonical project hub is the COMP 523 site.
 Current implementation: [November 24 scheduling Agent](AGENT_COMPLETION_2026-11-24.md),
 [verification](VERIFICATION-2026-11-24.md), [workbench setup](agent-workbench.md),
 [course delivery checklist](COURSE_HANDOFF.md).
+
+Chinese conversation increment: [no-CSV Agent guide](CONVERSATIONAL_AGENT.md), [verification](VERIFICATION-2026-11-24-CHAT.md). Real model connection requires owner-provided credentials.

@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { verifyAgentKeyBudget } from "./agent-provider-check.mjs";
 
 const target = process.env.COMP523_DEMO_DATABASE_URL;
 if (!target) {
@@ -17,6 +18,12 @@ if (!["postgres:", "postgresql:"].includes(database.protocol) || !database.pathn
   process.exit(1);
 }
 const args = process.argv.slice(2);
+const enableModel = process.env.COMP523_DEMO_MODEL === "true";
+const approvedBudget = Number(process.env.COMP523_AGENT_BUDGET_USD);
+if (enableModel && (!process.env.OPENROUTER_API_KEY?.trim() || !process.env.OPENROUTER_MODEL?.trim() || !Number.isFinite(approvedBudget) || approvedBudget <= 0)) {
+  console.error("Use npm run dev:agent with a configured OpenRouter key, model and approved test budget.");
+  process.exit(1);
+}
 for (let index = 0; index < args.length; index++) {
   const arg = args[index];
   const host = arg === "--hostname" || arg === "-H" ? args[++index]
@@ -24,6 +31,13 @@ for (let index = 0; index < args.length; index++) {
       : arg.startsWith("-H") ? arg.slice(2).replace(/^=/, "") : null;
   if (host !== null && !["127.0.0.1", "localhost", "::1"].includes(host)) {
     console.error("The automatic demo administrator is restricted to loopback hostnames.");
+    process.exit(1);
+  }
+}
+if (enableModel) {
+  try { await verifyAgentKeyBudget(process.env.OPENROUTER_API_KEY, approvedBudget); }
+  catch (error) {
+    console.error(error instanceof Error ? error.message : "The approved model budget could not be checked.");
     process.exit(1);
   }
 }
@@ -40,7 +54,7 @@ const child = spawn(process.execPath, [fileURLToPath(new URL("../node_modules/ne
     TWENTYFIVE_LIVE_FIXTURE: "demo",
     GOOGLE_CALENDAR_WRITE: "false",
     SHEETS_MODE: "off",
-    OPENROUTER_ENABLED: "false",
+    OPENROUTER_ENABLED: enableModel ? "true" : "false",
   },
 });
 for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => child.kill(signal));

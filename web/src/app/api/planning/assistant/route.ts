@@ -7,6 +7,7 @@ import { previewSemesterPlan } from "@/services/semester-planning";
 import { ServiceError } from "@/services/errors";
 import { searchCourses, roomStatistics } from "@/services/scheduling-records";
 import { reviewScheduleConflicts } from "@/services/conflict-review";
+import { findPlanningInstructors, listPlanningTerms, previewStoredCourses, queryStoredCourses, reviewCourseConflicts } from "@/services/agent-catalog";
 
 const headers = { "Cache-Control": "no-store" };
 const forbidden = () => Response.json({ error: "Sign in as an authorized administrator to use the planning assistant." }, { status: 403, headers });
@@ -31,6 +32,11 @@ export async function POST(request: Request) {
       searchCourses,
       roomStatistics,
       reviewConflicts: reviewScheduleConflicts,
+      listPlanningTerms,
+      queryStoredCourses,
+      findPlanningInstructors,
+      previewStoredCourses,
+      reviewCourseConflicts,
     });
     return Response.json(result, { headers });
   } catch (error) { return failed(error); }

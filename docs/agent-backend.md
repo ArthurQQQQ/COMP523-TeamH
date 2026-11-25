@@ -1,6 +1,6 @@
 # Read-only planning Agent
 
-The Agent exposes five server-controlled read-only tools for administrator scheduling work. Explicit actions execute deterministically. An optional model can choose tools only when `action` is omitted. Structured results and visible explanations come from actual tool evidence; raw model prose never supplies a room allocation or a booking claim.
+The Agent exposes server-controlled read-only tools for administrator scheduling work. The new `action: "chat"` uses a model-led Chinese conversation and stored-course planning without CSV; see [the Chinese Agent guide](CONVERSATIONAL_AGENT.md). Explicit actions execute deterministically. An optional model can choose tools only when `action` is omitted. Structured results and visible explanations come from actual tool evidence; raw model prose never supplies a room allocation or a booking claim.
 
 The [semester planning guide](semester-planning-assistant.md) documents CSV, exact dates, identity resolution, instructor history and the bounded allocation algorithm.
 
@@ -14,13 +14,14 @@ POST accepts only these fields:
 | --- | --- |
 | `message` | Required trimmed text, 1–4,000 characters. For explicit `search`, this is the search query and must be at most 200 characters. |
 | `csv` | Optional validated semester-request CSV, at most 100,000 characters and 100,000 UTF-8 bytes, with at most 100 rows. |
-| `action` | Optional `plan`, `search`, `conflicts` or `rooms`. Omit it for automatic model tool selection. The literal value `auto` is not accepted. |
+| `action` | Optional `chat`, `plan`, `search`, `conflicts` or `rooms`. `chat` selects Chinese dialogue and requires a configured model. Omit it for the legacy automatic loop. The literal value `auto` is not accepted. |
+| `history` | Optional untrusted user/assistant text context, up to 12 messages of 4,000 characters each; used only by `chat`. No system/tool roles or permissions. |
 | `term` | Optional `YYYYSP`, `YYYYSU` or `YYYYFA` filter for explicit course search. It does not replace individual CSV terms. |
 | `policy` | Optional `balanced` or `continuity`, passed to the preview service. Default is `balanced`. |
 
 Both planning POST endpoints stream JSON through `readPlanningJson` with a 120,000-byte cap, including requests without `Content-Length`. Oversized streams are cancelled. Invalid JSON/UTF-8, failed streams and schema failures receive sanitized errors. Fields such as `actor`, `apply`, `url` and `tools` are rejected. Identity comes from the server session, with another authorization check at runner entry and before each tool execution. An attached CSV is parsed before a model call or schedule read, even when another action is selected.
 
-Explicit actions bind the operation and inputs on the server:
+Explicit manual actions (`plan`, `search`, `conflicts`, `rooms`) bind the operation and inputs on the server:
 
 | `action` | Executed tool | Inputs |
 | --- | --- | --- |
@@ -116,7 +117,7 @@ OPENROUTER_MODEL=""
 
 Model calls require the exact enable value `true`, a nonempty key and a configured model. A key alone does not enable usage. Explicit actions still bypass the provider. Keep provider credentials in server configuration, and separately authorize model spending and any data sent to the provider.
 
-The adapter calls only `https://openrouter.ai/api/v1/chat/completions`. One assistant request permits at most four model rounds and six total tool calls. Each model request sets `max_completion_tokens: 1200`, `stream: false` and `provider: { allow_fallbacks: false, require_parameters: true }`, with a 15-second abort deadline including response-body parsing. Redirects, automatic retries and model/provider fallbacks are disabled. Timeouts, invalid responses, provider failures and exhausted budgets produce sanitized errors. Upstream status may appear in a diagnostic, but raw provider messages, credentials, headers and internal database exceptions are not returned.
+The adapter calls only `https://openrouter.ai/api/v1/chat/completions`. The legacy automatic loop permits at most four model rounds and six total tool calls. Chinese `chat` permits six rounds and ten tools, with context bounded independently. Each model request sets `max_completion_tokens: 1200`, `stream: false` and `provider: { allow_fallbacks: false, require_parameters: true }`, with a 15-second abort deadline including response-body parsing. Redirects, automatic retries and model/provider fallbacks are disabled. Timeouts, invalid responses, provider failures and exhausted budgets produce sanitized errors. Upstream status may appear in a diagnostic, but raw provider messages, credentials, headers and internal database exceptions are not returned.
 
 Initial provider context includes the user message, term/policy and attachment presence/count, rather than CSV rows. The message itself is transmitted. Tool results sent to the provider are bounded summaries: up to 20 inventory rooms; preview counts, up to 12 shortened warnings, source modes and coverage counts; up to 12 course search results with titles and identities; conflict counts; and up to 20 building summaries. Original attachment request IDs and full coverage rows are not reconstructed in model arguments. The browser receives the complete authoritative structured result, including warnings and truncation indicators. Provider reasoning metadata remains server-side for subsequent tool rounds when supplied.
 

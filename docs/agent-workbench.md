@@ -4,6 +4,10 @@ This development copy includes team main `f09d746`, Arthur's workbench and the N
 Agent increment. The original worktree is preserved. The approved design and implementation plan are
 in `docs/superpowers/`. See the [current implementation and handoff](AGENT_COMPLETION_2026-11-24.md).
 
+## Chinese conversation update
+
+The Assistant now starts with Chinese chat. It can query the stored catalogue, ask follow-up questions and plan stored courses without CSV. Chat requires a configured model and never disguises manual tools as an AI connection. See [the guide and activation steps](CONVERSATIONAL_AGENT.md). `dev:demo` keeps paid models off by default; the separate approved `dev:agent` launcher checks the test key budget before enabling one.
+
 ## What is available
 
 - Calendar workspace with actual loaded-data counts, source modes, room search, timeline/week view,

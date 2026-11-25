@@ -81,6 +81,9 @@ export function isSemesterPreview(value: unknown): value is SemesterPreview {
 
 export function isPlanningAssistantResult(value: unknown): value is PlanningAssistantResult {
   return record(value) && validAssistantEvidence(value) && value.status === "DRAFT" && (value.mode === "tools" || value.mode === "model") &&
+    (value.clarification === undefined || (record(value.clarification) && ["term", "course_selection", "instructor_selection", "missing_schedule"].includes(value.clarification.reason as string) && text(value.clarification.question) && Array.isArray(value.clarification.choices) && value.clarification.choices.every((choice) => record(choice) && text(choice.label) && text(choice.value)))) &&
+    (value.terms === undefined || (record(value.terms) && Array.isArray(value.terms.terms) && value.terms.terms.every((term) => record(term) && text(term.term) && count(term.count)))) &&
+    (value.instructors === undefined || (record(value.instructors) && Array.isArray(value.instructors.instructors) && value.instructors.instructors.every((instructor) => record(instructor) && text(instructor.id) && text(instructor.name) && strings(instructor.preferredRoomIds) && (instructor.preferredRoomNames === undefined || strings(instructor.preferredRoomNames)) && (instructor.preferredBuilding === null || text(instructor.preferredBuilding)) && strings(instructor.requiredFeatures) && count(instructor.historyMisses)))) &&
     typeof value.explanation === "string" && strings(value.warnings) &&
     (value.preview === null || isSemesterPreview(value.preview)) &&
     Array.isArray(value.activity) && value.activity.every((item) =>

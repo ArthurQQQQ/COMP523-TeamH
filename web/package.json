@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "next dev",
     "dev:demo": "node scripts/dev-demo.mjs",
+    "dev:agent": "node scripts/dev-agent.mjs",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",

@@ -86,6 +86,8 @@ export interface SemesterPlanInput {
   policy?: AllocationPolicy;
   /** Deterministic exploration budget. A reached budget keeps the best valid draft. */
   maxSearchNodes?: number;
+  /** Internal, server-verified meeting IDs selected from the stored catalogue. Never a CSV field. */
+  releasedMeetingIds?: string[];
 }
 
 export interface SemesterAssignment {
@@ -371,7 +373,8 @@ export function planSemester(input: SemesterPlanInput): SemesterPlan {
   // Only an explicit, term-scoped Class Number permits a draft to replace a
   // current class. Display titles and caller request IDs never release occupancy.
   const identities = new Set(requests.filter((request) => request.term && request.classNumber).map((request) => `${request.term}:${request.classNumber}`));
-  const isReplanned = (slot: PlannerBusySlot) => Boolean(slot.term && slot.classNumber && identities.has(`${slot.term}:${slot.classNumber}`));
+  const releasedIds = new Set(input.releasedMeetingIds ?? []);
+  const isReplanned = (slot: PlannerBusySlot) => Boolean((slot.id && releasedIds.has(slot.id)) || (slot.term && slot.classNumber && identities.has(`${slot.term}:${slot.classNumber}`)));
   const busyByRoom = new Map(rooms.map((room) => [room.id, copyBusy(input.busyByRoom[room.id] ?? [], room.id).filter((slot) => !isReplanned(slot))]));
   const instructorBusy = copyBusy(input.instructorBusy ?? [], "instructors").filter((slot) => !isReplanned(slot));
   const dateCache = new WeakMap<object, Set<string>>();
@@ -394,7 +397,7 @@ export function planSemester(input: SemesterPlanInput): SemesterPlan {
     const prior = history.entries.filter((entry) => request.instructorId === entry.instructorId && request.term && termsBefore(entry.term, request.term));
     const previousRooms = new Set(prior.map((entry) => entry.roomId));
     for (const [roomId, slots] of Object.entries(input.busyByRoom)) {
-      if (slots.some((slot) => request.term && request.classNumber && slot.term === request.term && slot.classNumber === request.classNumber)) previousRooms.add(roomId);
+      if (slots.some((slot) => (slot.id === request.id && releasedIds.has(request.id)) || (request.term && request.classNumber && slot.term === request.term && slot.classNumber === request.classNumber))) previousRooms.add(roomId);
     }
     return { preferredRooms, building, features, previousRooms, priorMisses: (profile?.historyMisses ?? 0) + prior.filter((entry) => entry.preferenceSatisfied === false).length };
   });

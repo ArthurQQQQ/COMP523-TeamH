@@ -74,6 +74,13 @@ describe("isPlanningAssistantResult", () => {
     expect(isPlanningAssistantResult(result())).toBe(true);
     expect(isPlanningAssistantResult({ ...result(), mode: "model", preview: null, activity: [] })).toBe(true);
   });
+  it("validates clarification choices and instructor evidence before chat rendering", () => {
+    const chat = { ...result(), mode: "model", preview: null, clarification: { reason: "term", question: "请选择学期", choices: [{ label: "2027SP", value: "选择学期：2027SP" }] }, terms: { terms: [{ term: "2027SP", count: 2 }] }, instructors: { instructors: [{ id: "teacher", name: "Recorded instructor", preferredRoomIds: ["room"], preferredRoomNames: ["FB009"], preferredBuilding: null, requiredFeatures: [], historyMisses: 1 }] } };
+    expect(isPlanningAssistantResult(chat)).toBe(true);
+    expect(isPlanningAssistantResult({ ...chat, clarification: { ...chat.clarification, choices: [{ label: "2027SP", value: 42 }] } })).toBe(false);
+    expect(isPlanningAssistantResult({ ...chat, terms: { terms: [{ term: "2027SP", count: -1 }] } })).toBe(false);
+    expect(isPlanningAssistantResult({ ...chat, instructors: { instructors: [{ ...chat.instructors.instructors[0], preferredRoomNames: [null] }] } })).toBe(false);
+  });
 
   it.each([
     { ...result(), status: "CONFIRMED" },

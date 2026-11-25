@@ -3,7 +3,7 @@ import { twentyFiveLiveMode } from "@/integrations/twentyfive-live";
 import { unknownPlanningCoverage, type PlanningCoverage } from "@/lib/planning-provenance";
 import { prisma } from "@/lib/prisma";
 import { planSemester, validateSemesterRequests, type AllocationPolicy, type PlannerBusySlot, type SemesterPlan, type SemesterRequest } from "@/lib/semester-planner";
-import { toDateString } from "@/lib/scheduling";
+import { meetingDatesFor, toDateString } from "@/lib/scheduling";
 import { courseLabel } from "./labels";
 import { ServiceError } from "./errors";
 
@@ -20,7 +20,7 @@ export interface SemesterPreview {
 }
 
 /** Preview only: reads the stored schedule, never refreshes a source or creates bookings. */
-export async function previewSemesterPlan(requests: SemesterRequest[], policy: AllocationPolicy = "balanced"): Promise<SemesterPreview> {
+export async function previewSemesterPlan(requests: SemesterRequest[], policy: AllocationPolicy = "balanced", stored?: { storedMeetingIds: string[] }): Promise<SemesterPreview> {
   requests = validateSemesterRequests(requests);
   const identifiedRequests = requests.filter((request): request is SemesterRequest & { term: string; classNumber: string } => Boolean(request.term && request.classNumber));
   const [rooms, meetings, reservations, syncs, identifiedCourses] = await Promise.all([
@@ -40,6 +40,26 @@ export async function previewSemesterPlan(requests: SemesterRequest[], policy: A
       select: { id: true, term: true, classNumber: true, instructorId: true, sourceIdentities: { select: { term: true, classNumber: true } } },
     }) : Promise.resolve([]),
   ]);
+  const releasedMeetingIds = stored?.storedMeetingIds ?? [];
+  if (stored && (releasedMeetingIds.length !== requests.length || new Set(releasedMeetingIds).size !== requests.length)) {
+    throw new ServiceError("已选课程与已存课次不一致，请重新选择课程。", 400);
+  }
+  // This authority is available only to the catalogue service, never the CSV/HTTP body.
+  // Revalidate against this read's source records so a stale catalogue selection cannot
+  // release a changed or unrelated occupancy, including legacy courses without Class Numbers.
+  for (const id of releasedMeetingIds) {
+    const meeting = meetings.find((item) => item.id === id);
+    const request = requests.find((item) => item.id === id);
+    if (!meeting || !request || meetings.filter((item) => item.course.id === meeting.course.id).length !== 1 ||
+      request.term !== meeting.course.term || request.enrollment !== meeting.course.expectedEnrollment ||
+      request.startMinute !== meeting.startMinute || request.endMinute !== meeting.endMinute ||
+      request.startDate !== toDateString(meeting.startDate) || request.endDate !== toDateString(meeting.endDate) ||
+      (request.instructorId ?? null) !== meeting.course.instructorId ||
+      (request.classNumber ?? null) !== meeting.course.classNumber ||
+      JSON.stringify(meetingDatesFor(request)) !== JSON.stringify(meetingDatesFor(meeting))) {
+      throw new ServiceError("课程资料已改变或上课模式不完整，请重新查询后再安排教室。", 400);
+    }
+  }
   const replannedCourses = new Map<string, { term: string; classNumber: string; requestId: string }>();
   for (const request of identifiedRequests) {
     const matches = identifiedCourses.filter((course) =>
@@ -120,6 +140,7 @@ export async function previewSemesterPlan(requests: SemesterRequest[], policy: A
     instructors: profiles,
     history,
     policy,
+    releasedMeetingIds,
   });
   const last = (system: string) => syncs.find((sync) => sync.system === system)?.finishedAt?.toISOString() ?? null;
   const sources = {

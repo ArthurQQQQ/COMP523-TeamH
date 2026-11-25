@@ -1,14 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-const d = vi.hoisted(() => ({ admin: vi.fn(), preview: vi.fn(), rooms: vi.fn() }));
+const d = vi.hoisted(() => ({ admin: vi.fn(), preview: vi.fn(), rooms: vi.fn(), terms: vi.fn(), storedCourses: vi.fn(), instructors: vi.fn(), storedPreview: vi.fn(), conflicts: vi.fn() }));
 vi.mock("@/auth", () => ({ requireAdmin: d.admin }));
 vi.mock("@/services/semester-planning", () => ({ previewSemesterPlan: d.preview }));
 vi.mock("@/lib/prisma", () => ({ prisma: { room: { findMany: d.rooms } } }));
+vi.mock("@/services/agent-catalog", () => ({ listPlanningTerms: d.terms, queryStoredCourses: d.storedCourses, findPlanningInstructors: d.instructors, previewStoredCourses: d.storedPreview, reviewCourseConflicts: d.conflicts }));
 import { GET, POST } from "./route";
 const csv = "id,title,enrollment,days,start,end,startDate,endDate\nnew-1,Example course,30,MWF,09:00,09:50,2027-01-11,2027-04-30";
 const req = (body: unknown) => new Request("http://localhost/api/planning/assistant", { method: "POST", body: JSON.stringify(body) });
 beforeEach(() => { vi.clearAllMocks(); vi.stubEnv("OPENROUTER_ENABLED", "false"); d.admin.mockResolvedValue("admin@unc.edu"); });
 
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
 function oversizedStreamRequest() {
   let pulls = 0;
@@ -26,6 +27,37 @@ function oversizedStreamRequest() {
 }
 
 describe("assistant API", () => {
+  it("does not pretend chat is AI when no model is configured", async () => {
+    const response = await POST(req({ action: "chat", message: "查一下 COMP 211" }));
+    expect(response.status).toBe(503);
+    expect(await response.text()).toContain("AI 尚未连接");
+    expect(d.storedCourses).not.toHaveBeenCalled();
+  });
+  it("runs Chinese no-CSV chat through the model adapter and authoritative stored-course dependencies", async () => {
+    vi.stubEnv("OPENROUTER_ENABLED", "true"); vi.stubEnv("OPENROUTER_API_KEY", "fictional-test-key"); vi.stubEnv("OPENROUTER_MODEL", "test/model");
+    const courses = { query: "COMP211", term: "2027SP", total: 1, truncated: false, courses: [{ id: "stored-course", term: "2027SP", classNumber: "01234", code: "COMP 211", section: "001", title: "Fictional stored course", instructor: null, instructorId: null, enrollment: 20, aliases: [], meetings: [] }] };
+    d.storedCourses.mockResolvedValue(courses);
+    d.storedPreview.mockResolvedValue({ plan: { summary: { requested: 1, proposed: 1, unassigned: 0 }, assignments: [{ request: { title: "Fictional stored course", enrollment: 20 }, room: { name: "SN011", capacity: 40 } }], unassigned: [], warnings: [], policy: "balanced", instructorOutcomes: [] }, coverage: [], sources: {} });
+    const sent: Record<string, unknown>[] = [];
+    const calls = [
+      { id: "lookup", type: "function", function: { name: "search_courses", arguments: JSON.stringify({ query: "COMP211", term: "2027SP", instructorId: null }) } },
+      { id: "allocate", type: "function", function: { name: "preview_stored_courses", arguments: JSON.stringify({ courseIds: null, policy: "balanced" }) } },
+    ];
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>(async (url, init) => {
+      expect(url).toBe("https://openrouter.ai/api/v1/chat/completions");
+      sent.push(JSON.parse(init!.body as string));
+      const tool = calls[sent.length - 1];
+      return Response.json({ choices: [{ finish_reason: tool ? "tool_calls" : "stop", message: { role: "assistant", content: tool ? null : "已经预订 FAKE999", ...(tool ? { tool_calls: [tool] } : {}) } }] });
+    }));
+    const response = await POST(req({ action: "chat", message: "给 2027 年春季 COMP211 按老师偏好和历史安排教室" }));
+    expect(response.status).toBe(200);
+    const result = await response.json();
+    expect(result).toMatchObject({ mode: "model", preview: { plan: { summary: { proposed: 1 } } } });
+    expect(result.explanation).toContain("SN011"); expect(result.explanation).not.toContain("FAKE999");
+    expect(d.storedPreview).toHaveBeenCalledWith(["stored-course"], "balanced");
+    expect(sent).toHaveLength(3);
+    expect(JSON.stringify(sent)).not.toContain("csv");
+  });
   it("protects configuration and preview endpoints with admin authorization", async () => {
     d.admin.mockResolvedValue(null);
     expect((await GET()).status).toBe(403);

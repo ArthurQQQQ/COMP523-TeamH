@@ -1,0 +1,174 @@
+import { test, expect, type APIRequestContext, type Page, type Route } from "@playwright/test";
+import type { PlanningAssistantResult } from "../src/lib/planning-agent-types";
+
+// These UI tests intercept every assistant request in the page. The model status and chat
+// replies are controlled transport fixtures, not evidence of a live provider connection.
+// The only direct API reads use explicit deterministic actions on the guarded demo server.
+const TEST_MODEL = "test/controlled-transport-not-live";
+const FIXTURE_NOTE = "受控浏览器测试 fixture，未调用真实模型。";
+type ChatRequest = { action: string; message: string; history: { role: string; content: string }[]; csv?: string };
+
+async function interceptAssistant(page: Page, reply: (route: Route, body: ChatRequest) => Promise<void>, model = true) {
+  await page.route("**/api/planning/assistant", async (route) => {
+    if (route.request().method() === "GET") {
+      return route.fulfill({ json: { mode: model ? "model" : "tools", model: model ? TEST_MODEL : null } });
+    }
+    if (route.request().method() !== "POST") return route.abort();
+    const body = route.request().postDataJSON() as ChatRequest;
+    expect(body.action).toBe("chat");
+    expect(body).not.toHaveProperty("csv");
+    return reply(route, body);
+  });
+}
+
+async function courseFixture(request: APIRequestContext): Promise<PlanningAssistantResult> {
+  const response = await request.post("/api/planning/assistant", { data: { action: "search", message: "COMP211", term: "2026FA" } });
+  expect(response.ok()).toBe(true);
+  const data = await response.json() as PlanningAssistantResult;
+  expect(data.courses?.courses.length).toBeGreaterThan(0);
+  return { ...data, mode: "model", explanation: `${FIXTURE_NOTE}已从 2026FA 课程记录查到 COMP 211。` };
+}
+
+function clarificationFixture(): PlanningAssistantResult {
+  return {
+    status: "DRAFT", mode: "model", explanation: `${FIXTURE_NOTE}请先明确学期。`, warnings: [], preview: null,
+    activity: [{ tool: "list_terms", status: "complete" }],
+    clarification: { reason: "term", question: "要查询哪个学期？", choices: [{ label: "2026 年秋季", value: "2026FA" }] },
+  };
+}
+
+async function openChat(page: Page) {
+  await page.goto("/#assistant");
+  const panel = page.getByLabel("Agent workspace");
+  await expect(panel.getByLabel("Assistant task", { exact: true })).toHaveValue("chat");
+  return panel;
+}
+
+test("default Chinese chat honestly stays disabled without a model and retains manual tools", async ({ page }) => {
+  let posted = false;
+  await interceptAssistant(page, async (route) => { posted = true; await route.abort(); }, false);
+  const panel = await openChat(page);
+  await expect(panel).toContainText("Tools mode");
+  await expect(panel).toContainText("AI 尚未连接");
+  await panel.getByLabel("Your request", { exact: true }).fill("查一下 2026 秋季 COMP 211");
+  await expect(panel.getByRole("button", { name: "发送", exact: true })).toBeDisabled();
+  await expect(panel.getByLabel("Course requests CSV", { exact: true })).toBeHidden();
+  await panel.getByLabel("Assistant task", { exact: true }).selectOption("search");
+  await expect(panel.getByRole("button", { name: "Search courses", exact: true })).toBeEnabled();
+  expect(posted).toBe(false);
+});
+
+test("Chinese clarification and course lookup send conversation history without CSV", async ({ page, request }) => {
+  const answer = await courseFixture(request);
+  const calls: ChatRequest[] = [];
+  await interceptAssistant(page, async (route, body) => {
+    calls.push(body);
+    await route.fulfill({ json: calls.length === 1 ? clarificationFixture() : answer });
+  });
+  const panel = await openChat(page);
+  const question = "查一下 COMP 211 的教室，学期不明确时先问我";
+  await panel.getByLabel("Your request", { exact: true }).fill(question);
+  await panel.getByRole("button", { name: "发送", exact: true }).click();
+  await expect(panel.getByText("要查询哪个学期？", { exact: true })).toBeVisible();
+  expect(calls[0]).toMatchObject({ action: "chat", message: question, history: [] });
+  await panel.getByRole("button", { name: "2026 年秋季", exact: true }).click();
+  await expect(panel.getByRole("heading", { name: /Matching courses/ })).toBeVisible();
+  await expect(panel).toContainText("COMP 211");
+  await expect(panel).toContainText("Systems Fundamentals");
+  expect(calls).toHaveLength(2);
+  expect(calls[1].message).toBe("2026FA");
+  expect(calls[1].history).toHaveLength(2);
+  expect(calls[1].history[0]).toEqual({ role: "user", content: question });
+  expect(calls[1].history[1]).toMatchObject({ role: "assistant", content: expect.stringContaining("要查询哪个学期？") });
+  expect(calls[1].history[1].content).toContain("2026FA");
+  await expect(panel.getByLabel("Your request", { exact: true })).toHaveValue("");
+  await expect(panel.getByRole("log", { name: "Agent conversation" }).getByRole("article")).toHaveCount(3);
+});
+
+test("failed chat keeps input and retry does not duplicate successful history", async ({ page, request }) => {
+  const answer = await courseFixture(request);
+  const calls: ChatRequest[] = [];
+  await interceptAssistant(page, async (route, body) => {
+    calls.push(body);
+    if (calls.length === 1) return route.fulfill({ status: 502, json: { error: "受控 fixture：模型暂时不可用，请重试。" } });
+    return route.fulfill({ json: answer });
+  });
+  const panel = await openChat(page);
+  const question = "请查 2026FA 的 COMP 211";
+  await panel.getByLabel("Your request", { exact: true }).fill(question);
+  await panel.getByRole("button", { name: "发送", exact: true }).click();
+  await expect(panel.getByRole("alert")).toContainText("模型暂时不可用");
+  await expect(panel.getByLabel("Your request", { exact: true })).toHaveValue(question);
+  await expect(panel.getByRole("log", { name: "Agent conversation" }).getByRole("article")).toHaveCount(0);
+  await panel.getByRole("button", { name: "发送", exact: true }).click();
+  await expect(panel.getByRole("heading", { name: /Matching courses/ })).toBeVisible();
+  expect(calls).toHaveLength(2);
+  expect(calls.every((call) => call.message === question && call.history.length === 0)).toBe(true);
+  await expect(panel.getByRole("article", { name: "对话 1", exact: true })).toBeVisible();
+  await expect(panel.getByRole("article", { name: "对话 2", exact: true })).toBeHidden();
+});
+
+test("new conversation cancels a pending turn and ignores its late response", async ({ page, request }) => {
+  const answer = await courseFixture(request);
+  const calls: ChatRequest[] = [];
+  let release!: () => void;
+  let start!: () => void;
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => { release = resolve; });
+  const started = new Promise<void>((resolve) => { start = resolve; });
+  const finished = new Promise<void>((resolve) => { finish = resolve; });
+  await interceptAssistant(page, async (route, body) => {
+    calls.push(body);
+    if (calls.length === 1) {
+      start();
+      await pending;
+      try { await route.fulfill({ json: { ...answer, explanation: "迟到的旧回复，不应覆盖新对话。" } }); }
+      catch { /* A cancelled browser fetch may already have released its route. */ }
+      finally { finish(); }
+      return;
+    }
+    await route.fulfill({ json: answer });
+  });
+  const panel = await openChat(page);
+  await panel.getByLabel("Your request", { exact: true }).fill("旧对话：查课程");
+  await panel.getByRole("button", { name: "发送", exact: true }).click();
+  await started;
+  try {
+    await expect(panel.getByRole("status")).toContainText("正在读取课程资料");
+    await panel.getByRole("button", { name: "新对话", exact: true }).click();
+    await expect(panel.getByLabel("Your request", { exact: true })).toHaveValue("");
+    await expect(panel.getByRole("log", { name: "Agent conversation" })).not.toContainText("旧对话");
+    await panel.getByLabel("Your request", { exact: true }).fill("新对话：查 2026FA COMP 211");
+    await panel.getByRole("button", { name: "发送", exact: true }).click();
+    await expect(panel.getByRole("heading", { name: /Matching courses/ })).toBeVisible();
+    expect(calls[1].history).toEqual([]);
+  } finally { release(); }
+  await finished;
+  await expect(panel).not.toContainText("迟到的旧回复");
+  await expect(panel.getByRole("article", { name: "对话 1", exact: true })).toContainText("新对话");
+  await expect(panel.getByRole("article", { name: "对话 2", exact: true })).toBeHidden();
+});
+
+test("controlled no-CSV planning chat and evidence fit a 390px mobile viewport", async ({ page, request }) => {
+  const csv = "id,title,enrollment,days,start,end,startDate,endDate\nchat-ui-fixture,受控测试课程,20,M,09:00,09:50,2027-01-11,2027-01-11";
+  const previewResponse = await request.post("/api/planning/assistant", { data: { action: "plan", message: "Create an explicit deterministic test fixture", csv } });
+  expect(previewResponse.ok()).toBe(true);
+  const preview = await previewResponse.json() as PlanningAssistantResult;
+  expect(preview.preview?.plan.summary.proposed).toBe(1);
+  const answer = { ...preview, mode: "model", explanation: `${FIXTURE_NOTE}以下为真实排课服务生成的只读草案。` };
+  const calls: ChatRequest[] = [];
+  await interceptAssistant(page, async (route, body) => { calls.push(body); await route.fulfill({ json: answer }); });
+  await page.setViewportSize({ width: 390, height: 844 });
+  const panel = await openChat(page);
+  await panel.getByLabel("Your request", { exact: true }).fill("请按已登记的教师偏好和历史记录分教室，不要让我填 CSV");
+  await panel.getByRole("button", { name: "发送", exact: true }).click();
+  await expect(panel.getByRole("button", { name: "Download JSON", exact: true })).toBeVisible();
+  await expect(panel).toContainText("受控测试课程");
+  await expect(panel).toContainText(FIXTURE_NOTE);
+  await expect(panel.getByLabel("Course requests CSV", { exact: true })).toBeHidden();
+  expect(calls).toHaveLength(1);
+  expect(calls[0]).not.toHaveProperty("csv");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: "test-results/agent-chat-controlled-transport-mobile.png", fullPage: true });
+});

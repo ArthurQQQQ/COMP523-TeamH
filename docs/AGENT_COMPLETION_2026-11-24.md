@@ -1,5 +1,7 @@
 # Scheduling Agent：11 月 24 日实施与交接
 
+后续中文对话增量已实现，见 [无需 CSV 的 Agent](CONVERSATIONAL_AGENT.md) 和 [最新验证](VERIFICATION-2026-11-24-CHAT.md)。真实模型调用仍需账户所有者配置凭据并确认额度。
+
 本轮在独立分支 `feature/agent-workbench` 完成代码、数据库迁移、管理界面及本机演示。团队原始工作目录保持原样。以下是当前已实现的行为及后续发布所需条件。
 
 ## 已完成的功能
