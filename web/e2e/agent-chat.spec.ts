@@ -44,17 +44,17 @@ async function openChat(page: Page) {
   return panel;
 }
 
-test("default Chinese chat honestly stays disabled without a model and retains manual tools", async ({ page }) => {
+test("default chat stays disabled without a model and retains Chinese input and manual tools", async ({ page }) => {
   let posted = false;
   await interceptAssistant(page, async (route) => { posted = true; await route.abort(); }, false);
   const panel = await openChat(page);
   await expect(panel).toContainText("Tools mode");
-  await expect(panel).toContainText("AI 尚未连接");
+  await expect(panel).toContainText("AI is not configured");
   await panel.getByLabel("Your request", { exact: true }).fill("查一下 2026 秋季 COMP 211");
-  await expect(panel.getByRole("button", { name: "发送", exact: true })).toBeDisabled();
+  await expect(panel.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
   await expect(panel.getByLabel("Course requests CSV", { exact: true })).toBeHidden();
   await expect(panel.getByLabel("Assistant task", { exact: true })).toBeHidden();
-  await panel.getByText("更多工具", { exact: true }).click();
+  await panel.getByText("More tools", { exact: true }).click();
   await panel.getByLabel("Assistant task", { exact: true }).selectOption("search");
   await expect(panel.getByRole("button", { name: "Search courses", exact: true })).toBeEnabled();
   expect(posted).toBe(false);
@@ -70,7 +70,7 @@ test("Chinese clarification and course lookup send conversation history without 
   const panel = await openChat(page);
   const question = "查一下 COMP 211 的教室，学期不明确时先问我";
   await panel.getByLabel("Your request", { exact: true }).fill(question);
-  await panel.getByRole("button", { name: "发送", exact: true }).click();
+  await panel.getByRole("button", { name: "Send", exact: true }).click();
   await expect(panel.getByText("要查询哪个学期？", { exact: true })).toBeVisible();
   expect(calls[0]).toMatchObject({ action: "chat", message: question, history: [] });
   await panel.getByRole("button", { name: "2026 年秋季", exact: true }).click();
@@ -98,16 +98,16 @@ test("failed chat keeps input and retry does not duplicate successful history", 
   const panel = await openChat(page);
   const question = "请查 2026FA 的 COMP 211";
   await panel.getByLabel("Your request", { exact: true }).fill(question);
-  await panel.getByRole("button", { name: "发送", exact: true }).click();
+  await panel.getByRole("button", { name: "Send", exact: true }).click();
   await expect(panel.getByRole("alert")).toContainText("模型暂时不可用");
   await expect(panel.getByLabel("Your request", { exact: true })).toHaveValue(question);
   await expect(panel.getByRole("log", { name: "Agent conversation" }).getByRole("article")).toHaveCount(0);
-  await panel.getByRole("button", { name: "发送", exact: true }).click();
+  await panel.getByRole("button", { name: "Send", exact: true }).click();
   await expect(panel.getByRole("heading", { name: /Matching courses/ })).toBeVisible();
   expect(calls).toHaveLength(2);
   expect(calls.every((call) => call.message === question && call.history.length === 0)).toBe(true);
-  await expect(panel.getByRole("article", { name: "对话 1", exact: true })).toBeVisible();
-  await expect(panel.getByRole("article", { name: "对话 2", exact: true })).toBeHidden();
+  await expect(panel.getByRole("article", { name: "Turn 1", exact: true })).toBeVisible();
+  await expect(panel.getByRole("article", { name: "Turn 2", exact: true })).toBeHidden();
 });
 
 test("new conversation cancels a pending turn and ignores its late response", async ({ page, request }) => {
@@ -133,22 +133,22 @@ test("new conversation cancels a pending turn and ignores its late response", as
   });
   const panel = await openChat(page);
   await panel.getByLabel("Your request", { exact: true }).fill("旧对话：查课程");
-  await panel.getByRole("button", { name: "发送", exact: true }).click();
+  await panel.getByRole("button", { name: "Send", exact: true }).click();
   await started;
   try {
-    await expect(panel.getByRole("status")).toContainText("正在读取课程资料");
-    await panel.getByRole("button", { name: "新对话", exact: true }).click();
+    await expect(panel.getByRole("status")).toContainText("Reading course records and checking scheduling tools");
+    await panel.getByRole("button", { name: "New conversation", exact: true }).click();
     await expect(panel.getByLabel("Your request", { exact: true })).toHaveValue("");
     await expect(panel.getByRole("log", { name: "Agent conversation" })).not.toContainText("旧对话");
     await panel.getByLabel("Your request", { exact: true }).fill("新对话：查 2026FA COMP 211");
-    await panel.getByRole("button", { name: "发送", exact: true }).click();
+    await panel.getByRole("button", { name: "Send", exact: true }).click();
     await expect(panel.getByRole("heading", { name: /Matching courses/ })).toBeVisible();
     expect(calls[1].history).toEqual([]);
   } finally { release(); }
   await finished;
   await expect(panel).not.toContainText("迟到的旧回复");
-  await expect(panel.getByRole("article", { name: "对话 1", exact: true })).toContainText("新对话");
-  await expect(panel.getByRole("article", { name: "对话 2", exact: true })).toBeHidden();
+  await expect(panel.getByRole("article", { name: "Turn 1", exact: true })).toContainText("新对话");
+  await expect(panel.getByRole("article", { name: "Turn 2", exact: true })).toBeHidden();
 });
 
 test("controlled no-CSV planning chat and evidence fit a 390px mobile viewport", async ({ page, request }) => {
@@ -163,7 +163,7 @@ test("controlled no-CSV planning chat and evidence fit a 390px mobile viewport",
   await page.setViewportSize({ width: 390, height: 844 });
   const panel = await openChat(page);
   await panel.getByLabel("Your request", { exact: true }).fill("请按已登记的教师偏好和历史记录分教室，不要让我填 CSV");
-  await panel.getByRole("button", { name: "发送", exact: true }).click();
+  await panel.getByRole("button", { name: "Send", exact: true }).click();
   await expect(panel.getByRole("button", { name: "Download JSON", exact: true })).toBeVisible();
   await expect(panel).toContainText("受控测试课程");
   await expect(panel).toContainText(FIXTURE_NOTE);
@@ -186,18 +186,18 @@ test("mobile follow-up and bottom navigation preserve the conversation", async (
   const panel = await openChat(page);
   const question = "查询 2026 年秋季 COMP 211 的教室和时间";
   await panel.getByLabel("Your request", { exact: true }).fill(question);
-  await panel.getByRole("button", { name: "发送", exact: true }).click();
+  await panel.getByRole("button", { name: "Send", exact: true }).click();
   await expect(panel.getByRole("heading", { name: /Matching courses/ })).toBeVisible();
 
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   const composer = panel.getByLabel("Your request", { exact: true });
   await expect(composer).toBeInViewport();
   await composer.fill("继续查询这门课的来源");
-  const send = panel.getByRole("button", { name: "发送", exact: true });
+  const send = panel.getByRole("button", { name: "Send", exact: true });
   await expect(send).toBeInViewport();
   await expect(send).toBeEnabled();
   await send.click();
-  await expect(panel.getByRole("article", { name: "对话 2", exact: true })).toBeVisible();
+  await expect(panel.getByRole("article", { name: "Turn 2", exact: true })).toBeVisible();
   expect(calls).toHaveLength(2);
   expect(calls[1].history[0]).toEqual({ role: "user", content: question });
 
@@ -207,20 +207,20 @@ test("mobile follow-up and bottom navigation preserve the conversation", async (
   await page.getByRole("link", { name: "Calendar", exact: true }).click();
   await expect(page.getByLabel("Find a room")).toBeVisible();
   await page.getByRole("link", { name: "Assistant", exact: true }).click();
-  await expect(panel.getByRole("article", { name: "对话 1", exact: true })).toContainText(question);
-  await expect(panel.getByRole("article", { name: "对话 2", exact: true })).toContainText("继续查询这门课的来源");
+  await expect(panel.getByRole("article", { name: "Turn 1", exact: true })).toContainText(question);
+  await expect(panel.getByRole("article", { name: "Turn 2", exact: true })).toContainText("继续查询这门课的来源");
   expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false);
 });
 
 for (const colorScheme of ["light", "dark"] as const) {
-  test(`${colorScheme} appearance keeps Chinese prompts and the send action readable`, async ({ page }) => {
+  test(`${colorScheme} appearance keeps English prompts and the send action readable`, async ({ page }) => {
     await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
     await page.setViewportSize({ width: 1280, height: 900 });
     await interceptAssistant(page, async (route) => { throw new Error(`Appearance verification must not send a model request: ${route.request().method()}`); });
     const panel = await openChat(page);
-    await panel.getByRole("button", { name: "查课程", exact: true }).click();
+    await panel.getByRole("button", { name: "Find courses", exact: true }).click();
     await expect(panel.getByLabel("Your request", { exact: true })).toBeFocused();
-    const send = panel.getByRole("button", { name: "发送", exact: true });
+    const send = panel.getByRole("button", { name: "Send", exact: true });
     await expect(send).toBeEnabled();
     const ratios = await panel.evaluate((element) => {
       const rgb = (value: string) => (value.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number);

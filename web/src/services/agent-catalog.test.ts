@@ -112,16 +112,16 @@ describe("Agent catalogue tools", () => {
   it("asks for course data instead of inventing missing or multiple meeting patterns", async () => {
     const f = fixture().course;
     db.course.findMany.mockResolvedValue([{ ...f, meetings: [] }]);
-    await expect(previewStoredCourses([f.id])).rejects.toThrow(/没有上课时间/);
+    await expect(previewStoredCourses([f.id])).rejects.toMatchObject({ status: 400, catalogCode: "missing_meetings", courseLabel: "COMP 790.001", message: expect.stringContaining("no recorded meeting time") });
     db.course.findMany.mockResolvedValue([{ ...f, meetings: [...f.meetings, { ...f.meetings[0], id: "another" }] }]);
-    await expect(previewStoredCourses([f.id])).rejects.toThrow(/多个上课模式/);
+    await expect(previewStoredCourses([f.id])).rejects.toMatchObject({ status: 400, catalogCode: "multiple_meetings", courseLabel: "COMP 790.001", message: expect.stringContaining("multiple meeting patterns") });
   });
   it("rejects a mixed-term batch and ambiguous combined-section alias owners", async () => {
     const f = fixture().course;
     db.course.findMany.mockResolvedValue([f, { ...f, id: "other", term: "2027SP" }]);
-    await expect(previewStoredCourses([f.id, "other"])).rejects.toThrow(/不同学期/);
+    await expect(previewStoredCourses([f.id, "other"])).rejects.toThrow(/different terms/);
     db.course.findMany.mockResolvedValue([{ ...f, sourceIdentities: [{ term: f.term, classNumber: "01234" }] }, { ...f, id: "other", classNumber: "01234" }]);
-    await expect(previewStoredCourses([f.id, "other"])).rejects.toThrow(/歧义的合班编号/);
+    await expect(previewStoredCourses([f.id, "other"])).rejects.toThrow(/ambiguous combined-section identifier/);
   });
   it("detects schedule changes between catalogue selection and occupancy recheck", async () => {
     const m = fixture().meeting;
@@ -138,6 +138,6 @@ describe("Agent catalogue tools", () => {
   it("does not claim filtered conflict coverage when global evidence was truncated", async () => {
     db.course.findMany.mockResolvedValue([{ id: "course-1", meetings: [{ id: "meeting-1" }] }]);
     db.review.mockResolvedValue({ items: [], omittedItems: 2 });
-    await expect(reviewCourseConflicts(["course-1"])).rejects.toThrow(/无法保证/);
+    await expect(reviewCourseConflicts(["course-1"])).rejects.toThrow(/may be incomplete/);
   });
 });

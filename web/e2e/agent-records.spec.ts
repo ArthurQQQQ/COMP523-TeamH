@@ -4,7 +4,7 @@ test("assistant searches course identity, reviews source evidence and summarizes
   await page.goto("/#assistant");
   const panel = page.getByLabel("Agent workspace");
   await expect(panel).toContainText("Tools mode");
-  await panel.getByText("更多工具", { exact: true }).click();
+  await panel.getByText("More tools", { exact: true }).click();
   await panel.getByLabel("Assistant task").selectOption("search");
   await panel.getByLabel("Your request").fill("COMP211");
   await panel.getByRole("button", { name: "Search courses", exact: true }).click();
@@ -109,7 +109,7 @@ test("new tools and records fit a narrow mobile viewport", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/#assistant");
   const panel = page.getByLabel("Agent workspace");
-  await panel.getByText("更多工具", { exact: true }).click();
+  await panel.getByText("More tools", { exact: true }).click();
   await panel.getByLabel("Assistant task").selectOption("rooms");
   await panel.getByRole("button", { name: "Show room statistics" }).click();
   await expect(panel.getByRole("heading", { name: /Recorded room inventory/ })).toBeVisible();

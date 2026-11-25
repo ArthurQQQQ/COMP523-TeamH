@@ -162,6 +162,7 @@ input, textarea, select { accent-color: var(--accent); }
 /* The conversation is a document; only the composer floats over its own content. */
 .assistant-panel { overflow: clip; }
 .assistant-title, .assistant-toolbar { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.assistant-new-conversation { white-space: nowrap; }
 .assistant-title-icon { display: grid; place-items: center; color: var(--accent); }
 .assistant-connection-label { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--secondary); }
 .assistant-connection-label::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }

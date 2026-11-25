@@ -35,6 +35,97 @@ function model(...responses: OpenRouterMessage[]) {
 }
 
 describe("Chinese conversational scheduling Agent", () => {
+  it("returns English evidence-based room plans without accepting fabricated final prose", async () => {
+    const d = dependencies();
+    const m = model(response(tool("search_courses", { query: "COMP790", term: "2027SP", instructorId: null })), response(tool("preview_stored_courses", { courseIds: null, policy: "balanced" })), stop("FAKE999 has been booked."));
+    const result = await runPlanningAssistant({ action: "chat", message: "Assign rooms for spring 2027 COMP 790 using instructor preferences and history." }, { ...d, model: m });
+    expect(d.previewStoredCourses).toHaveBeenCalledWith(["course-1"], "balanced");
+    expect(result.preview).toEqual(preview);
+    expect(result.explanation).toContain("FB009");
+    expect(result.explanation).toContain("1 recorded historical preference misses");
+    expect(result.explanation).toContain("No schedule was changed and no rooms were reserved");
+    expect(result.explanation).not.toMatch(/FAKE999|\p{Script=Han}/u);
+    expect(m.complete.mock.calls[0][0][0].content).toContain("Response language for this request: English");
+  });
+
+  it("asks an English term clarification rather than selecting an arbitrary matching term", async () => {
+    const d = dependencies();
+    d.queryStoredCourses.mockResolvedValue(search([course("course-1", "2026FA"), course("course-2", "2027SP")]));
+    const m = model(response(tool("search_courses", { query: "COMP790", term: null, instructorId: null })), response(tool("preview_stored_courses", { courseIds: ["course-1"], policy: "balanced" })));
+    const result = await runPlanningAssistant({ action: "chat", message: "Assign rooms for COMP 790." }, { ...d, model: m });
+    expect(result.clarification?.question).toContain("Which term");
+    expect(result.clarification?.choices.map((choice) => choice.value)).toEqual(["Select term: 2026FA", "Select term: 2027SP"]);
+    expect(d.previewStoredCourses).not.toHaveBeenCalled();
+    expect(result.explanation).not.toMatch(/\p{Script=Han}/u);
+  });
+
+  it.each([
+    ["Find COMP 790 next semester.", "2027SP", "Which term"],
+    ["请查询COMP790下学期的安排", "2027SP", "哪个学期"],
+    ["请查询COMP790下学期的安排", "cmabcdefghijklmnopqrstuv", "哪个学期"],
+  ])("inherits the user's language for a code-only follow-up (%s)", async (question, followup, expected) => {
+    const d = dependencies();
+    const m = model(response(tool("list_terms")), response(tool("ask_clarification", { reason: "term" })));
+    const result = await runPlanningAssistant({ action: "chat", message: followup, history: [{ role: "user", content: question }, { role: "assistant", content: "中文回复不决定用户的语言 / English assistant text is not a preference." }] }, { ...d, model: m });
+    expect(result.clarification?.question).toContain(expected);
+  });
+
+  it.each(["英文", "英语", "English"])("honors a standalone request to switch to English (%s)", async (message) => {
+    const d = dependencies();
+    const m = model(response(tool("list_terms")), response(tool("ask_clarification", { reason: "term" })));
+    const result = await runPlanningAssistant({ action: "chat", message, history: [{ role: "user", content: "请帮我查课程" }] }, { ...d, model: m });
+    expect(result.clarification?.question).toContain("Which term");
+    expect(result.explanation).not.toMatch(/\p{Script=Han}/u);
+  });
+
+  it.each(['Find courses titled "数据结构" in fall 2026.', "Find 数据结构 courses in fall 2026."])("keeps an English instruction English when its course title contains Chinese (%s)", async (message) => {
+    const d = dependencies();
+    const m = model(response(tool("search_courses", { query: "数据结构", term: "2026FA", instructorId: null })), stop());
+    const result = await runPlanningAssistant({ action: "chat", message }, { ...d, model: m });
+    expect(result.explanation).toContain("Stored course records found: 1");
+    expect(result.explanation).not.toMatch(/\p{Script=Han}/u);
+  });
+
+  it.each([
+    ["missing_meetings", "No meeting time is recorded"],
+    ["multiple_meetings", "Multiple meeting patterns are recorded"],
+    ["ambiguous_identity", "ambiguous combined-section identifier"],
+  ])("explains the known catalogue validation reason in English without translating arbitrary error prose (%s)", async (catalogCode, expected) => {
+    const d = dependencies();
+    d.previewStoredCourses.mockRejectedValue(Object.assign(new ServiceError("不使用这段错误文本生成英文。", 400), { catalogCode, courseLabel: "COMP 790.001" }));
+    const m = model(response(tool("search_courses", { query: "COMP790", term: "2027SP", instructorId: null })), response(tool("preview_stored_courses", { courseIds: null, policy: "balanced" })));
+    const result = await runPlanningAssistant({ action: "chat", message: "Assign rooms for spring 2027 COMP 790." }, { ...d, model: m });
+    expect(result.preview).toBeNull();
+    expect(result.clarification).toMatchObject({ reason: "missing_schedule", question: expect.stringContaining(expected) });
+    expect(result.clarification?.question).toContain("COMP 790.001");
+    expect(result.explanation).not.toMatch(/\p{Script=Han}/u);
+  });
+
+  it("preserves conflict source and date facts in an English explanation", async () => {
+    const d = dependencies();
+    const sides = [{ id: "meeting-1", label: "COMP 110-001", kind: "course" as const, source: "TWENTYFIVE_LIVE", externalId: "R-1001", roomId: "room-1", roomName: "SN014", startMinute: 545, endMinute: 595, term: "2026FA", classNumber: null }, { id: "event-1", label: "Colloquium", kind: "reservation" as const, source: "GOOGLE_CALENDAR", externalId: "gcal-colloquium", roomId: "room-1", roomName: "SN014", startMinute: 540, endMinute: 600, term: null, classNumber: null }];
+    d.reviewCourseConflicts.mockResolvedValue({ generatedAt: "2026-11-24T00:00:00Z", counts: { overlap: 1, possibleDuplicate: 0, sourceDisagreement: 0 }, omittedItems: 0, items: [{ id: "pair-1", classification: "overlap", overlappingDates: ["2026-10-05"], overlappingDateCount: 1, sides: sides as [typeof sides[0], typeof sides[1]], explanation: "Records overlap", requiresReview: true }] });
+    const m = model(response(tool("review_conflicts", { courseIds: null })), stop("The event was deleted."));
+    const result = await runPlanningAssistant({ action: "chat", message: "Explain the conflicts and their sources." }, { ...d, model: m });
+    expect(result.explanation).toContain("2026-10-05");
+    expect(result.explanation).toContain("SN014");
+    expect(result.explanation).toContain("GOOGLE_CALENDAR");
+    expect(result.explanation).not.toMatch(/was deleted|\p{Script=Han}/u);
+    expect(result.conflicts?.items[0].sides.map((side) => side.externalId)).toEqual(["R-1001", "gcal-colloquium"]);
+  });
+
+  it("reports an unclassified stored-course validation failure without inventing a translated cause", async () => {
+    const d = dependencies();
+    d.previewStoredCourses.mockRejectedValue(new ServiceError("某个未经分类的验证错误。", 400));
+    const m = model(response(tool("search_courses", { query: "COMP790", term: "2027SP", instructorId: null })), response(tool("preview_stored_courses", { courseIds: null, policy: "balanced" })));
+    const result = await runPlanningAssistant({ action: "chat", message: "Assign rooms for spring 2027 COMP 790." }, { ...d, model: m });
+    expect(result.preview).toBeNull();
+    expect(result.clarification?.question).toContain("could not be validated for planning");
+    expect(result.clarification?.question).toContain("meeting patterns, dates, times, enrollment and instructors");
+    expect(result.clarification?.question).toContain("No rooms were reserved");
+    expect(result.explanation).not.toMatch(/\p{Script=Han}/u);
+  });
+
   it("never calls a pretend model or falls back to CSV when chat has no provider", async () => {
     const d = dependencies();
     await expect(runPlanningAssistant({ action: "chat", message: "请帮我按老师偏好安排教室" }, d)).rejects.toMatchObject({ status: 503 });

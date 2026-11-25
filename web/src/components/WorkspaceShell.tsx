@@ -3,11 +3,11 @@
 import { useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
 import { shouldHandleWorkspaceClick, workbenchView, type WorkbenchView } from "@/lib/workbench-view";
 
-const destinations: { view: WorkbenchView; label: string; title: string; hash: string; description: string }[] = [
-  { view: "calendar", label: "Calendar", title: "教室日历", hash: "#schedule", description: "Room calendar" },
-  { view: "semester", label: "Semester", title: "学期规划", hash: "#semester-planning", description: "Semester planning" },
-  { view: "courses", label: "Courses", title: "课程资料", hash: "#courses", description: "Course list" },
-  { view: "assistant", label: "Assistant", title: "排课助手", hash: "#assistant", description: "Scheduling assistant" },
+const destinations: { view: WorkbenchView; label: string; hash: string; description: string }[] = [
+  { view: "calendar", label: "Calendar", hash: "#schedule", description: "Room calendar" },
+  { view: "semester", label: "Semester", hash: "#semester-planning", description: "Semester planning" },
+  { view: "courses", label: "Courses", hash: "#courses", description: "Course list" },
+  { view: "assistant", label: "Assistant", hash: "#assistant", description: "Scheduling assistant" },
 ];
 function subscribe(onChange: () => void) {
   window.addEventListener("hashchange", onChange);
@@ -44,7 +44,7 @@ export default function WorkspaceShell({ calendar, semester, courses, assistant,
   };
   const navigation = <nav aria-label="Workspace navigation" className="workspace-navigation">{destinations.map((item) =>
     <a key={item.view} href={item.hash} aria-label={item.label} aria-current={view === item.view ? "page" : undefined} onClick={(event) => follow(event, item.hash)}>
-      <WorkspaceIcon kind={item.view}/><span>{item.title}</span>{item.view === "courses" && unassignedCount > 0 ? <span className="nav-count">{unassignedCount}</span> : null}
+      <WorkspaceIcon kind={item.view}/><span>{item.label}</span>{item.view === "courses" && unassignedCount > 0 ? <span className="nav-count">{unassignedCount}</span> : null}
     </a>)}</nav>;
   return <main className="planner-app">
     <a href="#task-content" className="skip-link" onClick={(event) => {
@@ -56,15 +56,15 @@ export default function WorkspaceShell({ calendar, semester, courses, assistant,
     }}>Skip to workspace</a>
     <aside className="workspace-sidebar">
       <a className="workspace-brand" href="#schedule" onClick={(event) => follow(event, "#schedule")}><span className="brand-mark"><WorkspaceIcon kind="brand"/></span><span>ScheduleSync<span className="brand-subtitle">UNC Computer Science</span></span></a>
-      <p className="sidebar-group-label">工作空间</p>
+      <p className="sidebar-group-label">Workspace</p>
       {navigation}
-      <div className="sidebar-note"><span className="sidebar-campus">UNC Chapel Hill</span><p>Brooks &amp; Sitterson</p><span>计算机科学系 · 教室安排</span></div>
+      <div className="sidebar-note"><span className="sidebar-campus">UNC Chapel Hill</span><p>Brooks &amp; Sitterson</p><span>Computer Science · Room planning</span></div>
     </aside>
     <div className="workspace-main">
-      <header className="workspace-topbar"><a className="mobile-brand" href="#schedule" onClick={(event) => follow(event, "#schedule")}><span className="brand-mark"><WorkspaceIcon kind="brand"/></span><strong>ScheduleSync</strong></a><span className="topbar-context">计算机科学系<span aria-hidden="true"> / </span><span>{selected.title}</span></span><div className="workspace-account">{account}</div></header>
+      <header className="workspace-topbar"><a className="mobile-brand" href="#schedule" onClick={(event) => follow(event, "#schedule")}><span className="brand-mark"><WorkspaceIcon kind="brand"/></span><strong>ScheduleSync</strong></a><span className="topbar-context">Computer Science<span aria-hidden="true"> / </span><span>{selected.label}</span></span><div className="workspace-account">{account}</div></header>
       <div className="mobile-navigation">{navigation}</div>
-      <div className={`workspace-heading ${view === "assistant" ? "heading-assistant" : ""}`}><div><h1 aria-label={selected.description}>{selected.title}</h1><p>{view === "calendar" ? `Brooks 与 Sitterson · ${roomCount} 间教室` : view === "semester" ? "生成教室分配草案，比较不同的安排。" : view === "courses" ? `当前课表中有 ${courseCount} 条课次记录` : "查课程、看冲突，让每一次分房都有依据。"}</p></div><span className={`data-mode ${demo ? "is-demo" : ""}`}><span aria-hidden="true"/>{demo ? "演示数据" : "核对数据来源"}</span></div>
-      <section aria-label="Data sources" className="source-strip"><span className="source-summary">学期覆盖待核实<span className="sr-only">Full-semester coverage unverified</span></span>{sources}</section>
+      <div className={`workspace-heading ${view === "assistant" ? "heading-assistant" : ""}`}><div><h1>{selected.description}</h1><p>{view === "calendar" ? `${roomCount} rooms across Brooks and Sitterson` : view === "semester" ? "Generate room proposals and compare different arrangements." : view === "courses" ? `${courseCount} course meetings in the loaded schedule` : "Find courses, understand conflicts, and plan rooms with evidence."}</p></div><span className={`data-mode ${demo ? "is-demo" : ""}`}><span aria-hidden="true"/>{demo ? "Demo data" : "Review source coverage"}</span></div>
+      <section aria-label="Data sources" className="source-strip"><span className="source-summary">Full-semester coverage unverified</span>{sources}</section>
       <div className={`workspace-body active-${view}`} id="task-content" tabIndex={-1}>
         <div className="task-surface">
           <div hidden={view !== "calendar"} id="schedule">{calendar}</div>
@@ -73,7 +73,7 @@ export default function WorkspaceShell({ calendar, semester, courses, assistant,
         </div>
         <aside aria-label="Agent workspace" id="assistant" className="assistant-dock">{assistant}</aside>
       </div>
-      <footer className="workspace-footer"><span>ScheduleSync</span><span>分房草案由你审核后决定。</span></footer>
+      <footer className="workspace-footer"><span>ScheduleSync</span><span>Room proposals stay drafts until you review them.</span></footer>
     </div>
   </main>;
 }
