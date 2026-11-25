@@ -13,7 +13,7 @@ test("workbench exposes truthful source and assistant status", async ({ page }) 
   await expect(page.getByLabel("Data sources")).toContainText("Full-semester coverage unverified");
   await page.getByRole("link", { name: "Assistant", exact: true }).click();
   await expect(page.getByLabel("Agent workspace")).toContainText("Tools mode");
-  await expect(page.getByLabel("Agent workspace")).toContainText("AI is not configured");
+  await expect(page.getByLabel("Agent workspace")).toContainText("AI 尚未连接");
   await page.getByRole("link", { name: "Calendar", exact: true }).click();
   await expect(page.getByLabel("Find a room")).toBeVisible();
 });
@@ -108,6 +108,7 @@ test("assistant runs the real read-only preview tool without a model", async ({ 
   await page.getByRole("link", { name: "Assistant", exact: true }).click();
   const panel = page.getByLabel("Agent workspace");
   await expect(panel).toContainText("Tools mode");
+  await panel.getByText("更多工具", { exact: true }).click();
   await panel.getByRole("button", { name: "Add course requests" }).click();
   await panel.getByLabel("Course requests CSV").fill(csv);
   await expect(panel.getByLabel("Your request")).toHaveValue("");
@@ -115,9 +116,9 @@ test("assistant runs the real read-only preview tool without a model", async ({ 
   await panel.getByRole("button", { name: "Generate room proposals", exact: true }).click();
   const displayed = await (await agentResponse).json();
   await expect(panel.getByRole("heading", { name: "Assistant response" })).toBeVisible();
-  await expect(panel.getByText("Coverage unknown · Review required")).toBeVisible();
+  await expect(panel.getByText("尚未预订教室。当前空闲情况与完整学期覆盖仍需核实，审核后再预约。", { exact: true })).toBeVisible();
   await expect(panel.getByText("Fictional spring seminar", { exact: true })).toBeVisible();
-  await expect(panel.getByText("Fictional large lecture (REVIEW-2)")).toBeVisible();
+  await expect(panel.getByLabel("Unassigned courses").getByText("Fictional large lecture", { exact: true })).toBeVisible();
   await expect(panel.getByRole("button", { name: "Download JSON" })).toBeVisible({ timeout: 2000 });
   const download = page.waitForEvent("download");
   await panel.getByRole("button", { name: "Download JSON" }).click();
@@ -146,6 +147,7 @@ test("assistant failure keeps the question available for retry", async ({ page }
   const panel = page.getByLabel("Agent workspace");
   await expect(panel).toContainText("Tools mode");
   await panel.getByLabel("Your request").fill("Keep this scheduling request");
+  await panel.getByText("更多工具", { exact: true }).click();
   await panel.getByRole("button", { name: "Add course requests" }).click();
   await panel.getByLabel("Course requests CSV").fill(csv);
   await panel.getByRole("button", { name: "Generate room proposals", exact: true }).click();

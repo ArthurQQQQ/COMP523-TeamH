@@ -53,6 +53,8 @@ test("default Chinese chat honestly stays disabled without a model and retains m
   await panel.getByLabel("Your request", { exact: true }).fill("查一下 2026 秋季 COMP 211");
   await expect(panel.getByRole("button", { name: "发送", exact: true })).toBeDisabled();
   await expect(panel.getByLabel("Course requests CSV", { exact: true })).toBeHidden();
+  await expect(panel.getByLabel("Assistant task", { exact: true })).toBeHidden();
+  await panel.getByText("更多工具", { exact: true }).click();
   await panel.getByLabel("Assistant task", { exact: true }).selectOption("search");
   await expect(panel.getByRole("button", { name: "Search courses", exact: true })).toBeEnabled();
   expect(posted).toBe(false);
@@ -172,3 +174,72 @@ test("controlled no-CSV planning chat and evidence fit a 390px mobile viewport",
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({ path: "test-results/agent-chat-controlled-transport-mobile.png", fullPage: true });
 });
+
+test("mobile follow-up and bottom navigation preserve the conversation", async ({ page, request }) => {
+  const answer = await courseFixture(request);
+  const calls: ChatRequest[] = [];
+  await interceptAssistant(page, async (route, body) => {
+    calls.push(body);
+    await route.fulfill({ json: answer });
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  const panel = await openChat(page);
+  const question = "查询 2026 年秋季 COMP 211 的教室和时间";
+  await panel.getByLabel("Your request", { exact: true }).fill(question);
+  await panel.getByRole("button", { name: "发送", exact: true }).click();
+  await expect(panel.getByRole("heading", { name: /Matching courses/ })).toBeVisible();
+
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  const composer = panel.getByLabel("Your request", { exact: true });
+  await expect(composer).toBeInViewport();
+  await composer.fill("继续查询这门课的来源");
+  const send = panel.getByRole("button", { name: "发送", exact: true });
+  await expect(send).toBeInViewport();
+  await expect(send).toBeEnabled();
+  await send.click();
+  await expect(panel.getByRole("article", { name: "对话 2", exact: true })).toBeVisible();
+  expect(calls).toHaveLength(2);
+  expect(calls[1].history[0]).toEqual({ role: "user", content: question });
+
+  for (const name of ["Calendar", "Semester", "Courses", "Assistant"]) {
+    await expect(page.getByRole("link", { name, exact: true })).toBeInViewport();
+  }
+  await page.getByRole("link", { name: "Calendar", exact: true }).click();
+  await expect(page.getByLabel("Find a room")).toBeVisible();
+  await page.getByRole("link", { name: "Assistant", exact: true }).click();
+  await expect(panel.getByRole("article", { name: "对话 1", exact: true })).toContainText(question);
+  await expect(panel.getByRole("article", { name: "对话 2", exact: true })).toContainText("继续查询这门课的来源");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false);
+});
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`${colorScheme} appearance keeps Chinese prompts and the send action readable`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await interceptAssistant(page, async (route) => { throw new Error(`Appearance verification must not send a model request: ${route.request().method()}`); });
+    const panel = await openChat(page);
+    await panel.getByRole("button", { name: "查课程", exact: true }).click();
+    await expect(panel.getByLabel("Your request", { exact: true })).toBeFocused();
+    const send = panel.getByRole("button", { name: "发送", exact: true });
+    await expect(send).toBeEnabled();
+    const ratios = await panel.evaluate((element) => {
+      const rgb = (value: string) => (value.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number);
+      const luminance = (color: number[]) => color.reduce((sum, channel, index) => {
+        const value = channel / 255;
+        return sum + (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4) * [0.2126, 0.7152, 0.0722][index];
+      }, 0);
+      const contrast = (foreground: string, background: string) => {
+        const values = [luminance(rgb(foreground)), luminance(rgb(background))].sort((a, b) => b - a);
+        return (values[0] + 0.05) / (values[1] + 0.05);
+      };
+      const surface = getComputedStyle(element.querySelector(".assistant-panel")!);
+      const description = getComputedStyle(element.querySelector(".assistant-empty > p")!);
+      const action = getComputedStyle(element.querySelector(".assistant-send")!);
+      return { description: contrast(description.color, surface.backgroundColor), action: contrast(action.color, action.backgroundColor) };
+    });
+    expect(ratios.description).toBeGreaterThanOrEqual(4.5);
+    expect(ratios.action).toBeGreaterThanOrEqual(4.5);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false);
+    await page.screenshot({ path: `test-results/apple-ui-controlled-${colorScheme}-desktop.png`, fullPage: true });
+  });
+}
