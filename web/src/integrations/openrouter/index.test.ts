@@ -54,6 +54,10 @@ describe("OpenRouter adapter", () => {
     const client = createOpenRouter(config, async () => Response.json({ choices: [{ finish_reason: "tool_calls", message: { role: "assistant", content: null, tool_calls: [{ id: "call-1", type: "function", function: { name: "list_rooms", arguments: "{}", actor: "forged" } }] } }] }))!;
     await expect(client.complete(messages, [])).rejects.toThrow("OpenRouter returned an invalid response");
   });
+  it("normalizes the transport index returned by the real non-streamed provider", async () => {
+    const client = createOpenRouter(config, async () => Response.json({ choices: [{ finish_reason: "tool_calls", message: { role: "assistant", content: null, refusal: null, reasoning: null, tool_calls: [{ id: "live-shape", type: "function", index: 0, function: { name: "list_terms", arguments: "{}" } }] } }] }))!;
+    expect(await client.complete(messages, [])).toEqual({ role: "assistant", content: null, tool_calls: [{ id: "live-shape", type: "function", function: { name: "list_terms", arguments: "{}" } }] });
+  });
 
   it("sanitizes rejected network errors", async () => {
     const client = createOpenRouter(config, async () => { throw new Error("secret-test-key private address"); })!;

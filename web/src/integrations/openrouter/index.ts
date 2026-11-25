@@ -40,8 +40,10 @@ export class OpenRouterError extends Error {
 
 const Call = z.object({
   id: z.string().min(1).max(200), type: z.literal("function"),
+  // OpenRouter includes this transport position even in non-streamed completions.
+  index: z.number().int().min(0).max(6).optional(),
   function: z.object({ name: z.string().min(1).max(100), arguments: z.string().max(150_000) }).strict(),
-}).strict();
+}).strict().transform((call) => ({ id: call.id, type: call.type, function: call.function }));
 const Completion = z.object({ choices: z.array(z.object({
   finish_reason: z.string().nullable(),
   message: z.object({ role: z.literal("assistant"), content: z.string().max(20_000).nullable().optional(), tool_calls: z.array(Call).max(7).optional(), reasoning_details: z.array(z.unknown()).optional() }),

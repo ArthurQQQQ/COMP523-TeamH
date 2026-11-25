@@ -7,4 +7,4 @@ Current implementation: [November 24 scheduling Agent](AGENT_COMPLETION_2026-11-
 [verification](VERIFICATION-2026-11-24.md), [workbench setup](agent-workbench.md),
 [course delivery checklist](COURSE_HANDOFF.md).
 
-Chinese conversation increment: [no-CSV Agent guide](CONVERSATIONAL_AGENT.md), [verification](VERIFICATION-2026-11-24-CHAT.md). Real model connection requires owner-provided credentials.
+Chinese conversation increment: [no-CSV Agent guide](CONVERSATIONAL_AGENT.md), [automated verification](VERIFICATION-2026-11-24-CHAT.md), [live GPT-4.1 Mini verification](LIVE_AGENT_VERIFICATION-2026-11-24.md). The live Chinese course, conflict and stored-course allocation flows passed on November 24 using an owner-approved, capped temporary key.
