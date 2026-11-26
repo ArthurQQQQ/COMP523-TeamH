@@ -1,4 +1,5 @@
 import { test, expect, type APIRequestContext, type Page, type Route } from "@playwright/test";
+import { readFile } from "node:fs/promises";
 import type { PlanningAssistantResult } from "../src/lib/planning-agent-types";
 
 // These UI tests intercept every assistant request in the page. The model status and chat
@@ -166,6 +167,9 @@ test("controlled no-CSV planning chat and evidence fit a 390px mobile viewport",
   await panel.getByRole("button", { name: "Send", exact: true }).click();
   await expect(panel.getByRole("button", { name: "Download JSON", exact: true })).toBeVisible();
   await expect(panel).toContainText("受控测试课程");
+  await expect(panel.getByText(answer.explanation, { exact: true })).toBeHidden();
+  await panel.getByText("Full explanation", { exact: true }).click();
+  await expect(panel.getByText(answer.explanation, { exact: true })).toBeVisible();
   await expect(panel).toContainText(FIXTURE_NOTE);
   await expect(panel.getByLabel("Course requests CSV", { exact: true })).toBeHidden();
   expect(calls).toHaveLength(1);
@@ -173,6 +177,44 @@ test("controlled no-CSV planning chat and evidence fit a 390px mobile viewport",
   expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false);
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({ path: "test-results/agent-chat-controlled-transport-mobile.png", fullPage: true });
+});
+
+test("compact no-CSV results lead with room facts and preserve the complete explanation and export", async ({ page, request }) => {
+  const csv = "id,title,enrollment,days,start,end,startDate,endDate\ncompact-result,Compact controlled seminar,20,M,09:00,09:50,2027-01-11,2027-01-11";
+  const previewResponse = await request.post("/api/planning/assistant", { data: { action: "plan", message: "Prepare a deterministic compact-result fixture", csv } });
+  expect(previewResponse.ok()).toBe(true);
+  const preview = await previewResponse.json() as PlanningAssistantResult;
+  expect(preview.preview?.plan.summary).toEqual({ requested: 1, proposed: 1, unassigned: 0 });
+  const answer: PlanningAssistantResult = { ...preview, mode: "model", explanation: "Controlled browser fixture; no live model call. The stored course has 20 students. A room proposal was generated from recorded availability, and its complete evidence must remain available for review." };
+  const calls: ChatRequest[] = [];
+  await interceptAssistant(page, async (route, body) => { calls.push(body); await route.fulfill({ json: answer }); });
+  await page.setViewportSize({ width: 390, height: 844 });
+  const panel = await openChat(page);
+  await expect(panel.getByRole("button", { name: "Find courses", exact: true })).toBeVisible();
+  await expect(panel).toContainText("AI configured");
+  await page.screenshot({ path: "test-results/compact-controlled-mobile-initial.png", fullPage: true });
+  await panel.getByLabel("Your request", { exact: true }).fill("Please assign the stored seminar without CSV.");
+  await panel.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(panel.getByRole("heading", { name: "Assistant response", exact: true })).toHaveText("1 room proposed");
+  const proposals = panel.getByLabel("Proposed rooms", { exact: true });
+  await expect(proposals).toContainText("Compact controlled seminar");
+  await expect(proposals).toContainText(answer.preview!.plan.assignments[0].room.name);
+  await expect(panel.getByText(answer.explanation, { exact: true })).toBeHidden();
+  await expect(panel.getByText("Draft only. No rooms reserved. Verify availability and term coverage.", { exact: true })).toBeVisible();
+  const readingArea = await panel.getByRole("log", { name: "Agent conversation" }).boundingBox();
+  const inputArea = await panel.locator(".assistant-composer").boundingBox();
+  expect(readingArea).not.toBeNull();
+  expect(inputArea).not.toBeNull();
+  expect(inputArea!.y).toBeGreaterThanOrEqual(readingArea!.y + readingArea!.height);
+  await page.screenshot({ path: "test-results/compact-controlled-mobile-result.png", fullPage: true });
+  await panel.getByText("Full explanation", { exact: true }).click();
+  await expect(panel.getByText(answer.explanation, { exact: true })).toBeVisible();
+  const download = page.waitForEvent("download");
+  await panel.getByRole("button", { name: "Download JSON", exact: true }).click();
+  const file = await download;
+  expect(JSON.parse(await readFile((await file.path())!, "utf8"))).toEqual(answer.preview);
+  expect(calls).toHaveLength(1);
+  expect(calls[0]).not.toHaveProperty("csv");
 });
 
 test("mobile follow-up and bottom navigation preserve the conversation", async ({ page, request }) => {
@@ -218,6 +260,16 @@ for (const colorScheme of ["light", "dark"] as const) {
     await page.setViewportSize({ width: 1280, height: 900 });
     await interceptAssistant(page, async (route) => { throw new Error(`Appearance verification must not send a model request: ${route.request().method()}`); });
     const panel = await openChat(page);
+    await expect(panel).toContainText("AI configured");
+    const initialMetrics = await panel.evaluate((element) => {
+      const input = element.querySelector<HTMLTextAreaElement>('textarea[aria-label="Your request"]')!;
+      const prompt = element.querySelector<HTMLButtonElement>(".assistant-prompt")!;
+      const title = element.querySelector<HTMLElement>(".assistant-empty h3")!;
+      return { words: (element as HTMLElement).innerText.trim().split(/\s+/).length, inputTop: input.getBoundingClientRect().top, promptTop: prompt.getBoundingClientRect().top, titleSize: parseFloat(getComputedStyle(title).fontSize) };
+    });
+    expect(initialMetrics.words).toBeLessThanOrEqual(70);
+    expect(initialMetrics.inputTop).toBeLessThan(initialMetrics.promptTop);
+    expect(initialMetrics.titleSize).toBeGreaterThanOrEqual(30);
     await panel.getByRole("button", { name: "Find courses", exact: true }).click();
     await expect(panel.getByLabel("Your request", { exact: true })).toBeFocused();
     const send = panel.getByRole("button", { name: "Send", exact: true });
@@ -234,12 +286,19 @@ for (const colorScheme of ["light", "dark"] as const) {
       };
       const surface = getComputedStyle(element.querySelector(".assistant-panel")!);
       const description = getComputedStyle(element.querySelector(".assistant-empty > p")!);
+      const title = getComputedStyle(element.querySelector(".assistant-empty h3")!);
       const action = getComputedStyle(element.querySelector(".assistant-send")!);
-      return { description: contrast(description.color, surface.backgroundColor), action: contrast(action.color, action.backgroundColor) };
+      const icons = Array.from(element.querySelectorAll(".prompt-icon")).map((icon) => {
+        const style = getComputedStyle(icon);
+        return contrast(style.color, style.backgroundColor);
+      });
+      return { description: contrast(description.color, surface.backgroundColor), title: contrast(title.color, surface.backgroundColor), action: contrast(action.color, action.backgroundColor), icons };
     });
     expect(ratios.description).toBeGreaterThanOrEqual(4.5);
+    expect(ratios.title).toBeGreaterThanOrEqual(7);
     expect(ratios.action).toBeGreaterThanOrEqual(4.5);
+    expect(ratios.icons.every((ratio) => ratio >= 4.5)).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false);
-    await page.screenshot({ path: `test-results/apple-ui-controlled-${colorScheme}-desktop.png`, fullPage: true });
+    await page.screenshot({ path: `test-results/compact-controlled-${colorScheme}-desktop.png`, fullPage: true });
   });
 }

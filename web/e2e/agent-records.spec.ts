@@ -11,6 +11,9 @@ test("assistant searches course identity, reviews source evidence and summarizes
   await expect(panel.getByRole("heading", { name: /Matching courses/ })).toBeVisible();
   await expect(panel).toContainText("COMP 211");
   await expect(panel).toContainText("Class Number");
+  const courseSources = panel.getByLabel("Course search results");
+  await courseSources.getByText("Identity and source aliases", { exact: true }).first().click();
+  await expect(courseSources.getByText(/TWENTYFIVE_LIVE/).first()).toBeVisible();
 
   // A hidden search filter must not poison the next task.
   await panel.getByLabel("Assistant search term").fill("invalid");
@@ -18,12 +21,16 @@ test("assistant searches course identity, reviews source evidence and summarizes
   await panel.getByRole("button", { name: "Review conflicts", exact: true }).click();
   await expect(panel.getByRole("heading", { name: /Conflict source review/ })).toBeVisible();
   await expect(panel.getByRole("alert")).toBeHidden();
+  const conflictSources = panel.getByLabel("Conflict source evidence");
+  await conflictSources.locator("details.conflict-row > summary").first().click();
+  await expect(conflictSources.getByText(/Source ID/).first()).toBeVisible();
+  await expect(conflictSources.getByText(/Overlapping dates/).first()).toBeVisible();
 
   await panel.getByLabel("Assistant task").selectOption("rooms");
   await panel.getByRole("button", { name: "Show room statistics" }).click();
   await expect(panel.getByRole("heading", { name: /Recorded room inventory/ })).toBeVisible();
   await expect(panel).toContainText("13 rooms");
-  await expect(panel).toContainText(/unrecorded/i);
+  await expect(panel.getByText(/features unrecorded/).first()).toBeVisible();
 });
 
 test("admin records persist, repeated history is corrected and course links survive reopening", async ({ page, request }) => {

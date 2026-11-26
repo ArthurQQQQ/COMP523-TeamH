@@ -56,14 +56,13 @@ export default function WorkspaceShell({ calendar, semester, courses, assistant,
     }}>Skip to workspace</a>
     <aside className="workspace-sidebar">
       <a className="workspace-brand" href="#schedule" onClick={(event) => follow(event, "#schedule")}><span className="brand-mark"><WorkspaceIcon kind="brand"/></span><span>ScheduleSync<span className="brand-subtitle">UNC Computer Science</span></span></a>
-      <p className="sidebar-group-label">Workspace</p>
       {navigation}
-      <div className="sidebar-note"><span className="sidebar-campus">UNC Chapel Hill</span><p>Brooks &amp; Sitterson</p><span>Computer Science · Room planning</span></div>
+      <div className="sidebar-note"><span className="sidebar-campus">UNC Chapel Hill</span><p>Brooks &amp; Sitterson</p></div>
     </aside>
     <div className="workspace-main">
       <header className="workspace-topbar"><a className="mobile-brand" href="#schedule" onClick={(event) => follow(event, "#schedule")}><span className="brand-mark"><WorkspaceIcon kind="brand"/></span><strong>ScheduleSync</strong></a><span className="topbar-context">Computer Science<span aria-hidden="true"> / </span><span>{selected.label}</span></span><div className="workspace-account">{account}</div></header>
       <div className="mobile-navigation">{navigation}</div>
-      <div className={`workspace-heading ${view === "assistant" ? "heading-assistant" : ""}`}><div><h1>{selected.description}</h1><p>{view === "calendar" ? `${roomCount} rooms across Brooks and Sitterson` : view === "semester" ? "Generate room proposals and compare different arrangements." : view === "courses" ? `${courseCount} course meetings in the loaded schedule` : "Find courses, understand conflicts, and plan rooms with evidence."}</p></div><span className={`data-mode ${demo ? "is-demo" : ""}`}><span aria-hidden="true"/>{demo ? "Demo data" : "Review source coverage"}</span></div>
+      <div className={`workspace-heading ${view === "assistant" ? "heading-assistant" : ""}`}><div><h1 aria-label={selected.description}>{view === "assistant" ? "Assistant" : selected.description}</h1>{view !== "assistant" && <p>{view === "calendar" ? `${roomCount} rooms across Brooks and Sitterson` : view === "semester" ? "Compare room proposals." : `${courseCount} course meetings`}</p>}</div><span className={`data-mode ${demo ? "is-demo" : ""}`}><span aria-hidden="true"/>{demo ? "Demo data" : "Review source coverage"}</span></div>
       <section aria-label="Data sources" className="source-strip"><span className="source-summary">Full-semester coverage unverified</span>{sources}</section>
       <div className={`workspace-body active-${view}`} id="task-content" tabIndex={-1}>
         <div className="task-surface">
@@ -73,7 +72,7 @@ export default function WorkspaceShell({ calendar, semester, courses, assistant,
         </div>
         <aside aria-label="Agent workspace" id="assistant" className="assistant-dock">{assistant}</aside>
       </div>
-      <footer className="workspace-footer"><span>ScheduleSync</span><span>Room proposals stay drafts until you review them.</span></footer>
+      <footer className="workspace-footer"><span>ScheduleSync</span><span>Drafts need your review.</span></footer>
     </div>
   </main>;
 }

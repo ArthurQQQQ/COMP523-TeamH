@@ -15,9 +15,9 @@ const MAX_MESSAGE_LENGTH = 4_000;
 const MAX_CHAT_TURNS = 6;
 const PREVIEW_MESSAGE = "Preview room assignments for the attached course CSV.";
 const chatPrompts = [
-  { kind: "search", label: "Find courses", description: "Meeting times, rooms and sources", message: "Find the meeting times, room and sources for COMP 211 in fall 2026." },
-  { kind: "conflicts", label: "Explain conflicts", description: "Compare sources and overlapping dates", message: "Explain the conflicts for COMP 110, including overlapping dates and both sources." },
-  { kind: "plan", label: "Assign rooms", description: "Use preferences and assignment history", message: "Assign rooms for this semester using instructor preferences and assignment history. Ask me to clarify the courses or term first if needed." },
+  { kind: "search", label: "Find courses", description: "Times & rooms", message: "Find the meeting times, room and sources for COMP 211 in fall 2026." },
+  { kind: "conflicts", label: "Explain conflicts", description: "Dates & sources", message: "Explain the conflicts for COMP 110, including overlapping dates and both sources." },
+  { kind: "plan", label: "Assign rooms", description: "Preferences & history", message: "Assign rooms for this semester using instructor preferences and assignment history. Ask me to clarify the courses or term first if needed." },
 ] as const;
 const focusStyle = "focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--accent)]";
 
@@ -55,18 +55,31 @@ function conversationText(result: PlanningAssistantResult): string {
 function AssistantAnswer({ result }: { result: PlanningAssistantResult }) {
   const preview = result.preview;
   const warnings = [...new Set([...result.warnings, ...(preview?.plan.warnings ?? [])])];
+  const issues = result.conflicts ? result.conflicts.counts.overlap + result.conflicts.counts.possibleDuplicate + result.conflicts.counts.sourceDisagreement : 0;
+  const hasStructuredResult = Boolean(preview || result.courses || result.conflicts || result.roomStats || result.terms || result.instructors);
+  const headline = result.clarification
+    ? result.clarification.reason === "term" ? "Choose a term" : result.clarification.reason === "instructor_selection" ? "Choose an instructor" : result.clarification.reason === "missing_schedule" ? "Course details needed" : "Confirm the courses"
+    : preview ? `${preview.plan.summary.proposed} ${preview.plan.summary.proposed === 1 ? "room" : "rooms"} proposed`
+      : issues ? `${issues} ${issues === 1 ? "issue" : "issues"} to review`
+        : result.courses ? `${result.courses.total}${result.courses.truncated ? "+" : ""} ${result.courses.total === 1 && !result.courses.truncated ? "course" : "courses"} found`
+          : result.conflicts ? "No flagged conflicts"
+            : result.roomStats ? `${result.roomStats.totalRooms} ${result.roomStats.totalRooms === 1 ? "room" : "rooms"} recorded`
+              : result.instructors ? `${result.instructors.instructors.length} ${result.instructors.instructors.length === 1 ? "instructor" : "instructors"} found`
+                : result.terms ? `${result.terms.terms.length} ${result.terms.terms.length === 1 ? "term" : "terms"} available`
+                  : "Assistant response";
+  const needsReview = Boolean(issues || preview?.plan.summary.unassigned || result.clarification);
   return <div className="assistant-answer space-y-5">
-    <div className="assistant-answer-heading"><h3 aria-label="Assistant response">Assistant response</h3><span className="assistant-draft-label">{preview ? "Review draft" : "Read-only result"}</span></div>
-    <p className="assistant-explanation whitespace-pre-wrap break-words">{result.explanation}</p>
+    <div className="assistant-answer-heading"><h3 aria-label="Assistant response" className="assistant-answer-title" data-tone={needsReview ? "warning" : "default"}>{headline}</h3><span className="assistant-draft-label result-status">{preview ? "Review draft" : "Read-only result"}</span></div>
+    {!hasStructuredResult && <p className="assistant-explanation whitespace-pre-wrap break-words">{result.explanation}</p>}
     {preview && <>
       <dl className="assistant-plan-summary">
-        {[{ label: "Requested", value: preview.plan.summary.requested }, { label: "Proposed", value: preview.plan.summary.proposed }, { label: "Needs a room", value: preview.plan.summary.unassigned }].map((item) => <div key={item.label}><dt>{item.label}</dt><dd>{item.value}</dd></div>)}
+        {[{ label: "Requested", value: preview.plan.summary.requested }, { label: "Proposed", value: preview.plan.summary.proposed }, { label: "Needs a room", value: preview.plan.summary.unassigned }].map((item) => <div key={item.label}><dt>{item.label}</dt><dd className={item.label === "Proposed" ? "result-accent" : undefined}>{item.value}</dd></div>)}
       </dl>
       {preview.plan.assignments.length > 0 && <section aria-label="Proposed rooms" className="assistant-proposals">
         <h4 className="font-semibold">Proposed rooms</h4>
         <ul className="assistant-assignments">
           {preview.plan.assignments.map((item) => <li key={item.request.id} className="assistant-assignment">
-            <div className="assistant-assignment-heading"><p className="min-w-0 break-words font-medium">{item.request.title}</p><span className="assistant-room-label">{item.room.name}</span></div>
+            <div className="assistant-assignment-heading"><p className="min-w-0 break-words font-medium">{item.request.title}</p><span className="assistant-room-label result-accent">{item.room.name}</span></div>
             <p className="assistant-assignment-meta">{item.request.enrollment} students · {item.request.days.join("/")} {formatTimeRange(item.request.startMinute, item.request.endMinute)}<br/>{item.request.startDate} to {item.request.endDate}</p>
             <details className="assistant-proposal-reasons"><summary className={focusStyle}>Why this room?</summary><ul className="mt-2 list-disc space-y-1 pl-4">{item.reasons.map((reason, index) => <li key={index}>{reason}</li>)}</ul><p className="mt-2 break-all text-xs text-[var(--secondary)]">Course record: {item.request.id}</p></details>
           </li>)}
@@ -74,15 +87,16 @@ function AssistantAnswer({ result }: { result: PlanningAssistantResult }) {
       </section>}
       {preview.plan.unassigned.length > 0 && <section aria-label="Unassigned courses" className="assistant-unassigned notice notice-warning"><h4 className="font-semibold">Needs a room ({preview.plan.summary.unassigned})</h4><ul className="mt-3 space-y-4 text-sm">{preview.plan.unassigned.map((item) => <li key={item.request.id}><p className="break-words font-medium">{item.request.title}</p><ul className="mt-1 list-disc space-y-1 pl-4">{item.reasons.map((reason, index) => <li key={index}>{reason}</li>)}</ul></li>)}</ul></section>}
       <div className="assistant-plan-actions"><button type="button" aria-label="Download CSV" onClick={() => downloadReview(preview, "csv")} className="ui-button">Download CSV</button><button type="button" aria-label="Download JSON" onClick={() => downloadReview(preview, "json")} className="ui-button">Download JSON</button></div>
-      <p className="assistant-draft-notice">No rooms have been reserved. Verify current availability and full-semester coverage before booking.</p>
-      <details className="assistant-evidence"><summary className={focusStyle}>Allocation policy and instructor outcomes</summary><div className="assistant-evidence-body"><PlanningInsights preview={preview}/></div></details>
+      <p className="assistant-draft-notice">Draft only. No rooms reserved. Verify availability and term coverage.</p>
+      <details className="assistant-evidence"><summary className={focusStyle}>Preferences and fairness</summary><div className="assistant-evidence-body"><PlanningInsights preview={preview}/></div></details>
     </>}
     {result.courses && (preview ? <details className="assistant-evidence"><summary className={focusStyle}>Selected courses and meetings ({result.courses.total})</summary><div className="assistant-evidence-body"><CourseResults result={result.courses}/></div></details> : <CourseResults result={result.courses}/>)}
-    {result.conflicts && <ConflictResults result={result.conflicts}/>}
+    {result.conflicts && (result.courses && !issues ? <details className="assistant-evidence"><summary className={focusStyle}>No flagged conflicts in stored records</summary><div className="assistant-evidence-body"><ConflictResults result={result.conflicts}/></div></details> : <ConflictResults result={result.conflicts}/>)}
     {result.roomStats && <RoomStats result={result.roomStats}/>}
     {result.terms && <details className="assistant-evidence"><summary className={focusStyle}>Available terms</summary><section aria-label="Available planning terms" className="assistant-evidence-body space-y-2 text-sm">{result.terms.terms.length ? <ul className="space-y-2">{result.terms.terms.map((item) => <li key={item.term} className="flex flex-wrap justify-between gap-2 border-b border-[var(--rule)] pb-2"><span>{item.term}</span><span className="text-[var(--secondary)]">{item.count} courses</span></li>)}</ul> : <p className="text-[var(--secondary)]">No courses have been imported. Ask an administrator to import an approved data source.</p>}</section></details>}
     {result.instructors && <details className="assistant-evidence"><summary className={focusStyle}>Instructor preferences and history</summary><section aria-label="Instructor preference evidence" className="assistant-evidence-body space-y-3 text-sm">{result.instructors.instructors.length ? result.instructors.instructors.map((instructor) => <article key={instructor.id} className="assistant-instructor-record space-y-2"><h5 className="font-semibold">{instructor.name}</h5><p className="text-sm leading-6 text-[var(--secondary)]">Preferred rooms: {instructor.preferredRoomNames?.join(", ") || (instructor.preferredRoomIds.length ? "Recorded; see the source details" : "Not recorded")}<br/>Preferred building: {instructor.preferredBuilding || "Not recorded"}<br/>Required features: {instructor.requiredFeatures.join(", ") || "Not recorded"}<br/>Historical preference misses: {instructor.historyMisses}</p><details className="text-xs leading-5 text-[var(--secondary)]"><summary className={focusStyle}>Record identifiers</summary><p className="mt-2 break-all">Instructor ID: {instructor.id}<br/>Preferred room IDs: {instructor.preferredRoomIds.join(", ") || "Not recorded"}</p></details></article>) : <p className="text-[var(--secondary)]">No matching instructor profiles. Search by name, or add explicit preferences under Courses.</p>}</section></details>}
-    {warnings.length > 0 && <aside aria-label="Review notes" className="assistant-review-notes notice notice-warning"><p className="font-medium">Review notes ({warnings.length})</p><ul className="mt-2 list-disc space-y-2 pl-4">{warnings.slice(0, 3).map((warning, index) => <li key={index}>{warning}</li>)}</ul>{warnings.length > 3 && <details className="mt-2"><summary className={focusStyle}>More review notes ({warnings.length - 3})</summary><ul className="mt-2 list-disc space-y-2 pl-4">{warnings.slice(3).map((warning, index) => <li key={index}>{warning}</li>)}</ul></details>}</aside>}
+    {warnings.length > 0 && <aside aria-label="Review notes" className="assistant-review-notes notice notice-warning"><details><summary className={`font-medium ${focusStyle}`}>Review notes ({warnings.length})</summary><ul className="mt-2 list-disc space-y-2 pl-4">{warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul></details></aside>}
+    {hasStructuredResult && <details className="assistant-evidence assistant-explanation-details"><summary className={focusStyle}>Full explanation</summary><p className="assistant-evidence-body assistant-explanation whitespace-pre-wrap break-words">{result.explanation}</p></details>}
     {preview && <details className="assistant-evidence"><summary className={focusStyle}>Data sources and coverage</summary><div className="assistant-evidence-body text-sm leading-6 text-[var(--secondary)]"><p>Google Calendar: {preview.sources.googleCalendarMode}<br/>25Live: {preview.sources.twentyFiveLiveMode === "file" ? "ITS export snapshot" : preview.sources.twentyFiveLiveMode}<br/>Generated {new Date(preview.generatedAt).toLocaleString()}</p><p className="mt-2">Configured sources and recorded syncs do not prove complete coverage.</p><ul className="mt-2 space-y-2">{preview.coverage.map((item, index) => <li key={index} className="break-words">{item.roomName} · {item.from} to {item.to}: coverage unknown. {item.reason}<span className="mt-1 block break-all text-xs">{item.requestId}</span></li>)}</ul></div></details>}
     {result.activity.length > 0 && <details className="assistant-evidence"><summary className={focusStyle}>Tool activity ({result.activity.length})</summary><ul className="assistant-evidence-body space-y-2 text-xs text-[var(--secondary)]">{result.activity.map((item, index) => <li key={index} className="break-words">{item.tool === "preview_semester_plan" || item.tool === "preview_stored_courses" ? "Generate a room draft" : item.tool === "list_rooms" ? "Read room inventory" : item.tool === "search_courses" ? "Search courses" : item.tool === "list_terms" ? "Read available terms" : item.tool === "review_conflicts" ? "Review conflict sources" : item.tool === "search_instructors" ? "Read instructor profiles" : item.tool} · {item.status === "complete" ? "Completed" : "Failed"}</li>)}</ul></details>}
   </div>;
@@ -110,6 +124,7 @@ export default function AgentAssistant({ canEdit }: { canEdit: boolean }) {
   const messageField = useRef<HTMLTextAreaElement | null>(null);
   const csvField = useRef<HTMLTextAreaElement | null>(null);
   const csvDisclosure = useRef<HTMLDetailsElement | null>(null);
+  const conversationLog = useRef<HTMLDivElement | null>(null);
   const usesCsv = action === "plan";
   const requiresMessage = action === "search" || action === "chat";
   const messageLimit = action === "search" ? 200 : MAX_MESSAGE_LENGTH;
@@ -135,6 +150,12 @@ export default function AgentAssistant({ canEdit }: { canEdit: boolean }) {
   }, [canEdit, connectionRevision]);
 
   useEffect(() => () => { revision.current += 1; controller.current?.abort(); }, [canEdit]);
+
+  useEffect(() => {
+    const log = conversationLog.current;
+    const latest = log?.querySelector<HTMLElement>(".assistant-turn:last-child");
+    if (log && latest) log.scrollTop += latest.getBoundingClientRect().top - log.getBoundingClientRect().top - 4;
+  }, [turns]);
 
   const invalidate = () => {
     revision.current += 1;
@@ -215,19 +236,19 @@ export default function AgentAssistant({ canEdit }: { canEdit: boolean }) {
 
   return <section aria-labelledby="agent-assistant-heading" className="assistant-panel view-panel min-w-0">
     <header className="assistant-header">
-      <div className="assistant-title"><span className="assistant-title-icon"><AssistantIcon/></span><h2 id="agent-assistant-heading">Assistant</h2></div>
+      <div className="assistant-title"><span className="assistant-title-icon"><AssistantIcon/></span><h2 id="agent-assistant-heading">Agent</h2></div>
       <div className="assistant-toolbar"><span className="assistant-connection-label" data-state={connectionError ? "error" : connection?.mode ?? "pending"}>{modeLabel}</span>{canEdit && <button type="button" onClick={resetConversation} disabled={!turns.length && !pendingMessage} className="ui-button ui-button-subtle assistant-new-conversation">New conversation</button>}</div>
     </header>
     {!canEdit ? <p className="assistant-access-message">Sign in with an authorized administrator account to use the scheduling assistant.</p> : <div className="assistant-body">
-      <div aria-live="polite" className="assistant-status">
+      {(!connection || connection.mode === "tools") && <div aria-live="polite" className="assistant-status">
         {connectionError ? <div className="notice notice-warning"><p>{connectionError}</p><button type="button" aria-label="Retry connection status" onClick={() => { setConnectionError(null); setConnectionRevision((n) => n + 1); }} className={`mt-2 rounded font-medium underline underline-offset-4 ${focusStyle}`}>Retry connection</button></div>
-          : connection ? <><p>{connection.mode === "tools" ? "AI is not configured. Open More tools to search courses or create room drafts." : confirmedModel ? "The model has responded. Results use the imported course records." : "Ask a question to explore the imported course records."}</p>{connection.model && <span className="assistant-model">{connection.model}</span>}{connection.mode === "tools" && <button type="button" onClick={() => setConnectionRevision((n) => n + 1)} className={`rounded underline underline-offset-4 ${focusStyle}`}>Check AI connection</button>}</>
+          : connection ? <><p>AI is not configured. Use More tools.</p><button type="button" onClick={() => setConnectionRevision((n) => n + 1)} className={`rounded underline underline-offset-4 ${focusStyle}`}>Check connection</button></>
             : <p>Checking available scheduling services…</p>}
-      </div>
+      </div>}
       {action === "chat" && <>
         {contextTrimmed && <p role="status" className="notice notice-warning">Earlier messages were omitted from this request. Please restate any important constraints.</p>}
-        {!turns.length && !pendingMessage && <div className="assistant-empty"><span className="assistant-empty-icon" aria-hidden="true"><AssistantIcon/></span><h3>What would you like to plan?</h3><p>Find courses, explain conflicts or assign rooms by instructor preference.<br/>Use stored courses directly. No CSV needed.</p><div className="assistant-prompts">{chatPrompts.map((prompt) => <button key={prompt.label} type="button" aria-label={prompt.label} onClick={() => { updateMessage(prompt.message); messageField.current?.focus(); }} className="assistant-prompt"><PromptIcon kind={prompt.kind}/><strong>{prompt.label}</strong><span>{prompt.description}</span></button>)}</div></div>}
-        <div role="log" aria-label="Agent conversation" aria-live="polite" aria-relevant="additions" className="assistant-conversation">
+        {!turns.length && !pendingMessage && <div className="assistant-empty"><h3>What’s next?</h3><p>Ask about courses, conflicts, or rooms.</p></div>}
+        <div ref={conversationLog} role="log" aria-label="Agent conversation" aria-live="polite" aria-relevant="additions" tabIndex={turns.length || pendingMessage ? 0 : undefined} className="assistant-conversation">
           {turns.map((turn, index) => <article key={turn.id} aria-label={`Turn ${index + 1}`} className="assistant-turn">
             <div className="assistant-user-message"><span>You</span><p className="whitespace-pre-wrap break-words">{turn.request}</p></div>
             {index === turns.length - 1 ? <AssistantAnswer result={turn.result}/> : <details className="assistant-previous-answer"><summary className={`break-words ${focusStyle}`}>{turn.result.explanation.slice(0, 160)}{turn.result.explanation.length > 160 ? "…" : ""}</summary><AssistantAnswer result={turn.result}/></details>}
@@ -243,15 +264,17 @@ export default function AgentAssistant({ canEdit }: { canEdit: boolean }) {
         {action === "plan" && <label className="block text-sm font-medium">Allocation policy<select aria-label="Assistant allocation policy" name="allocationPolicy" value={policy} onChange={(event) => { invalidate(); setPolicy(event.target.value as typeof policy); }} className="ui-field mt-2"><option value="balanced">Balanced preferences</option><option value="continuity">Preserve room continuity</option></select></label>}
         {action === "search" && <label className="block text-sm font-medium">Term (optional)<input aria-label="Assistant search term" name="searchTerm" autoComplete="off" value={term} pattern="[0-9]{4}(SP|SU|FA)" placeholder="For example, 2026FA" onChange={(event) => { invalidate(); setTerm(event.target.value); }} className="ui-field mt-2"/></label>}
         <div className="assistant-composer-row">
-          {action !== "rooms" && action !== "conflicts" && <div className="assistant-message-field"><label htmlFor="agent-message" className="assistant-composer-label">{action === "chat" && turns.length ? "Continue the conversation" : "Your request"}</label><textarea ref={messageField} aria-label="Your request" id="agent-message" name="request" autoComplete="off" value={message} rows={action === "chat" ? 2 : 3} maxLength={messageLimit} onChange={(event) => updateMessage(event.target.value)} placeholder={action === "chat" ? "Ask about COMP 211, or describe your room request…" : action === "search" ? "Course code, Class Number or topic" : "Add a note (optional)"} aria-describedby={`agent-input-help${error ? " agent-request-error" : ""}`} className="ui-field"/></div>}
+          {action !== "rooms" && action !== "conflicts" && <div className="assistant-message-field"><label htmlFor="agent-message" className={`assistant-composer-label ${action === "chat" ? "sr-only" : ""}`}>{action === "chat" && turns.length ? "Continue the conversation" : "Your request"}</label><textarea ref={messageField} aria-label="Your request" id="agent-message" name="request" autoComplete="off" value={message} rows={action === "chat" ? 2 : 3} maxLength={messageLimit} onChange={(event) => updateMessage(event.target.value)} placeholder={action === "chat" ? turns.length ? "Ask a follow-up…" : "Find COMP 211 in fall 2026…" : action === "search" ? "Course code, Class Number or topic" : "Add a note (optional)"} aria-describedby={`agent-input-help${error ? " agent-request-error" : ""}`} className="ui-field"/></div>}
           <button type="submit" aria-label={loading ? "Analyzing…" : action === "chat" ? "Send" : action === "plan" ? "Generate room proposals" : action === "search" ? "Search courses" : action === "conflicts" ? "Review conflicts" : "Show room statistics"} disabled={loading || !connection || (action === "chat" && connection.mode !== "model") || (action === "plan" && !csv.trim()) || (requiresMessage && !message.trim())} className="ui-button ui-button-primary assistant-send">{loading ? "Analyzing…" : action === "chat" ? <>Send<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 13V3m-4 4 4-4 4 4" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg></> : action === "plan" ? "Generate room proposals" : action === "search" ? "Search courses" : action === "conflicts" ? "Review conflicts" : "Show room statistics"}</button>
         </div>
         {action === "plan" && <details ref={csvDisclosure} className="assistant-csv"><summary className={focusStyle}>Attach course CSV <span>({csv.trim() ? "attached" : "required for batch planning"})</span></summary><div className="assistant-csv-body"><label htmlFor="agent-csv" className="block text-sm font-medium">Course requests CSV</label><p id="agent-csv-help" className="text-xs leading-5 text-[var(--secondary)]">Required: id, title, enrollment, days, start, end, startDate and endDate. Optional term, classNumber, instructorId, preferredBuilding, preferredRoomIds, requiredFeatures and excludedDates use the records under Courses. Separate multiple room IDs, features or excluded dates with |. Maximum 100 KB.</p><textarea ref={csvField} id="agent-csv" name="courseCsv" autoComplete="off" value={csv} onChange={(event) => { invalidate(); setCsv(event.target.value); }} aria-describedby="agent-csv-help" rows={6} spellCheck={false} placeholder="id,title,enrollment,days,start,end,startDate,endDate…" className="ui-field font-mono text-xs"/>{csv && <button type="button" aria-label="Remove attached CSV" onClick={() => { invalidate(); setCsv(""); }} className={`rounded text-xs text-[var(--secondary)] underline underline-offset-4 ${focusStyle}`}>Remove CSV</button>}</div></details>}
-        <p id="agent-input-help" className="assistant-composer-help">{action === "chat" ? connection?.mode === "model" ? "Keeps the latest 6 turns. The assistant asks when details are unclear." : "AI is not configured. More tools can still search and plan rooms." : action === "plan" && !csv.trim() ? "Attach a course CSV to continue." : "Read-only results and drafts. Editing the request clears the previous result."}</p>
+        <p id="agent-input-help" className={action === "chat" ? "sr-only" : "assistant-composer-help"}>{action === "chat" ? connection?.mode === "model" ? "Uses stored courses. Keeps the latest 6 turns. Room proposals need review." : "AI is not configured. More tools can still search and plan rooms." : action === "plan" && !csv.trim() ? "Attach a course CSV to continue." : "Read-only results. Editing clears the previous result."}</p>
       </form>
+      {action === "chat" && !turns.length && !pendingMessage && <div className="assistant-prompts">{chatPrompts.map((prompt) => <button key={prompt.label} type="button" aria-label={prompt.label} data-kind={prompt.kind} onClick={() => { updateMessage(prompt.message); messageField.current?.focus(); }} className="assistant-prompt"><span className="prompt-icon"><PromptIcon kind={prompt.kind}/></span><strong>{prompt.label}</strong><span>{prompt.description}</span></button>)}</div>}
       <details open={toolsOpen} onToggle={(event) => setToolsOpen(event.currentTarget.open)} className="assistant-tools">
-        <summary className={focusStyle}><span>More tools</span><span>Manual queries and batch imports</span></summary>
+        <summary className={focusStyle}><span>More tools</span></summary>
         <div className="assistant-tools-body"><label className="block text-sm font-medium">Task<select aria-label="Assistant task" name="assistantTask" value={action} onChange={(event) => chooseTask(event.target.value as Task)} className="ui-field mt-2"><option value="chat">Chat</option><option value="search">Search courses</option><option value="conflicts">Review conflict sources</option><option value="rooms">Room statistics</option><option value="plan">Plan courses from CSV</option></select></label><button type="button" aria-label="Add course requests" onClick={attachCourses} className="ui-button ui-button-subtle">Import new courses from CSV</button></div>
+        <details className="assistant-connection-details"><summary>Connection &amp; data</summary><p>{connection?.model ?? "No AI model configured"}. Uses imported course records. Current availability and term coverage need verification.</p><p>Keeps the latest 6 turns. New conversation clears this context.</p></details>
       </details>
     </div>}
   </section>;

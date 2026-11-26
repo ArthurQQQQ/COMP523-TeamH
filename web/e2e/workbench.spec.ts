@@ -116,7 +116,7 @@ test("assistant runs the real read-only preview tool without a model", async ({ 
   await panel.getByRole("button", { name: "Generate room proposals", exact: true }).click();
   const displayed = await (await agentResponse).json();
   await expect(panel.getByRole("heading", { name: "Assistant response" })).toBeVisible();
-  await expect(panel.getByText("No rooms have been reserved. Verify current availability and full-semester coverage before booking.", { exact: true })).toBeVisible();
+  await expect(panel.getByText("Draft only. No rooms reserved. Verify availability and term coverage.", { exact: true })).toBeVisible();
   await expect(panel.getByText("Fictional spring seminar", { exact: true })).toBeVisible();
   await expect(panel.getByLabel("Unassigned courses").getByText("Fictional large lecture", { exact: true })).toBeVisible();
   await expect(panel.getByRole("button", { name: "Download JSON" })).toBeVisible({ timeout: 2000 });
@@ -128,6 +128,8 @@ test("assistant runs the real read-only preview tool without a model", async ({ 
   expect(exported.plan.summary).toEqual({ requested: 2, proposed: 1, unassigned: 1 });
   expect(exported.plan.assignments[0].request.id).toBe("REVIEW-1");
   expect(exported.plan.unassigned[0].request.id).toBe("REVIEW-2");
+  await panel.getByText("Preferences and fairness", { exact: true }).click();
+  await expect(panel.getByLabel("Allocation policy and instructor outcomes", { exact: true })).toBeVisible();
   await panel.getByLabel("Your request").fill("A different request");
   await expect(panel.getByRole("heading", { name: "Assistant response" })).toBeHidden();
 });
