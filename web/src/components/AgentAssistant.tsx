@@ -55,11 +55,15 @@ function isAvailabilityMessage(message: string, turns: ChatTurn[]): boolean {
   return groundRoomSchedule({ message, history: turns.map(turn => ({ role: "user" as const, content: turn.request })) }).recognized;
 }
 
+function hasStructuredEvidence(result: PlanningAssistantResult): boolean {
+  return Boolean(result.preview || result.courses || result.conflicts || result.roomStats || result.terms || result.instructors || result.teachingHistory || result.historicalEvidence || result.availability);
+}
+
 export function AssistantAnswer({ result }: { result: PlanningAssistantResult }) {
   const preview = result.preview;
   const warnings = [...new Set([...result.warnings, ...(preview?.plan.warnings ?? [])])];
   const issues = result.conflicts ? result.conflicts.counts.overlap + result.conflicts.counts.possibleDuplicate + result.conflicts.counts.sourceDisagreement : 0;
-  const hasStructuredResult = Boolean(preview || result.courses || result.conflicts || result.roomStats || result.terms || result.instructors || result.teachingHistory || result.historicalEvidence || result.availability);
+  const hasStructuredResult = hasStructuredEvidence(result);
   const headline = result.clarification
     ? result.clarification.reason === "term" ? "Choose a term" : result.clarification.reason === "instructor_selection" ? "Choose an instructor" : result.clarification.reason === "room_schedule" ? "Room and time needed" : result.clarification.reason === "missing_schedule" ? "Course details needed" : "Confirm the courses"
     : result.availability ? "Room availability"
@@ -260,7 +264,7 @@ export default function AgentAssistant({ canEdit }: { canEdit: boolean }) {
           {turns.map((turn, index) => <article key={turn.id} aria-label={`Turn ${index + 1}`} className="assistant-turn">
             <div className="assistant-user-message"><span>You</span><p className="whitespace-pre-wrap break-words">{turn.request}</p></div>
             {index === turns.length - 1 ? <AssistantAnswer result={turn.result}/> : <details className="assistant-previous-answer"><summary className={`break-words ${focusStyle}`}>{turn.result.explanation.slice(0, 160)}{turn.result.explanation.length > 160 ? "…" : ""}</summary><AssistantAnswer result={turn.result}/></details>}
-            {index === turns.length - 1 && turn.result.clarification && <div className="assistant-clarification"><p>{turn.result.clarification.question}</p><div className="flex flex-wrap gap-2">{turn.result.clarification.choices?.map((choice) => <button key={choice.value} type="button" disabled={loading || connection?.mode !== "model"} onClick={() => void send(choice.value)} className="ui-button max-w-full whitespace-normal break-words text-left">{choice.label}</button>)}</div></div>}
+            {index === turns.length - 1 && turn.result.clarification && (hasStructuredEvidence(turn.result) || turn.result.explanation.trim() !== turn.result.clarification.question.trim() || !!turn.result.clarification.choices?.length) && <div className="assistant-clarification">{(hasStructuredEvidence(turn.result) || turn.result.explanation.trim() !== turn.result.clarification.question.trim()) && <p>{turn.result.clarification.question}</p>}<div className="flex flex-wrap gap-2">{turn.result.clarification.choices?.map((choice) => <button key={choice.value} type="button" disabled={loading || connection?.mode !== "model"} onClick={() => void send(choice.value)} className="ui-button max-w-full whitespace-normal break-words text-left">{choice.label}</button>)}</div></div>}
           </article>)}
           {pendingMessage && <div className="assistant-user-message"><span>You</span><p className="whitespace-pre-wrap break-words">{pendingMessage}</p></div>}
         </div>

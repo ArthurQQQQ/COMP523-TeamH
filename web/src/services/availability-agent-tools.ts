@@ -75,7 +75,7 @@ const ROOM_LABEL_BEFORE = /(?:教室|房间|房間|场地|場地|\b(?:room|class
 const ROOM_LABEL_AFTER = /^\s*(?:号|號)?(?:教室|房间|房間|场地|場地)/u;
 const AVAILABILITY_WITHOUT_ROOM = /^\s*(?:please\s+)?(?:(?:check|show|verify)\s+(?:the\s+)?)?availability\b(?=\s*(?:on\b|at\b|today\b|tomorrow\b|[\d?.!,:;]|$))/iu;
 const CANCEL_CHECK = /^\s*(?:(?:actually|no|sorry)[\s,]+)?(?:please\s+)?(?:cancel(?:\s+(?:it|(?:that|the|this)(?:\s+(?:availability(?:\s+check)?|check|lookup|query|request))?))?|never mind|stop checking|算了|不用查了|别查了|取消(?:这次|此次|刚才的)?(?:查询|检查)?)[\s.!?。！？]*$/iu;
-const CORRECTION = /改(?:成|到|为|一下)|更(?:改|正)|换(?:成|到|个)|同(?:一|个)|[呢]\s*[?？]?$|^(?:那|如果)|\b(?:instead|actually|correction|change(?: it)? to|same (?:room|date|time)|what about|how about)\b/iu;
+const CORRECTION = /改(?:成|到|为|一下|查)|更(?:改|正)|换(?:成|到|个)|同(?:一|个)|[呢]\s*[?？]?$|^(?:那|如果)|\b(?:instead|actually|correction|change(?: it)? to|same (?:room|date|time)|what about|how about)\b/iu;
 const LIVE_WORDS = /实时|實時|即時|即时|目前|当前|當前|现在|現在|\b(?:live|real[\s-]?time|right now|as\s+of\s+now|currently|(?:current|up-to-date)\s+(?:status|availability|25\s*live))\b/iu;
 type SourceChoice = "live" | "snapshot" | "conflicting";
 const EN_SOURCE_NEGATION = String.raw`\b(?:do not|don['’]t|not|never|without|no need (?:to|for)|no|skip|avoid|instead of|rather than)\s+(?:(?:directly\s+)?(?:use|using|check|checking|consult(?:ing)?|query(?:ing)?|rely(?:ing)? on)\s+)?(?:(?:a|the|any)\s+)?`;

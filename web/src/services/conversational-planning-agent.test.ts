@@ -569,6 +569,38 @@ describe("25Live room availability in the conversational Agent", () => {
 });
 
 describe("availability intent and follow-up safety", () => {
+  const clarifiedRoomHistory = [
+    { role: "user" as const, content: "查一下 SN011 教室是否空闲" },
+    { role: "assistant" as const, content: "请确认一个房间、一个日期，以及明确的起止时间（纽约时间）。" },
+    { role: "user" as const, content: "SN011，2026-11-30，09:00–10:00" },
+    { role: "assistant" as const, content: "A source-scoped room availability check was completed. Read the source again for any new request." },
+  ];
+
+  it.each(["model", "tools"] as const)("inherits the clarified room and date for 改查06:00–07:00 (%s)", async (transport) => {
+    const query = { room: "SN011", date: "2026-11-30", startMinute: 360, endMinute: 420, requireLive: false };
+    const queryRoomAvailability = vi.fn(async () => busyRoomEvidence(query));
+    const m = model(response(tool("query_room_availability", query)), stop());
+    const result = await runPlanningAssistant({
+      action: "chat", message: "改查06:00–07:00", history: clarifiedRoomHistory,
+    }, { ...dependencies(), queryRoomAvailability, ...(transport === "model" ? { model: m } : {}) });
+    expect(result.availability?.query).toEqual(query);
+    expect(result.clarification).toBeUndefined();
+    expect(result.mode).toBe(transport);
+    expect(queryRoomAvailability).toHaveBeenCalledExactlyOnceWith(query);
+  });
+
+  it.each(["取消查询", "Find COMP 110 courses."])("does not inherit stale room fields for 改查 after %s", async (interruption) => {
+    const queryRoomAvailability = vi.fn();
+    const m = model(stop());
+    const result = await runPlanningAssistant({
+      action: "chat", message: "改查06:00–07:00",
+      history: [...clarifiedRoomHistory, { role: "user", content: interruption }],
+    }, { ...dependencies(), queryRoomAvailability, model: m });
+    expect(result.availability).toBeUndefined();
+    expect(queryRoomAvailability).not.toHaveBeenCalled();
+    expect(m.complete.mock.calls[0][1].map((item) => item.function.name)).not.toContain("query_room_availability");
+  });
+
   it.each(["COMP 110", "COMP110"])("keeps a course conflict request for %s on the existing course evidence path", async (code) => {
     const d = dependencies();
     const queryRoomAvailability = vi.fn(async () => busyRoomEvidence());
