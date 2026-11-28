@@ -23,7 +23,7 @@ test('the same slot cannot be booked twice', async ({ page, request }) => {
   }[test.info().project.name]!;
   const title = `COMP523 E2E booking ${test.info().project.name} ${randomUUID()}`;
   let createdId: string | null = null;
-  await page.goto('/');
+  await page.goto('/#schedule');
 
   try {
     const reserve = await fillBooking(page, date, title);

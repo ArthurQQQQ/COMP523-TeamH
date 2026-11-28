@@ -128,6 +128,7 @@ test("new tools and records fit a narrow mobile viewport", async ({ page }) => {
   expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({ path: "test-results/agent-rooms-mobile.png", fullPage: true });
+  await page.getByRole("navigation", { name: "Workspace navigation", exact: true }).getByText("More", { exact: true }).click();
   await page.getByRole("link", { name: "Courses", exact: true }).click();
   await page.getByText("Instructor preferences, room records and history", { exact: true }).click();
   await expect(page.getByRole("button", { name: "Save instructor", exact: true })).toBeVisible();

@@ -6,7 +6,6 @@ test.use({ video: { mode: "on", size: { width: 1280, height: 720 } } });
 
 async function openHistory(page: Page) {
   await page.goto("/#courses");
-  await page.getByRole("link", { name: "Courses", exact: true }).click();
   await page.locator("summary").filter({ hasText: /^Teaching history/ }).click();
   await expect(page.getByLabel("Historical source search results")).toContainText("336 stored records");
 }

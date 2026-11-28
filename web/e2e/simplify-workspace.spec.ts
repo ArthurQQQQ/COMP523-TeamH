@@ -1,0 +1,85 @@
+import { test, expect, type Page } from '@playwright/test';
+
+// Fictional HTTP evidence exercises presentation, never a live-source certification.
+async function controlledAssistant(page: Page, model = true) {
+  await page.route('**/api/planning/assistant', route => route.fulfill({ json: route.request().method() === 'GET'
+    ? { mode: model ? 'model' : 'tools', model: model ? 'test/controlled-transport-not-live' : null }
+    : { status: 'DRAFT', mode: 'tools', preview: null, warnings: ['Fictional capacity review note'],
+      explanation: 'FB009 has a recorded conflict.\n\nFull fictional evidence explanation.',
+      activity: [{ tool: 'query_room_availability', status: 'complete' }], availability: {
+        query: { room: 'FB009', date: '2031-04-08', startMinute: 780, endMinute: 840, requireLive: false },
+        generatedAt: '2031-04-07T15:00:00Z', status: 'busy', requiresLiveRecheck: true,
+        source: { kind: 'snapshot', name: 'Fictional observation', method: 'browser_observation', capturedAt: '2031-04-07T14:00:00Z', sha256: 'a'.repeat(64), url: null },
+        room: { name: 'FB009', sourceName: 'Fictional FB009', sourceSpaceId: 'example42', sourceCapacity: 80, configuredCapacity: 60 },
+        coverage: { status: 'unknown', from: '2031-04-08', to: '2031-04-08', startMinute: 0, endMinute: 1440, requestedIncluded: true, reason: 'partial_snapshot' },
+        conflicts: [{ id: 'example-conflict', date: '2031-04-08', startMinute: 795, endMinute: 825, eventStartMinute: 795, eventEndMinute: 825, label: 'Fictional review meeting', visibility: 'visible', status: 'Confirmed', reference: null }],
+        omittedConflicts: 0, reason: 'snapshot_overlap', warnings: [],
+      } } }));
+}
+
+test('the primary home presents three jobs and keeps data under More', async ({ page }) => {
+  await controlledAssistant(page);
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Scheduling assistant', level: 1 })).toHaveText('How can I help?');
+  const panel = page.getByLabel('Agent workspace', { exact: true });
+  await expect(panel.locator('.assistant-prompts > button')).toHaveCount(3);
+  await expect(panel.getByRole('button', { name: 'New conversation', exact: true })).toBeHidden();
+  for (const name of ['Find a room', 'Explain a conflict', 'Plan rooms']) await expect(panel.getByRole('button', { name, exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Courses', exact: true })).toBeHidden();
+  await page.getByRole('navigation', { name: 'Workspace navigation', exact: true }).getByText('More', { exact: true }).click();
+  await page.getByRole('link', { name: 'Courses', exact: true }).click();
+  await expect(page).toHaveURL(/#courses$/);
+  await page.getByRole('link', { name: 'Assistant', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Scheduling assistant', level: 1 })).toBeVisible();
+});
+
+test('one Details disclosure preserves provenance without repeating it in the answer', async ({ page }) => {
+  await controlledAssistant(page);
+  await page.goto('/#assistant');
+  const panel = page.getByLabel('Agent workspace', { exact: true });
+  await expect(panel).toContainText('AI configured');
+  await panel.getByLabel('Your request', { exact: true }).fill('Check FB009 on 2031-04-08, 13:00–14:00.');
+  await panel.getByRole('button', { name: 'Send', exact: true }).click();
+  const card = panel.getByRole('region', { name: 'Room availability evidence', exact: true });
+  await expect(card).toContainText('Busy in snapshot');
+  await expect(card).toContainText('Fictional review meeting');
+  await expect(card).toContainText(/live recheck required/i);
+  await expect(card.locator('time[datetime="2031-04-07T14:00:00Z"]')).toBeHidden();
+  await expect(panel.getByText('Fictional capacity review note', { exact: true })).toBeHidden();
+  await expect(panel.locator('.assistant-answer details')).toHaveCount(1);
+  await card.getByText('Details', { exact: true }).click();
+  await expect(card.locator('time[datetime="2031-04-07T14:00:00Z"]')).toBeVisible();
+  await expect(card).toContainText('Capacity');
+  await expect(card).toContainText('80');
+  await expect(panel.getByText('Fictional capacity review note', { exact: true })).toBeVisible();
+  await expect(card).toContainText('Check room availability');
+  await expect(card).toContainText('Full fictional evidence explanation');
+});
+
+test('mobile primary actions and More stay reachable without horizontal scrolling', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await controlledAssistant(page, false);
+  await page.goto('/');
+  const panel = page.getByLabel('Agent workspace', { exact: true });
+  await expect(panel.getByRole('button', { name: 'Find a room', exact: true })).toBeVisible();
+  await panel.getByRole('button', { name: 'Find a room', exact: true }).click();
+  await expect(panel.getByRole('button', { name: 'Send', exact: true })).toBeEnabled();
+  const more = page.getByRole('navigation', { name: 'Workspace navigation', exact: true }).getByText('More', { exact: true });
+  await expect(more).toBeInViewport();
+  await more.click();
+  const data = page.getByRole('link', { name: 'Courses', exact: true });
+  await expect(data).toBeInViewport();
+  await data.click();
+  await expect(page).toHaveURL(/#courses$/);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);
+});
+
+
+test('tablet width exposes one navigation and keeps the composer within the viewport', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 900 });
+  await controlledAssistant(page);
+  await page.goto('/');
+  await expect(page.getByRole('navigation', { name: 'Workspace navigation', exact: true })).toHaveCount(1);
+  await expect(page.getByLabel('Your request', { exact: true })).toBeInViewport();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);
+});

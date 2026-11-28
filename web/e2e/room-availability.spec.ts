@@ -48,10 +48,11 @@ test('availability shows the source interval and its snapshot limitations', asyn
   await expect(card).toContainText('16:20');
   await expect(card).toContainText('2040-02-06');
   await expect(card).toContainText('Snapshot');
+  await expect(card).toContainText(/coverage.*unverified|unverified.*coverage/i);
+  await card.getByText('Details', { exact: true }).click();
   await expect(card).toContainText('84');
   await expect(card).toContainText('60');
   await expect(card.locator('time[datetime="2040-02-04T06:45:00.000Z"]')).toHaveCount(1);
-  await expect(card).toContainText(/coverage.*unverified|unverified.*coverage/i);
   expect(requests[0]).toMatchObject({ action: 'chat' });
   expect(requests[0]).not.toHaveProperty('csv');
 });
@@ -71,9 +72,9 @@ test('an unavailable live source remains unknown', async ({ page }) => {
   await expect(panel).toContainText('没有足够证据');
   const card = panel.getByRole('region', { name: 'Room availability evidence', exact: true });
   await expect(card).toContainText('Source unavailable');
+  await card.getByText('Details', { exact: true }).click();
   await expect(card).toContainText('Captured not available');
   await expect(card.locator('time[datetime*="T"]')).toHaveCount(0);
-  await card.getByText('Source details', { exact: true }).click();
   await expect(card).toContainText('Source unavailable for this request');
   await expect(card).not.toContainText('Fictional portal observation');
 });
@@ -129,7 +130,7 @@ test('availability evidence remains readable on a narrow screen', async ({ page 
 test('the availability entry point requests room/date/time rather than a term', async ({ page }) => {
   const clarification = { status: 'DRAFT', mode: 'tools', preview: null, warnings: [], explanation: '请提供教室、日期以及开始和结束时间。', clarification: { reason: 'room_schedule', question: '请提供教室、日期以及开始和结束时间。', choices: [] }, activity: [] };
   const { panel } = await openFixture(page, [clarification], false);
-  await panel.getByRole('button', { name: 'Check availability', exact: true }).click();
+  await panel.getByRole('button', { name: 'Find a room', exact: true }).click();
   await panel.getByRole('button', { name: 'Send', exact: true }).click();
   await expect(panel).toContainText('请提供教室、日期');
   await expect(panel).not.toContainText('Choose a term');

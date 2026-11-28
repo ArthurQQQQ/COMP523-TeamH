@@ -15,3 +15,5 @@ Latest presentation: [short interface and feature guide](INTERFACE_GUIDE.md), wi
 
 - [25Live availability Agent setup and school authorization](25LIVE_AVAILABILITY.md)
 - [November 28 availability verification](VERIFICATION-2026-11-28-AVAILABILITY.md)
+
+- [Stitch interface simplification and verification](STITCH_SIMPLIFICATION_2026-11-28.md)

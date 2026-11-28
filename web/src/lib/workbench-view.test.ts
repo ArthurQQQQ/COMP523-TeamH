@@ -3,7 +3,7 @@ import { shouldHandleWorkspaceClick, workbenchView } from "./workbench-view";
 
 describe("workspace deep links", () => {
   it.each([
-    ["", "calendar"], ["#workspace", "calendar"], ["#schedule", "calendar"],
+    ["", "assistant"], ["#workspace", "calendar"], ["#schedule", "calendar"],
     ["#semester-planning", "semester"], ["#courses", "courses"], ["#assistant", "assistant"],
     ["#unrecognized", "calendar"],
   ])("maps %s to the task surface %s", (hash, expected) => {
