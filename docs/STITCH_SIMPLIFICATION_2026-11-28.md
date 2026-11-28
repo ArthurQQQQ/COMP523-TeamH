@@ -6,7 +6,7 @@ The three visible starting actions are **Find a room**, **Explain a conflict**, 
 
 The main page has one title, one sentence and one composer. Repeated Agent/Assistant/intro headings, prompt descriptions, persistent sidebar and footer copy were removed. Supporting source information, warnings, activity and explanations are reached through Details. A room answer still visibly qualifies snapshot coverage and the need for a live recheck; private blocks stay neutral. Assignment proposals retain unresolved courses and their visible draft/not-booked notice. Existing exports remain available in Details.
 
-The previous SF/system font and accessible semantic light/dark colors are retained. The implementation follows Stitch's compact navigation and content hierarchy while retaining the existing real handlers, authorization and data boundaries. It adds no backend, credentials, dependencies or migrations. The prior real 25Live snapshot and institutional API authorization not yet granted are unchanged.
+The previous SF/system font and accessible semantic light/dark colors are retained. The implementation follows Stitch's compact navigation and content hierarchy while retaining the existing real handlers, authorization and data boundaries. The development-only Next indicator is disabled so it cannot cover mobile navigation in the local demo. It adds no backend, credentials, dependencies or migrations. The prior real 25Live snapshot and institutional API authorization not yet granted are unchanged.
 
 ## Verification
 

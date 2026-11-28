@@ -109,8 +109,6 @@ test('mobile navigation and browser history dismiss More', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await controlledAssistant(page);
   await page.goto('/');
-  // The development-only Next indicator covers the first bottom-nav item at 375px.
-  await page.addStyleTag({ content: 'nextjs-portal { display: none !important; }' });
   const navigation = page.getByRole('navigation', { name: 'Workspace navigation', exact: true });
   for (const destination of ['Calendar', 'Plan', 'Assistant']) {
     await navigation.getByText('More', { exact: true }).click();
