@@ -275,6 +275,7 @@ export default function ScheduleExplorer({
             type="search"
             value={text}
             onFocus={() => { if (suppressFocusOpen.current) suppressFocusOpen.current = false; else setOpen(true); }}
+            onClick={() => setOpen(true)}
             onChange={(e) => {
               setText(e.target.value);
               setOverrides({});
@@ -441,6 +442,7 @@ export default function ScheduleExplorer({
                 )}
                 <button
                   type="button"
+                  onMouseDown={(event) => event.preventDefault()}
                   onClick={() => closeSearch(true)}
                   className="text-zinc-600 underline underline-offset-2"
                 >

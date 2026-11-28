@@ -2,7 +2,7 @@
 
 The interface was redesigned in [Google Stitch](https://stitch.google.com/projects/15716017597096249808), then adapted to the existing working React application. The actual desktop home, answer and mobile designs were generated, refined and exported. Only fictional design examples were supplied to Stitch. The export remains in the private local delivery record; its sample records and unsupported actions are not application data.
 
-The three visible starting actions are **Find a room**, **Explain a conflict**, and **Plan rooms**. The same input accepts course searches in Chinese or English. Assistant is now the home; Calendar and Plan stay directly accessible. More opens Courses & data, including the existing annual CSV input, instructor preferences, history review, room evaluations and email permissions. Existing explicit deep links and browser-history navigation remain supported.
+The three visible starting actions are **Find a room**, **Explain a conflict**, and **Plan rooms**. The same input accepts course searches in Chinese or English. Assistant is now the home; Calendar and Plan stay directly accessible. More opens Courses & data, including the existing annual CSV input, instructor preferences, historical evidence status/search, room evaluations and email permissions. Existing explicit deep links and browser-history navigation remain supported.
 
 The main page has one title, one sentence and one composer. Repeated Agent/Assistant/intro headings, prompt descriptions, persistent sidebar and footer copy were removed. Supporting source information, warnings, activity and explanations are reached through Details. A room answer still visibly qualifies snapshot coverage and the need for a live recheck; private blocks stay neutral. Assignment proposals retain unresolved courses and their visible draft/not-booked notice. Existing exports remain available in Details.
 
@@ -28,3 +28,7 @@ Browser checks used a new disposable database with fictional scheduling seed dat
 ![Simplified desktop home](ui-screenshots/2026-11-28/home-desktop.png)
 
 [Mobile view](ui-screenshots/2026-11-28/home-mobile.png)
+
+## Expanded core verification
+
+The subsequent [core verification register](CORE_VALIDATION_2026-11-28.md) extends this UI-only record with persisted booking/conflict workflows, all four policies, identity alignment, room metadata/evaluation forms, actual fictional-source availability and a separate actual free-provider run. Imported archive status/search is implemented; archive confirm/reject controls remain an open administrative feature.

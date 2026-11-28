@@ -23,8 +23,8 @@ export default defineConfig({
   projects: [
     { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
     { name: 'firefox', use: { ...devices['Desktop Firefox'] } },
-    // The WebKit build for macOS 14 crashes on launch on 14.1, so it runs on CI (Linux) only.
-    ...(process.env.CI ? [{ name: 'webkit', use: { ...devices['Desktop Safari'] } }] : []),
+    // CI includes WebKit; local acceptance can opt in when its binary is installed.
+    ...(process.env.CI || process.env.COMP523_E2E_WEBKIT === 'true' ? [{ name: 'webkit', use: { ...devices['Desktop Safari'] } }] : []),
   ],
   webServer: externalServer ? undefined : {
     command: 'npm run dev:demo',

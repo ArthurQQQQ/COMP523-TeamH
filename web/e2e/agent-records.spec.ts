@@ -1,6 +1,10 @@
 import { test, expect } from "@playwright/test";
 
-test("assistant searches course identity, reviews source evidence and summarizes rooms", async ({ page }) => {
+test("assistant searches course identity, reviews source evidence and summarizes rooms", async ({ page, request }) => {
+  const inventoryResponse = await request.get("/api/planning/records");
+  expect(inventoryResponse.ok()).toBe(true);
+  const inventory = await inventoryResponse.json();
+  expect(inventory.rooms.some((room: { name: string }) => room.name === "FB009")).toBe(true);
   await page.goto("/#assistant");
   const panel = page.getByLabel("Agent workspace");
   await expect(panel).toContainText("Tools mode");
@@ -29,7 +33,7 @@ test("assistant searches course identity, reviews source evidence and summarizes
   await panel.getByLabel("Assistant task").selectOption("rooms");
   await panel.getByRole("button", { name: "Show room statistics" }).click();
   await expect(panel.getByRole("heading", { name: /Recorded room inventory/ })).toBeVisible();
-  await expect(panel).toContainText("13 rooms");
+  await expect(panel).toContainText(`${inventory.rooms.length} rooms`);
   await expect(panel.getByText(/features unrecorded/).first()).toBeVisible();
 });
 

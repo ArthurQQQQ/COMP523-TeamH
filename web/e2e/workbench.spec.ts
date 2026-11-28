@@ -37,7 +37,8 @@ test("semester preview preserves unresolved requests, exports and database state
   const exported = JSON.parse(await readFile((await file.path())!, "utf8"));
   expect(exported.plan.unassigned[0].request.id).toBe("REVIEW-2");
   expect(exported.sources.twentyFiveLiveMode).toBe("mock");
-  expect(exported.coverage.length).toBe(26);
+  expect(exported.coverage).toEqual(preview.coverage);
+  expect(exported.coverage.length).toBe(before.rooms.length * preview.plan.summary.requested);
   const after = await (await request.get("/api/schedule")).json();
   expect(after).toEqual(before);
 });
@@ -203,6 +204,17 @@ test("search dismissal restores keyboard focus and qualifies its evidence", asyn
   await panel.getByRole("button", { name: "Done", exact: true }).click();
   await expect(panel).toBeHidden();
   await expect(search).toBeFocused();
+  await search.click();
+  await expect(panel).toBeVisible();
+  await expect(panel.getByLabel("Or one date", { exact: true })).toBeVisible();
+  await panel.getByRole("button", { name: "Done", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  await expect(panel).toBeHidden();
+  await expect(search).toBeFocused();
+  await search.click();
+  await expect(panel).toBeVisible();
+  await page.getByRole("link", { name: "Plan", exact: true }).focus();
+  await expect(panel).toBeHidden();
 });
 
 test("issues start compact and booking dialogs have an accessible name", async ({ page }) => {
