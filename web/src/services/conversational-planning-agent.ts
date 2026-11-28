@@ -454,7 +454,7 @@ export async function runConversationalAssistant(
 
   const queryGroundedSchedule = async () => {
     if (schedule.query) await execute({ name: ROOM_AVAILABILITY_TOOL_NAME, query: schedule.query });
-    else if (!schedule.cancelled) clarification = roomScheduleClarification(language);
+    else if (!schedule.cancelled) clarification = roomScheduleClarification(language, schedule.conflictingSources);
     return result();
   };
   if (!deps.model || (schedule.recognized && !schedule.query)) return queryGroundedSchedule();
@@ -472,13 +472,13 @@ export async function runConversationalAssistant(
   let toolsUsed = 0;
   for (let round = 0; round < 6; round++) {
     let response: OpenRouterMessage;
-    mode = "model";
     try { response = await deps.model.complete(messages, tools); }
     catch (error) {
       if (availability) return result();
       if (schedule.recognized) return queryGroundedSchedule();
       throw new ServiceError(error instanceof OpenRouterError ? error.message : t("The model could not complete the request. Please retry. The request was not switched to manual tools.", "模型暂时无法完成请求，请重试。没有自动改用工具模式。"), 502);
     }
+    mode = "model";
     if (availability) return result();
     const proposedCalls = response.tool_calls ?? [];
     const calls = schedule.recognized

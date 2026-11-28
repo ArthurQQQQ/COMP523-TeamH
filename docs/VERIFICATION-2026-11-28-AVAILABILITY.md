@@ -5,9 +5,12 @@ Implemented on isolated `codex/live25live-20261128`, based on the existing Agent
 ## Verified behavior
 
 - A real authorized portal capture is configured once as a private snapshot. Chinese requests reach the new availability tool without CSV or term entry.
-- Real free-provider/browser acceptance covered a recorded overlap and a Chinese follow-up at its exact end boundary. Three additional real-provider HTTP cases passed for setup/takedown holds, anonymous private occupancy and explicit live-unavailable behavior. All three HTTP results reported `mode:model` and completed `query_room_availability`; source details and exact assertions remain in the private operator trace.
+- Real free-provider/browser acceptance covered a recorded overlap and a Chinese follow-up at its exact end boundary. Three additional real-provider HTTP cases passed for setup/takedown holds, anonymous private occupancy and explicit live-unavailable behavior. All three HTTP results reported `mode:model` and completed `query_room_availability`. An independent private observer also recorded ten successful provider HTTP responses with generation IDs, five actual availability tool calls and total cost $0 across the five scenarios; it logged no prompts, arguments or credentials. Source details and exact assertions remain in the private operator trace.
 - Source/application capacities remain separate. The card shows capture time, exact dated blocking intervals, limited scope and the required live recheck.
 - No recorded conflict remains qualified. Private and unknown visibility have distinct neutral labels. Model messages contain only the grounded target and compact aggregate tool evidence. Source-derived assistant prose is not resent as history.
+- Explicit direct/no-snapshot language, including follow-ups, requires live evidence; explicit snapshot-only controls still use the snapshot.
+- Chinese half-hour endpoints are parsed completely. Unsupported zone qualifiers prompt clarification, and ordinary room-use questions remain distinct from available course sections.
+- Provider failure before a successful response keeps the result in tools mode; a later completion failure retains model mode only after actual prior model participation.
 - Missing/ambiguous room/date/time, contradictory weekdays, compressed date ranges and unsupported zones prompt clarification before a source read. Room corrections retain the earlier dated interval; cancellation clears it. Course searches retain their original tools.
 - Hold-only overnight slices retain positive blocking intervals and a boundary-clamped empty event intersection. Adjacency uses half-open intervals.
 
@@ -17,7 +20,7 @@ Node 22.23.5, project-local clean dependencies:
 
 | Check | Observed result |
 | --- | --- |
-| `npm test` | 923 passed; 6 database-gated tests skipped |
+| `npm test` | 958 passed; 6 database-gated tests skipped |
 | `npm run lint` | Exit 0 |
 | `npx next typegen` and `npx tsc --noEmit` | Exit 0 |
 | `npm run build -- --webpack` | Exit 0; all 20 static-page generation steps completed |

@@ -27,7 +27,12 @@ export const ROOM_AVAILABILITY_TOOL: OpenRouterTool = {
 type Language = "en" | "zh";
 type Interval = Pick<RoomAvailabilityQuery, "startMinute" | "endMinute">;
 
-export function roomScheduleClarification(language: Language): AgentClarification {
+export function roomScheduleClarification(language: Language, conflictingSources = false): AgentClarification {
+  if (conflictingSources) return {
+    reason: "room_schedule",
+    question: language === "zh" ? "请确认要查 25Live 实时状态，还是使用快照？" : "Should I check 25Live directly or use the snapshot?",
+    choices: [],
+  };
   return {
     reason: "room_schedule",
     question: language === "zh"
@@ -55,12 +60,15 @@ const CHINESE_SHORT_DATE_RANGE = /\d{1,2}\s*月\s*\d{1,2}\s*[日号號]?\s*(?:[-
 const ROOM = /(?<![a-z\d])(?:Sitterson(?:\s+Hall)?\s+\d{2,4}[a-z]?|(?:Fred\s+)?Brooks(?:\s+Building)?\s+\d{2,4}[a-z]?|(?:SN|FB)\s+\d{2,4}[a-z]?|[a-z]{2,8}(?:-[a-z]{2,8})?-?\d{2,4}[a-z]?)(?![a-z\d])/giu;
 const CHINESE_PERIOD = "凌晨|早上|上午|中午|下午|傍晚|晚上";
 const MERIDIEM = String.raw`[ap]\.?m\.?(?![a-z])`;
-const CLOCK_TIME = String.raw`(?:(?:${CHINESE_PERIOD})\s*)?\d{1,2}(?::\d{2}|\s*[点時时](?:\s*\d{1,2}\s*分?)?)?(?:\s*${MERIDIEM})?`;
+const CLOCK_TIME = String.raw`(?:(?:${CHINESE_PERIOD})\s*)?\d{1,2}(?::\d{2}|\s*[点點時时](?:\s*(?:半|\d{1,2}\s*分?))?)?(?:\s*${MERIDIEM})?`;
 const TIME_RANGE = new RegExp(String.raw`(?<![a-z\d:])(${CLOCK_TIME})\s*(?:[-–—~～]|到|至|\bto\b)\s*(${CLOCK_TIME})(?![a-z\d:])`, "giu");
 const STARTING_TIME_RANGE = new RegExp(`^${TIME_RANGE.source}`, "iu");
-const CLOCK_MARKER = new RegExp(String.raw`[:点时時]|(?:${CHINESE_PERIOD})|\d\s*${MERIDIEM}`, "iu");
-const INDIVIDUAL_TIME = new RegExp(String.raw`\d{1,2}:\d{2}|\d\s*${MERIDIEM}|(?:${CHINESE_PERIOD})\s*\d|\d\s*[点時时]|(?:\bor\b|或)\s*\d`, "iu");
+const CLOCK_MARKER = new RegExp(String.raw`[:点點时時]|(?:${CHINESE_PERIOD})|\d\s*${MERIDIEM}`, "iu");
+const INDIVIDUAL_TIME = new RegExp(String.raw`\d{1,2}:\d{2}|\d\s*${MERIDIEM}|(?:${CHINESE_PERIOD})\s*\d|\d\s*[点點時时]|(?:\bor\b|或)\s*\d`, "iu");
 const AVAILABILITY_WORDS = /空闲|空閒|有空|空(?:着)?吗|能(?:不能)?用(?:吗)?|(?:被|已)(?:预)?订|(?:被|已)?占用|有(?:课|预约|安排)吗|有(?:没有|什么)(?:课|活动|预约|安排)|\b(?:availability|available|free|occupied|vacant|busy|booked|reserved|reservations?|in use|what(?: is|\x27s) scheduled)\b/iu;
+// Recognized room identifiers are replaced with "room" for subject checks.
+const ROOM_USE_QUESTION = /\b(?:can|could|may)\s+(?:i|we)\s+use\s+(?:(?:the|this|that)\s+)?(?:room|classroom|space)\b|\b(?:room|classroom|space)\s+(?:is\s+)?open\b/iu;
+const COURSE_SUBJECT = /(?:^\s*(?:any|available|open)|\b(?:find|list|show|search(?:\s+for)?|which|what|are(?:\s+there)?|is(?:\s+there)?))\s+(?:(?:me|all|the|any|an?|available|open|free|currently)\s+)*(?:[a-z]{2,8}\s*-?\d{2,4}\s+)?(?:sections?|courses?|classes)\b|\bconflicts?\s+(?:for|between)\s+(?:(?:course|section)s?\s+)?[a-z]{2,8}\s*-?\d{2,4}\b/iu;
 const CONFLICT_WORDS = /冲突|衝突|\bconflicts?\b/iu;
 const ROOM_WORDS = /教室|房间|房間|场地|場地|\b(?:room|classroom|space)s?\b/iu;
 const ROOM_LABEL_BEFORE = /(?:教室|房间|房間|场地|場地|\b(?:room|classroom|space))(?:\s+(?:is|number)\b|[是为為])?\s*[:#]?\s*$/iu;
@@ -69,14 +77,36 @@ const AVAILABILITY_WITHOUT_ROOM = /^\s*(?:please\s+)?(?:(?:check|show|verify)\s+
 const CANCEL_CHECK = /^\s*(?:(?:actually|no|sorry)[\s,]+)?(?:please\s+)?(?:cancel(?:\s+(?:it|(?:that|the|this)(?:\s+(?:availability(?:\s+check)?|check|lookup|query|request))?))?|never mind|stop checking|算了|不用查了|别查了|取消(?:这次|此次|刚才的)?(?:查询|检查)?)[\s.!?。！？]*$/iu;
 const CORRECTION = /改(?:成|到|为|一下)|更(?:改|正)|换(?:成|到|个)|同(?:一|个)|[呢]\s*[?？]?$|^(?:那|如果)|\b(?:instead|actually|correction|change(?: it)? to|same (?:room|date|time)|what about|how about)\b/iu;
 const LIVE_WORDS = /实时|實時|即時|即时|目前|当前|當前|现在|現在|\b(?:live|real[\s-]?time|right now|as\s+of\s+now|currently|(?:current|up-to-date)\s+(?:status|availability|25\s*live))\b/iu;
-const SNAPSHOT_ONLY = /不(?:用|必|要|需要)(?:查|看)?(?:实时|實時)|(?:只|仅)(?:查|看)?(?:用)?快照|\b(?:no need for (?:a )?live(?: check)?|not live|snapshot only|only (?:use |check )?(?:the )?snapshot)\b/giu;
+type SourceChoice = "live" | "snapshot" | "conflicting";
+const EN_SOURCE_NEGATION = String.raw`\b(?:do not|don['’]t|not|never|without|no need (?:to|for)|no|skip|avoid|instead of|rather than)\s+(?:(?:directly\s+)?(?:use|using|check|checking|consult(?:ing)?|query(?:ing)?|rely(?:ing)? on)\s+)?(?:(?:a|the|any)\s+)?`;
+const ZH_SOURCE_NEGATION = String.raw`(?:不(?:用|必|要|需要)?|别|別|无需|無需)(?:再|去|直接)?(?:使用|用|查(?:询|詢|看)?|看)?\s*`;
+const NO_SNAPSHOT = new RegExp(String.raw`(?:${EN_SOURCE_NEGATION}(?:25\s*live\s+)?snapshots?\b|${ZH_SOURCE_NEGATION}(?:25\s*live\s*)?快照)`, "giu");
+const NO_LIVE = new RegExp(String.raw`(?:${EN_SOURCE_NEGATION}(?:live|real[\s-]?time|25\s*live(?:\s+directly)?)\b|${ZH_SOURCE_NEGATION}(?:实时|實時|即时|即時|25\s*live))`, "giu");
+const DIRECT_SOURCE = /\b25\s*live\s+directly\b|\bdirectly\s+(?:(?:from|in|on|check|query|consult|use)\s+)?25\s*live\b|直接\s*(?:从|從|在|用|使用|查(?:询|詢|看)?|访问|訪問)?\s*25\s*live|25\s*live\s*直接/iu;
+
+const SNAPSHOT_REQUEST = /\b(?:use|using|check|consult|from|via|only|or|and)\s+(?:only\s+)?(?:(?:the|a)\s+)?(?:25\s*live\s+)?snapshots?\b|\bsnapshot\s+only\b|(?:用|查|看|从|從|仅|僅|或|和|还是|還是)\s*(?:25\s*live\s*)?快照|^\s*(?:(?:the\s+)?snapshot|快照)[\s\p{P}]*$/iu;
+
+function sourceChoice(message: string): SourceChoice | null {
+  // Remove excluded sources before looking for affirmative mentions of either source.
+  const withoutExcludedSnapshot = message.replace(NO_SNAPSHOT, " ");
+  const affirmative = withoutExcludedSnapshot.replace(NO_LIVE, " ");
+  const namedSourceNormalized = affirmative.replace(/\b25\s+live\b/giu, "25Live");
+  const live = withoutExcludedSnapshot !== message || DIRECT_SOURCE.test(affirmative) || LIVE_WORDS.test(namedSourceNormalized);
+  const snapshot = affirmative !== withoutExcludedSnapshot || SNAPSHOT_REQUEST.test(affirmative);
+  if (live && snapshot) return "conflicting";
+  if (live) return "live";
+  return snapshot ? "snapshot" : null;
+}
 const UNSUPPORTED_DATE = /今(?:早|晚|晨)|后天|後天|最近|本(?:周|週)|下(?:周|週)|\d{1,4}[/.]\d{1,2}|\b(?:yesterday|tonight|(?:this|next) (?:week|month))\b/iu;
 const WEEKDAY = /(?:星期|周|週)([日天一二三四五六])|\b(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/giu;
 const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 const ALTERNATIVE = /或|\bor\b/iu;
 const TIME_PART = /凌晨|早上|上午|中午|下午|傍晚|晚上|晚一点|早一点|\b(?:morning|afternoon|evening|noon|midnight|later|earlier)\b/iu;
-const NON_NEW_YORK_ZONE = /\b(?:UTC|GMT|PST|PDT|PT|CST|CDT|CT|MST|MDT|MT|CET|CEST|BST)\b|\d:\d{2}Z\b|\b(?:Africa|America|Antarctica|Asia|Atlantic|Australia|Europe|Indian|Pacific)\/(?!New_York\b)|\b(?:Pacific|Mountain|Central|Atlantic|California|my|local)\s+(?:(?:standard|daylight)\s+)?time\b|(?:北京|中国|香港|台北|当地|伦敦|加州|太平洋)时间/iu;
+const NON_NEW_YORK_ZONE = /\b(?:UTC|GMT|PST|PDT|PT|CST|CDT|CT|MST|MDT|MT|CET|CEST|BST|JST|KST|IST|HKT|SGT|AEST|AEDT|NZST|NZDT)\b|\d:\d{2}Z\b|\b(?:Africa|America|Antarctica|Asia|Atlantic|Australia|Europe|Indian|Pacific)\/(?!New_York\b)|\b(?:Pacific|Mountain|Central|Atlantic|California|my|local)\s+(?:(?:standard|daylight)\s+)?time\b|(?:北京|中国|香港|台北|当地|伦敦|加州|太平洋|日本|东京|東京)(?:时间|時間)/iu;
 const TRAILING_ZONE = /^\s*\(?\s*(?:in\s+)?((?:[a-z][a-z-]*\s+){1,4})time\b/iu;
+const TRAILING_ZONE_CODE = /^\s*\(?\s*([A-Z]{2,6})\b/u;
+const NEW_YORK_ZONE_CODE = /^(?:ET|EST|EDT)$/u;
+const CLOCK_REMAINDER = /^\s*(?:[.:]\d|[点點时時分秒半刻差过過多一二两兩三四五六七八九十零〇]|\d+\s*(?:分|秒|刻))/u;
 const TRAILING_NUMERIC_OFFSET = /^\s*\(?\s*[+−-]\s*\d{2}(?::?\d{2})?(?![\d:])/u;
 const KNOWN_TIME_QUALIFIER = /^(?:new york|eastern(?: standard| daylight)?|real)$/iu;
 
@@ -135,7 +165,7 @@ function minute(raw: string, sharedPeriod?: string): number | null {
   const period = raw.match(new RegExp(CHINESE_PERIOD, "u"))?.[0]
     ?? raw.match(new RegExp(MERIDIEM, "iu"))?.[0]
     ?? sharedPeriod;
-  const [hour, minutes = 0] = [...raw.matchAll(/\d+/gu)].map(([number]) => Number(number));
+  const [hour, minutes = raw.includes("半") ? 30 : 0] = [...raw.matchAll(/\d+/gu)].map(([number]) => Number(number));
   if (!Number.isInteger(hour) || hour > 24 || minutes > 59 || (hour === 24 && minutes !== 0)) return null;
   if (!period) return hour * 60 + minutes;
   if (hour > 12 || (hour < 1 && period !== "凌晨")) return null;
@@ -145,20 +175,22 @@ function minute(raw: string, sharedPeriod?: string): number | null {
 
 function timeField(message: string) {
   const ranges: { start: string; end: string }[] = [];
-  let unsupportedZone = NON_NEW_YORK_ZONE.test(message);
+  let unsupportedClock = NON_NEW_YORK_ZONE.test(message);
   const remaining = message.replace(TIME_RANGE, (match: string, start: string, end: string, offset: number) => {
     ranges.push({ start, end });
     const suffix = message.slice(offset + match.length);
     const trailingZone = suffix.match(TRAILING_ZONE)?.[1].trim();
-    if (TRAILING_NUMERIC_OFFSET.test(suffix) || (trailingZone && !KNOWN_TIME_QUALIFIER.test(trailingZone))) {
-      unsupportedZone = true;
+    const zoneCode = suffix.match(TRAILING_ZONE_CODE)?.[1];
+    if (CLOCK_REMAINDER.test(suffix) || TRAILING_NUMERIC_OFFSET.test(suffix) ||
+      (trailingZone && !KNOWN_TIME_QUALIFIER.test(trailingZone)) || (zoneCode && !NEW_YORK_ZONE_CODE.test(zoneCode))) {
+      unsupportedClock = true;
     }
     return " ";
   });
-  if (!ranges.length) return { supplied: unsupportedZone || INDIVIDUAL_TIME.test(message) || TIME_PART.test(message), interval: null, remaining };
+  if (!ranges.length) return { supplied: unsupportedClock || INDIVIDUAL_TIME.test(message) || TIME_PART.test(message), interval: null, remaining };
   const [{ start, end }] = ranges;
   const intervalHasClock = CLOCK_MARKER.test(start) || CLOCK_MARKER.test(end);
-  if (ranges.length !== 1 || !intervalHasClock || INDIVIDUAL_TIME.test(remaining) || unsupportedZone) {
+  if (ranges.length !== 1 || !intervalHasClock || INDIVIDUAL_TIME.test(remaining) || unsupportedClock) {
     return { supplied: true, interval: null, remaining };
   }
   const period = new RegExp(String.raw`(?:${CHINESE_PERIOD}|${MERIDIEM})`, "iu");
@@ -179,13 +211,12 @@ function suppliedFields(raw: string, today: string, allowRelative: boolean) {
       !ROOM_LABEL_BEFORE.test(date.remaining.slice(0, offset)) &&
       !ROOM_LABEL_AFTER.test(date.remaining.slice(offset + candidate.length))) return candidate;
     rooms.add(parsed.data);
-    return " ";
+    return " room ";
   });
   const time = timeField(afterRooms);
-  const withoutSnapshotOnly = message.replace(SNAPSHOT_ONLY, " ");
-  const live = LIVE_WORDS.test(withoutSnapshotOnly) ? true : withoutSnapshotOnly === message ? null : false;
+  const source = sourceChoice(message);
   const room = rooms.size === 1 ? [...rooms][0] : null;
-  const hasScheduleField = rooms.size > 0 || date.supplied || time.supplied || live !== null;
+  const hasScheduleField = rooms.size > 0 || date.supplied || time.supplied || source !== null;
   const remaining = time.remaining
     .replace(/^\s*(?:no|sorry)\s*[,，]/iu, " ")
     .replace(/\b(?:at|on)\b|在|于|於/giu, " ");
@@ -195,15 +226,17 @@ function suppliedFields(raw: string, today: string, allowRelative: boolean) {
   const fieldOnly = hasScheduleField && /^[\s\p{P}]*$/u.test(unlabelled);
   const namedSource = /\b25\s*live\b/iu.test(message);
   const roomTarget = rooms.size > 0 || namedSource || ROOM_WORDS.test(message);
-  const intent = (AVAILABILITY_WORDS.test(message) && (roomTarget || AVAILABILITY_WITHOUT_ROOM.test(message))) ||
+  const courseSubject = COURSE_SUBJECT.test(afterRooms);
+  const roomIntent = ROOM_USE_QUESTION.test(afterRooms) || (AVAILABILITY_WORDS.test(message) && (roomTarget || AVAILABILITY_WITHOUT_ROOM.test(message))) ||
     (CONFLICT_WORDS.test(message) && (rooms.size > 0 || namedSource || (roomTarget && (date.supplied || time.supplied))));
   const correction = CORRECTION.test(message);
-  return { room, hasRoom: rooms.size > 0, date, time, live, intent, correction, fieldOnly, hasScheduleField };
+  return { room, hasRoom: rooms.size > 0, date, time, source, intent: !courseSubject && roomIntent, courseSubject, correction, fieldOnly, hasScheduleField };
 }
 
 export interface GroundedRoomSchedule {
   recognized: boolean;
   cancelled: boolean;
+  conflictingSources: boolean;
   query: RoomAvailabilityQuery | null;
   today: string;
 }
@@ -218,26 +251,27 @@ export function groundRoomSchedule(body: PlanningAssistantInput, now = new Date(
   let room: string | null = null;
   let date: string | null = null;
   let interval: Interval | null = null;
-  let requireLive = false;
+  let source: SourceChoice = "snapshot";
   for (const [index, message] of [...prior, body.message].entries()) {
     const fields = index === prior.length ? latest : suppliedFields(message, today, false);
     cancelled = active && CANCEL_CHECK.test(message.normalize("NFKC"));
-    const followup: boolean = active && !cancelled &&
-      ((fields.correction && fields.hasScheduleField) || fields.fieldOnly || (fields.live !== null && !fields.intent));
+    const followup: boolean = active && !cancelled && !fields.courseSubject &&
+      ((fields.correction && fields.hasScheduleField) || fields.fieldOnly || (fields.source !== null && !fields.intent));
     if (!followup) {
       room = null;
       date = null;
       interval = null;
-      requireLive = false;
+      source = "snapshot";
     }
     active = !cancelled && (fields.intent || followup);
     if (fields.hasRoom) room = fields.room;
     if (fields.date.supplied) date = fields.date.date;
     if (fields.time.supplied) interval = fields.time.interval;
-    if (fields.live !== null) requireLive = fields.live;
+    if (fields.source !== null) source = fields.source;
   }
-  const validated = RoomAvailabilityQuerySchema.safeParse({ room, date, ...interval, requireLive });
-  return { recognized: active || cancelled, cancelled, query: active && validated.success ? validated.data : null, today };
+  const validated = RoomAvailabilityQuerySchema.safeParse({ room, date, ...interval, requireLive: source === "live" });
+  const conflictingSources = source === "conflicting";
+  return { recognized: active || cancelled, cancelled, conflictingSources, query: active && !conflictingSources && validated.success ? validated.data : null, today };
 }
 
 export function matchesRoomSchedule(requested: RoomAvailabilityQuery, grounded: RoomAvailabilityQuery): boolean {
