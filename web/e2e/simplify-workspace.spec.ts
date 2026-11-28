@@ -83,3 +83,60 @@ test('tablet width exposes one navigation and keeps the composer within the view
   await expect(page.getByLabel('Your request', { exact: true })).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);
 });
+
+test('desktop source evidence paints above the composer', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await controlledAssistant(page);
+  await page.goto('/');
+  const navigation = page.getByRole('navigation', { name: 'Workspace navigation', exact: true });
+  await navigation.getByText('More', { exact: true }).click();
+  await navigation.getByText('Data sources', { exact: true }).click();
+  const popup = navigation.locator('.source-details > div');
+  await expect(popup).toBeVisible();
+  const hit = await popup.evaluate(element => {
+    const panel = element.getBoundingClientRect();
+    const composer = document.querySelector('.assistant-composer')!.getBoundingClientRect();
+    const left = Math.max(panel.left, composer.left), right = Math.min(panel.right, composer.right);
+    const top = Math.max(panel.top, composer.top), bottom = Math.min(panel.bottom, composer.bottom);
+    const overlaps = right > left && bottom > top;
+    return { overlaps, panelOnTop: overlaps && element.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2)) };
+  });
+  expect(hit.overlaps).toBe(true);
+  expect(hit.panelOnTop).toBe(true);
+});
+
+test('mobile navigation and browser history dismiss More', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await controlledAssistant(page);
+  await page.goto('/');
+  // The development-only Next indicator covers the first bottom-nav item at 375px.
+  await page.addStyleTag({ content: 'nextjs-portal { display: none !important; }' });
+  const navigation = page.getByRole('navigation', { name: 'Workspace navigation', exact: true });
+  for (const destination of ['Calendar', 'Plan', 'Assistant']) {
+    await navigation.getByText('More', { exact: true }).click();
+    await navigation.getByRole('link', { name: destination, exact: true }).click();
+    await expect(page.locator('.workspace-more[open]')).toHaveCount(0);
+  }
+  await navigation.getByText('More', { exact: true }).click();
+  await page.goBack();
+  await expect(page).toHaveURL(/#semester-planning$/);
+  await expect(page.locator('.workspace-more[open]')).toHaveCount(0);
+  await navigation.getByText('More', { exact: true }).click();
+  await page.getByRole('link', { name: 'ScheduleSync', exact: true }).click();
+  await expect(page.locator('.workspace-more[open]')).toHaveCount(0);
+});
+
+test('tools-mode starters open the usable conflict and CSV planning workflows', async ({ page }) => {
+  await controlledAssistant(page, false);
+  await page.goto('/');
+  const panel = page.getByLabel('Agent workspace', { exact: true });
+  await expect(panel.getByRole('button', { name: 'Check connection', exact: true })).toBeVisible();
+  await panel.getByRole('button', { name: 'Explain a conflict', exact: true }).click();
+  await expect(panel.getByRole('button', { name: 'Review conflicts', exact: true })).toBeEnabled();
+  await expect(panel.getByLabel('Assistant task', { exact: true })).toHaveValue('conflicts');
+  await panel.getByLabel('Assistant task', { exact: true }).selectOption('chat');
+  await panel.getByRole('button', { name: 'Plan rooms', exact: true }).click();
+  await expect(panel.getByLabel('Course requests CSV', { exact: true })).toBeVisible();
+  await expect(panel.getByLabel('Course requests CSV', { exact: true })).toBeFocused();
+  await expect(panel.getByLabel('Assistant task', { exact: true })).toHaveValue('plan');
+});

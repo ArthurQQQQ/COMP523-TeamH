@@ -1,6 +1,6 @@
 "use client";
 
-import { useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useRef, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
 import { shouldHandleWorkspaceClick, workbenchView, type WorkbenchView } from "@/lib/workbench-view";
 
 const destinations: { view: WorkbenchView; label: string; hash: string; description: string }[] = [
@@ -16,6 +16,9 @@ function subscribe(onChange: () => void) {
 }
 const currentView = () => workbenchView(window.location.hash);
 const serverView = () => "assistant" as const;
+function closeMenus(workspace: HTMLElement | null) {
+  workspace?.querySelectorAll<HTMLDetailsElement>(".workspace-more[open]").forEach(menu => { menu.open = false; });
+}
 
 function WorkspaceIcon({ kind }: { kind: WorkbenchView | "brand" | "more" }) {
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -31,6 +34,8 @@ export default function WorkspaceShell({ calendar, semester, courses, assistant,
   roomCount: number; courseCount: number; unassignedCount: number; demo: boolean;
 }) {
   const view = useSyncExternalStore(subscribe, currentView, serverView);
+  const workspace = useRef<HTMLElement>(null);
+  useEffect(() => { closeMenus(workspace.current); }, [view]);
   const selected = destinations.find((item) => item.view === view)!;
   const navigate = (hash: string) => {
     if (window.location.hash !== hash) window.history.pushState(null, "", hash);
@@ -40,7 +45,7 @@ export default function WorkspaceShell({ calendar, semester, courses, assistant,
   const follow = (event: MouseEvent<HTMLAnchorElement>, hash: string) => {
     if (!shouldHandleWorkspaceClick(event)) return;
     event.preventDefault();
-    event.currentTarget.closest("details")?.removeAttribute("open");
+    closeMenus(workspace.current);
     navigate(hash);
   };
   const navigation = <nav aria-label="Workspace navigation" className="workspace-navigation">
@@ -57,7 +62,7 @@ export default function WorkspaceShell({ calendar, semester, courses, assistant,
       </div>
     </details>
   </nav>;
-  return <main className="planner-app">
+  return <main ref={workspace} className="planner-app">
     <a href="#task-content" className="skip-link" onClick={event => {
       if (!shouldHandleWorkspaceClick(event)) return;
       event.preventDefault();

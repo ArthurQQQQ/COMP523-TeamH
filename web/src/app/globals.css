@@ -521,7 +521,7 @@ input, textarea, select { accent-color: var(--accent); }
 .mobile-navigation { display: none; }
 .planner-app { padding-bottom: 0; }
 .planner-app, .workspace-body { display: block; }
-.workspace-topbar { position: relative; min-height: 68px; padding-inline: 32px; }
+.workspace-topbar { position: relative; z-index: 40; min-height: 68px; padding-inline: 32px; }
 .workspace-brand { padding: 0; gap: 9px; white-space: nowrap; text-decoration: none; }
 .workspace-brand strong { font-size: 16px; font-weight: 650; }
 .brand-mark { width: 30px; height: 30px; border-radius: 8px; box-shadow: none; }
