@@ -6,6 +6,10 @@ export interface InstructorRecord {
   preferredBuilding: string | null;
   requiredFeatures: string[];
   notes: string | null;
+  uncStartDate?: string | null;
+  affiliationSource?: string | null;
+  affiliationConfirmedAt?: string | null;
+  affiliationConfirmedBy?: string | null;
 }
 
 export interface RoomRecord {

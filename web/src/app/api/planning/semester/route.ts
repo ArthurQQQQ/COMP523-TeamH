@@ -7,7 +7,7 @@ import type { SemesterRequest } from "@/lib/semester-planner";
 import { SEMESTER_PLANNING_TOOL } from "@/lib/semester-planning-tool";
 import { previewSemesterPlan } from "@/services/semester-planning";
 
-const PreviewBody = z.object({ csv: z.string().min(1).max(100_000), policy: z.enum(["balanced", "continuity"]).optional() }).strict();
+const PreviewBody = z.object({ csv: z.string().min(1).max(100_000), policy: z.enum(["balanced", "continuity", "teaching-continuity", "historical-evidence"]).optional() }).strict();
 
 /** The public description contains no schedule data or credentials. */
 export async function GET() {

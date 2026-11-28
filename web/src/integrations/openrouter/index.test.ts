@@ -29,6 +29,32 @@ describe("OpenRouter adapter", () => {
     expect(sent!.signal).toBeInstanceOf(AbortSignal);
   });
 
+  it("enforces a zero provider price and free-only model when configured for free inference", async () => {
+    const transport = vi.fn<typeof fetch>(async () => Response.json(completion));
+    const free = { ...config, OPENROUTER_MODEL: "openrouter/free", COMP523_AGENT_FREE_ONLY: "true" };
+    await createOpenRouter(free, transport)!.complete(messages, []);
+    const body = JSON.parse(transport.mock.calls[0][1]!.body as string);
+    expect(body).toMatchObject({ model: "openrouter/free", max_tokens: 4096, provider: { allow_fallbacks: false, require_parameters: true, max_price: { prompt: 0, completion: 0, request: 0 } } });
+    expect(body).not.toHaveProperty("models");
+    expect(body).not.toHaveProperty("plugins");
+    expect(body).not.toHaveProperty("max_completion_tokens");
+    expect(openRouterStatus({ ...free, OPENROUTER_MODEL: "openai/gpt-4.1-mini" })).toEqual({ mode: "tools", model: null });
+    expect(createOpenRouter({ ...free, OPENROUTER_MODEL: "openai/gpt-4.1-mini" }, transport)).toBeNull();
+    expect(transport).toHaveBeenCalledTimes(1);
+  });
+
+  it("allows slow free model tools up to a bounded 45-second deadline", async () => {
+    vi.useFakeTimers();
+    const free = { ...config, OPENROUTER_MODEL: "vendor/model:free", COMP523_AGENT_FREE_ONLY: "true" };
+    const transport = vi.fn<typeof fetch>(() => new Promise<Response>(() => {}));
+    const pending = expect(createOpenRouter(free, transport)!.complete(messages, [])).rejects.toThrow("OpenRouter request timed out after 45 seconds");
+    await vi.advanceTimersByTimeAsync(44_999);
+    expect(transport.mock.calls[0][1]?.signal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await pending;
+    expect(transport.mock.calls[0][1]?.signal?.aborted).toBe(true);
+  });
+
   it("reports HTTP failure without echoing provider secrets or retrying", async () => {
     let calls = 0;
     const client = createOpenRouter(config, async () => { calls++; return Response.json({ error: { message: "secret-test-key private prompt" } }, { status: 429 }); })!;

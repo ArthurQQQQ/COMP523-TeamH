@@ -6,6 +6,7 @@ import type { SemesterPreview } from "@/services/semester-planning";
 import { isSemesterPreview } from "@/lib/planning-response";
 import { downloadReview } from "@/lib/planning-export";
 import { PlanningInsights } from "./AssistantEvidence";
+import type { AllocationPolicy } from "@/lib/semester-planner";
 
 const MAX_CSV_BYTES = 100_000;
 const DRAFT_KEY = "comp523.semester-planner.csv.v1";
@@ -80,7 +81,7 @@ function showTimestamp(value: string | null): string {
 }
 
 export default function SemesterPlanner({ canEdit }: { canEdit: boolean }) {
-  const [policy, setPolicy] = useState<"balanced" | "continuity">("balanced");
+  const [policy, setPolicy] = useState<AllocationPolicy>("balanced");
   const [csv, setCsv] = useState("");
   const [undoDraft, setUndoDraft] = useState<{ csv: string; message: string } | null>(null);
   const [result, setResult] = useState<SemesterPreview | null>(null);
@@ -206,7 +207,7 @@ export default function SemesterPlanner({ canEdit }: { canEdit: boolean }) {
       ) : (
         <>
           <form className="space-y-4 p-5 sm:p-6" onSubmit={(event) => { event.preventDefault(); void generate(); }}>
-            <label className="block text-sm font-medium">Allocation policy<select aria-label="Semester allocation policy" value={policy} onChange={(event) => { invalidateResult(); setPolicy(event.target.value as typeof policy); }} className="ui-field mt-2 w-full"><option value="balanced">Balanced preferences</option><option value="continuity">Preserve room continuity</option></select></label>
+            <label className="block text-sm font-medium">Allocation policy<select aria-label="Semester allocation policy" value={policy} onChange={(event) => { invalidateResult(); setPolicy(event.target.value as AllocationPolicy); }} className="ui-field mt-2 w-full"><option value="balanced">Balanced preferences</option><option value="continuity">Preserve room continuity</option><option value="teaching-continuity">Verified teaching continuity</option><option value="historical-evidence">Consider pending published history</option></select></label>
             <div>
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <label htmlFor="semester-planner-csv" className="text-sm font-medium text-[#182c35]">Course CSV</label>

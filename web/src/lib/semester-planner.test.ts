@@ -136,6 +136,87 @@ describe("planSemester", () => {
 });
 
 describe("policy allocation", () => {
+  it("keeps distinct explicit special topics separate under the same generic history label", () => {
+    const data = input([request({ instructorId: "teacher", term: "2027SP" })]);
+    data.history = [
+      { instructorId: "teacher", term: "2026FA", courseCode: "COMP 79", courseTopic: "Natural Language Processing", identityKey: "course:nlp", courseLabel: "COMP 79", roomId: "large", preferenceSatisfied: false, recordedAt: "2026-11-01T12:00:00Z" },
+      { instructorId: "teacher", term: "2026FA", courseCode: "COMP79", courseTopic: "Computer Vision", identityKey: "course:vision", courseLabel: "COMP 79", roomId: "small", preferenceSatisfied: false, recordedAt: "2026-11-02T12:00:00Z" },
+    ];
+    const plan = planSemester(data);
+    expect(plan.instructorOutcomes?.[0].historyMisses).toBe(2);
+    expect(plan.warnings.join(" ")).not.toContain("Duplicate assignment-history facts");
+    data.history[0].recordedAt = data.history[1].recordedAt;
+    expect(planSemester(data).instructorOutcomes?.[0].historyMisses).toBe(2);
+  });
+
+  it("uses pending published rooms only in the explicit historical-evidence policy without preference debt", () => {
+    const data = { ...input([request({ instructorId: "teacher" })]), publishedTeachingRooms: { "COMP-1": ["large"] } };
+    expect(planSemester(data).assignments[0].room.id).toBe("small");
+    expect(planSemester({ ...data, policy: "teaching-continuity" }).assignments[0].room.id).toBe("small");
+    const plan = planSemester({ ...data, policy: "historical-evidence" });
+    expect(plan.assignments[0].room.id).toBe("large");
+    expect(plan.metrics).toMatchObject({ publishedTeachingRoomMisses: 0, verifiedTeachingRoomMisses: 0, totalPreferenceMisses: 0 });
+    expect(plan.instructorOutcomes?.[0]).toMatchObject({ historyMisses: 0, hasPreferences: false, preferenceMisses: 0 });
+    expect(plan.assignments[0].reasons.join(" ")).toContain("PENDING published schedule");
+  });
+
+  it("ranks confirmed rooms, current preferences and feasible assignment count before pending rooms", () => {
+    const base = input([request({ instructorId: "teacher", preferredRoomIds: ["small"] })]);
+    const pending = { "COMP-1": ["large"] };
+    expect(planSemester({ ...base, policy: "historical-evidence", publishedTeachingRooms: pending }).assignments[0].room.id).toBe("small");
+    expect(planSemester({ ...base, policy: "historical-evidence", publishedTeachingRooms: pending, verifiedTeachingRooms: { "COMP-1": ["large"] } }).assignments[0].room.id).toBe("large");
+    const constrained = input([request({ id: "flexible" }), request({ id: "large-class", enrollment: 50 })]);
+    const plan = planSemester({ ...constrained, policy: "historical-evidence", publishedTeachingRooms: { flexible: ["large"] } });
+    expect(plan.summary.proposed).toBe(2);
+    expect(plan.assignments.find((item) => item.request.id === "flexible")?.room.id).toBe("small");
+    expect(plan.metrics?.publishedTeachingRoomMisses).toBe(1);
+  });
+
+  it("assigns more courses before preserving a verified prior teaching room", () => {
+    const data = input([request({ id: "flexible" }), request({ id: "large-class", enrollment: 50 })]);
+    const plan = planSemester({ ...data, policy: "teaching-continuity", verifiedTeachingRooms: { flexible: ["large"] } });
+    expect(plan.summary).toEqual({ requested: 2, proposed: 2, unassigned: 0 });
+    expect(plan.assignments.map((item) => [item.request.id, item.room.id])).toEqual([["flexible", "small"], ["large-class", "large"]]);
+    expect(plan.metrics?.verifiedTeachingRoomMisses).toBe(1);
+    expect(plan.assignments[0].reasons.join(" ")).toContain("verified teaching-continuity request could not be retained");
+  });
+
+  it("puts verified same-course continuity before preferences only for the selected policy", () => {
+    const data = input([request({ instructorId: "teacher", preferredRoomIds: ["small"] })]);
+    data.verifiedTeachingRooms = { "COMP-1": ["large"] };
+    const before = JSON.stringify(data);
+    const balanced = planSemester(data);
+    expect(balanced).toEqual(planSemester({ ...data, policy: "balanced" }));
+    expect(balanced.assignments[0].room.id).toBe("small");
+    const continuity = planSemester({ ...data, policy: "teaching-continuity" });
+    expect(continuity.assignments[0].room.id).toBe("large");
+    expect(continuity.metrics).toMatchObject({ assigned: 1, verifiedTeachingRoomMisses: 0, totalPreferenceMisses: 1 });
+    expect(continuity.assignments[0].reasons.join(" ")).toContain("Preserves a verified prior room");
+    expect(JSON.stringify(data)).toBe(before);
+  });
+
+  it("keeps equipment requirements hard when a verified prior room no longer qualifies", () => {
+    const data = input([request({ requiredFeatures: ["projector"] })], [
+      { ...small, features: ["projector"] }, { ...large, features: [] },
+    ]);
+    const plan = planSemester({ ...data, policy: "teaching-continuity", verifiedTeachingRooms: { "COMP-1": ["large"] } });
+    expect(plan.assignments[0]).toMatchObject({ room: { id: "small" }, alternativeRoomIds: [] });
+    expect(plan.metrics?.verifiedTeachingRoomMisses).toBe(1);
+  });
+
+  it("retains balanced outcomes when no verified prior room is known", () => {
+    const data = input([request({ id: "A", preferredRoomIds: ["large"] }), request({ id: "B" })]);
+    const balanced = planSemester(data);
+    const continuity = planSemester({ ...data, policy: "teaching-continuity" });
+    const allocations = (plan: ReturnType<typeof planSemester>) => plan.assignments.map(({ request, room, alternativeRoomIds, datesChecked }) => ({ request, room, alternativeRoomIds, datesChecked }));
+    expect(allocations(continuity)).toEqual(allocations(balanced));
+    expect(continuity.unassigned).toEqual(balanced.unassigned);
+    expect(continuity.instructorOutcomes).toEqual(balanced.instructorOutcomes);
+    expect(continuity.metrics).toEqual({ ...balanced.metrics, verifiedTeachingRoomMisses: 0 });
+    expect(continuity.warnings.join(" ")).toContain("criterion has no effect");
+    expect(continuity.warnings.join(" ")).toContain("Missing history is unknown");
+  });
+
   it("recovers a complete solution that a first-choice greedy assignment would miss", () => {
     // C has only the large room, so greedy places C first. It then puts A in the
     // small room, leaving B blocked by A and C. The complete plan puts A and C
@@ -183,6 +264,17 @@ describe("policy allocation", () => {
     const data = input([request({ instructorId: "teacher" })]);
     data.instructorBusy = [{ ...request(), label: "Existing teaching", instructorId: "teacher" }];
     expect(planSemester(data).summary.proposed).toBe(0);
+  });
+
+  it("blocks exact full-name teacher clashes without requiring a fabricated profile", () => {
+    const data = input([request({ instructorName: "Jan Prins" })]);
+    data.instructorBusy = [{ ...request(), label: "Named current teaching", instructorName: "Prins, Jan" }];
+    expect(planSemester(data).summary.proposed).toBe(0);
+    data.instructorBusy[0].instructorName = "J. Prins";
+    expect(planSemester(data).summary.proposed).toBe(1);
+    data.instructorBusy = [];
+    data.requests.push(request({ id: "another", instructorName: "Prins, Jan" }));
+    expect(planSemester(data).summary.proposed).toBe(1);
   });
 
   it("respects exact source meeting dates rather than inventing weekly occurrences", () => {

@@ -13,8 +13,9 @@ export const SEMESTER_PLANNING_TOOL = {
       csv: {
         type: "string",
         maxLength: 100_000,
-        description: "CSV with id,title,enrollment,days,start,end,startDate,endDate and optional preferredBuilding, excludedDates, term, classNumber, instructorId, preferredRoomIds and requiredFeatures. Pipe-separate room IDs and required features. Class Number must be scoped by term. Use pipe-separated YYYY-MM-DD dates in excludedDates to skip specific course meetings. The date range is inclusive and times are local to America/New_York. Each row is a new planning request.",
+        description: "CSV with id,title,enrollment,days,start,end,startDate,endDate and optional preferredBuilding, excludedDates, term, classNumber, instructorId, courseCode, courseTopic, instructorName, preferredRoomIds and requiredFeatures. Pipe-separate room IDs and required features. Class Number must be scoped by term; never copy a past Class Number into a future request. Explicit courseCode and instructorName identify published teaching history; special topics also require courseTopic. Use pipe-separated YYYY-MM-DD dates in excludedDates to skip specific course meetings. The date range is inclusive and times are local to America/New_York. Each row is a new planning request.",
       },
+      policy: { type: "string", enum: ["balanced", "continuity", "teaching-continuity", "historical-evidence"], description: "Pending published teaching rooms influence only the explicit historical-evidence policy, after confirmed continuity and current preferences. Historical room IDs are derived on the server." },
     },
     required: ["csv"],
     additionalProperties: false,

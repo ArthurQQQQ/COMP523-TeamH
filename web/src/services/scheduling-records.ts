@@ -7,11 +7,15 @@ import { ServiceError } from "./errors";
 const text = z.string().trim().min(1).max(160);
 const optionalText = z.string().trim().max(500).nullable().optional();
 const list = z.array(text).max(50).refine((items) => new Set(items).size === items.length, "Remove duplicate entries.");
+const recordedDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((date) => {
+  const value = new Date(`${date}T00:00:00Z`);
+  return Number.isFinite(value.getTime()) && value.toISOString().slice(0, 10) === date && date <= new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
+}, "Use a valid date that is not in the future.");
 export const RecordChange = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("instructor"), id: text.optional(), name: text, email: z.string().email().nullable().optional(), preferredRoomIds: list, preferredBuilding: optionalText, requiredFeatures: list, notes: z.string().trim().max(2000).nullable().optional() }).strict(),
+  z.object({ kind: z.literal("instructor"), id: text.optional(), name: text, email: z.string().email().nullable().optional(), preferredRoomIds: list, preferredBuilding: optionalText, requiredFeatures: list, notes: z.string().trim().max(2000).nullable().optional(), uncStartDate: recordedDate.nullable().optional(), affiliationSource: optionalText, confirmAffiliation: z.boolean().optional() }).strict(),
   z.object({ kind: z.literal("room"), id: text, building: optionalText, location: optionalText, capacity: z.number().int().min(0).max(10000), features: list }).strict(),
   z.object({ kind: z.literal("link-instructor"), courseId: text, instructorId: text.nullable() }).strict(),
-  z.object({ kind: z.literal("history"), id: text.optional(), instructorId: text, roomId: text, term: z.string().regex(/^\d{4}(SP|SU|FA)$/), classNumber: z.string().regex(/^\d{1,10}$/).nullable().optional(), courseLabel: text, preferenceSatisfied: z.boolean().nullable() }).strict(),
+  z.object({ kind: z.literal("history"), id: text.optional(), instructorId: text, roomId: text, term: z.string().regex(/^\d{4}(SP|SU|FA)$/), classNumber: z.string().regex(/^\d{1,10}$/).nullable().optional(), courseLabel: text, preferenceSatisfied: z.boolean().nullable(), courseCode: text.nullable().optional(), courseTopic: text.nullable().optional(), evidenceSource: optionalText, verified: z.boolean().optional() }).strict(),
 ]);
 
 export async function schedulingRecords() {
@@ -23,16 +27,22 @@ export async function schedulingRecords() {
   return { instructors, rooms, history };
 }
 
-export async function changeSchedulingRecord(input: unknown) {
+export async function changeSchedulingRecord(input: unknown, actorEmail?: string) {
   const parsed = RecordChange.safeParse(input);
   if (!parsed.success) throw new ServiceError(parsed.error.issues.map((issue) => issue.message).join(" "), 400);
   const body = parsed.data;
   if (body.kind === "instructor") {
     const rooms = await prisma.room.count({ where: { id: { in: body.preferredRoomIds } } });
     if (rooms !== body.preferredRoomIds.length) throw new ServiceError("Choose recorded rooms for preferences.", 400);
-    const { kind: _, id, ...data } = body;
+    const { kind: _, id, confirmAffiliation, uncStartDate, affiliationSource, ...data } = body;
     void _;
-    const normalized = { ...data, email: data.email?.toLowerCase() || null, preferredBuilding: data.preferredBuilding || null, notes: data.notes || null };
+    if (confirmAffiliation && (!actorEmail || !uncStartDate || !affiliationSource?.trim())) throw new ServiceError("A confirmed UNC start date needs an evidence source and the signed-in scheduler.", 400);
+    const normalized = { ...data, email: data.email?.toLowerCase() || null, preferredBuilding: data.preferredBuilding || null, notes: data.notes || null,
+      ...(uncStartDate !== undefined || affiliationSource !== undefined || confirmAffiliation !== undefined ? {
+        uncStartDate: uncStartDate ? new Date(`${uncStartDate}T00:00:00Z`) : null, affiliationSource: affiliationSource || null,
+        affiliationConfirmedAt: confirmAffiliation ? new Date() : null, affiliationConfirmedBy: confirmAffiliation ? actorEmail : null,
+      } : {}),
+    };
     return id ? prisma.instructorProfile.update({ where: { id }, data: normalized }) : prisma.instructorProfile.create({ data: normalized });
   }
   if (body.kind === "room") {
@@ -49,8 +59,17 @@ export async function changeSchedulingRecord(input: unknown) {
   if (!(await prisma.room.findUnique({ where: { id: body.roomId } }))) throw new ServiceError("Choose a recorded room.", 400);
   const { kind: _, id, ...data } = body;
   void _;
-  const identityKey = data.classNumber ? `class:${data.classNumber}` : `course:${data.courseLabel.toLowerCase().replace(/\s+/g, " ")}`;
-  const record = { ...data, identityKey, recordedAt: new Date() };
+  const courseCode = data.courseCode?.normalize("NFKC").trim().toUpperCase().replace(/^([A-Z]+)\s*(\d)/, "$1 $2") || null;
+  const topicKey = (data.courseTopic ?? "").normalize("NFKC").trim().replace(/\s+/gu, " ").toLocaleLowerCase("en-US");
+  const identityKey = data.classNumber ? `class:${data.classNumber}` : courseCode
+    ? `course:${JSON.stringify([courseCode.replace(/\s+/gu, ""), topicKey])}`
+    : `course:${data.courseLabel.toLowerCase().replace(/\s+/g, " ")}`;
+  if (data.verified && (!actorEmail || !data.courseCode?.trim() || !data.evidenceSource?.trim())) throw new ServiceError("Verified teaching history needs a course code, evidence source and the signed-in scheduler.", 400);
+  const record = { ...data, identityKey, recordedAt: new Date(),
+    courseCode,
+    courseTopic: data.courseTopic?.trim() || null, evidenceSource: data.evidenceSource || null,
+    verified: Boolean(data.verified), verifiedBy: data.verified ? actorEmail : null, verifiedAt: data.verified ? new Date() : null,
+  };
   if (id) return prisma.assignmentHistory.update({ where: { id }, data: record });
   return prisma.assignmentHistory.upsert({
     where: { instructorId_term_identityKey: { instructorId: data.instructorId, term: data.term, identityKey } },

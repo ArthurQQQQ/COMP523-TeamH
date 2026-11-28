@@ -24,4 +24,13 @@ describe("isolated demo startup", () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("approved test budget");
   });
+  it.each([
+    { COMP523_AGENT_BUDGET_USD: "0", OPENROUTER_MODEL: "openai/gpt-4.1-mini" },
+    { COMP523_AGENT_BUDGET_USD: "1", OPENROUTER_MODEL: "openrouter/free" },
+    { COMP523_AGENT_BUDGET_USD: "", OPENROUTER_MODEL: "openrouter/free" },
+  ])("free-only startup rejects paid models, positive or missing allowances before networking %#", (extra) => {
+    const result = spawnSync(process.execPath, [script], { encoding: "utf8", env: { NODE_ENV: "test", PATH: process.env.PATH, COMP523_DEMO_DATABASE_URL: "postgresql://localhost/comp523_agent_demo", COMP523_DEMO_MODEL: "true", COMP523_AGENT_FREE_ONLY: "true", OPENROUTER_API_KEY: "fictional-key", ...extra }, timeout: 3000 });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("approved test budget");
+  });
 });

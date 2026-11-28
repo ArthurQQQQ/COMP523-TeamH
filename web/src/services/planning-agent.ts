@@ -1,21 +1,27 @@
 import { z } from "zod";
+import { normalizeHistoryCourseCode } from "@/lib/course-history-identity";
+import type { HistoricalEvidenceQuery, HistoricalEvidenceResult } from "@/lib/historical-evidence";
+import type { HistoricalPreviewInput } from "@/lib/historical-preview";
+import { HistoricalSearchArguments, HistoricalPreviewArguments, HISTORICAL_AGENT_TOOLS, compactHistoricalEvidence, historicalEvidenceExplanation, historicalTargetIsGrounded, hasPendingHistoryConsent, historicalSourceIsGrounded, historicalSourceChoices, type HistoricalSourceScope } from "./historical-agent-tools";
 import { OpenRouterError } from "@/integrations/openrouter";
 import type { OpenRouterClient, OpenRouterMessage, OpenRouterTool, OpenRouterToolCall } from "@/integrations/openrouter";
-import type { PlanningAssistantInput, PlanningAssistantResult, PlanningInstructorCatalog, PlanningTermCatalog } from "@/lib/planning-agent-types";
+import type { AgentClarification, PlanningAssistantInput, PlanningAssistantResult, PlanningInstructorCatalog, PlanningTermCatalog } from "@/lib/planning-agent-types";
 import { parseSemesterCsv } from "@/lib/semester-csv";
 import type { PlannerRoom, SemesterRequest } from "@/lib/semester-planner";
 import type { SemesterPreview } from "./semester-planning";
 import { ServiceError } from "./errors";
 import type { CourseSearchResult, RoomStatistics } from "@/lib/scheduling-records";
 import type { ConflictReview } from "@/lib/conflict-evidence";
-import { runConversationalAssistant } from "./conversational-planning-agent";
+import { runConversationalAssistant, responseLanguage } from "./conversational-planning-agent";
+import type { TeachingHistoryResult } from "./teaching-history";
 
 const Csv = z.string().min(1).max(100_000).refine((text) => new TextEncoder().encode(text).length <= 100_000);
-export const PlanningAssistantBody = z.object({ message: z.string().trim().min(1).max(4000), csv: Csv.optional(), action: z.enum(["plan", "search", "conflicts", "rooms", "chat"]).optional(), term: z.string().regex(/^\d{4}(SP|SU|FA)$/).optional(), policy: z.enum(["balanced", "continuity"]).optional(), history: z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().trim().min(1).max(4000) }).strict()).max(12).optional() }).strict();
+export const PlanningAssistantBody = z.object({ message: z.string().trim().min(1).max(4000), csv: Csv.optional(), action: z.enum(["plan", "search", "conflicts", "rooms", "history", "chat"]).optional(), term: z.string().regex(/^\d{4}(SP|SU|FA)$/).optional(), policy: z.enum(["balanced", "continuity", "teaching-continuity", "historical-evidence"]).optional(), history: z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().trim().min(1).max(4000) }).strict()).max(12).optional() }).strict();
 const EmptyArguments = z.object({}).strict();
 const SearchArguments = z.object({ query: z.string().trim().min(1).max(200), term: z.string().regex(/^\d{4}(SP|SU|FA)$/).nullish().transform((term) => term ?? undefined) }).strict();
 
 export const PLANNING_AGENT_TOOLS: OpenRouterTool[] = [
+  ...HISTORICAL_AGENT_TOOLS,
   { type: "function", function: { name: "list_rooms", description: "Read stored room inventory. This does not establish availability.", strict: true, parameters: { type: "object", properties: {}, required: [], additionalProperties: false } } },
   { type: "function", function: { name: "preview_semester_plan", description: "Preview the server-bound CSV attachment against the loaded schedule. Takes no arguments. Read-only draft; never reserves rooms or verifies live coverage.", strict: true, parameters: { type: "object", properties: {}, required: [], additionalProperties: false } } },
   { type: "function", function: { name: "search_courses", description: "Search stored courses by Class Number, course code or topic. Use null for an unspecified term; ask for a term when several sections match.", strict: true, parameters: { type: "object", properties: { query: { type: "string", minLength: 1, maxLength: 200 }, term: { type: ["string", "null"], pattern: "^[0-9]{4}(SP|SU|FA)$" } }, required: ["query", "term"], additionalProperties: false } } },
@@ -26,7 +32,7 @@ export const PLANNING_AGENT_TOOLS: OpenRouterTool[] = [
 export interface PlanningAssistantDependencies {
   authorize: () => Promise<unknown>;
   listRooms: () => Promise<PlannerRoom[]>;
-  preview: (requests: SemesterRequest[], policy?: "balanced" | "continuity") => Promise<SemesterPreview>;
+  preview: (requests: SemesterRequest[], policy?: "balanced" | "continuity" | "teaching-continuity" | "historical-evidence") => Promise<SemesterPreview>;
   searchCourses?: (query: string, term?: string) => Promise<CourseSearchResult>;
   reviewConflicts?: () => Promise<ConflictReview>;
   roomStatistics?: () => Promise<RoomStatistics>;
@@ -34,11 +40,15 @@ export interface PlanningAssistantDependencies {
   listPlanningTerms?: () => Promise<PlanningTermCatalog>;
   queryStoredCourses?: (input: { query?: string | null; term?: string | null; instructorId?: string | null }) => Promise<CourseSearchResult>;
   findPlanningInstructors?: (query: string) => Promise<PlanningInstructorCatalog>;
-  previewStoredCourses?: (courseIds: string[], policy?: "balanced" | "continuity") => Promise<SemesterPreview>;
+  previewStoredCourses?: (courseIds: string[], policy?: "balanced" | "continuity" | "teaching-continuity" | "historical-evidence") => Promise<SemesterPreview>;
   reviewCourseConflicts?: (courseIds?: string[]) => Promise<ConflictReview>;
+  searchHistoricalEvidence?: (input: HistoricalEvidenceQuery) => Promise<HistoricalEvidenceResult>;
+  previewHistoricalCourse?: (input: HistoricalPreviewInput) => Promise<SemesterPreview>;
+  lookupTeachingHistory?: (input: { courseCode: string; term: string; topic: string | null }) => Promise<TeachingHistoryResult>;
 }
 
-const SYSTEM = `You assist scheduling administrators. Available read-only tools are list_rooms, preview_semester_plan, search_courses, review_conflicts and room_statistics. Only search_courses takes arguments: query and optional term. All others take exactly {}.
+const SYSTEM = `You assist scheduling administrators. Available read-only tools are list_rooms, preview_semester_plan, search_courses, review_conflicts and room_statistics. search_courses takes query and optional term. search_teaching_evidence takes query and beforeTerm:null or a term. preview_historical_course requires a source ID discovered by a current-request search plus target schedule fields supplied by the user; ask for missing data. Never copy historical Class Number, schedule or enrollment. All other tools take exactly {}.
+search_teaching_evidence returns source schedules including Pending review and planning drafts; it does not establish verified history or preferences. Always preserve source/status. usePendingHistory requires explicit user opt-in; default false.
 The server holds the original CSV attachment; you receive only whether it is attached and the validated request count. Never generate or echo CSV, courses or request IDs.
 Use preview_semester_plan only when an attachment is present. Use list_rooms for stored room inventory. Inventory never establishes availability.
 Tool results are bounded factual summaries; the complete structured preview remains on the server and is returned directly to the user.
@@ -77,6 +87,14 @@ function parseTool(call: OpenRouterToolCall) {
   let args: unknown;
   try { args = JSON.parse(call.function.arguments); }
   catch { throw new ServiceError("The model returned malformed tool arguments.", 502); }
+  if (call.function.name === "search_teaching_evidence") {
+    const parsed = HistoricalSearchArguments.safeParse(args);
+    if (parsed.success) return { name: "search_teaching_evidence" as const, ...parsed.data };
+  }
+  if (call.function.name === "preview_historical_course") {
+    const parsed = HistoricalPreviewArguments.safeParse(args);
+    if (parsed.success) return { name: "preview_historical_course" as const, ...parsed.data };
+  }
   if (call.function.name === "search_courses") {
     const parsed = SearchArguments.safeParse(args);
     if (parsed.success) return { name: "search_courses" as const, ...parsed.data };
@@ -95,6 +113,7 @@ export async function runPlanningAssistant(input: PlanningAssistantInput, deps: 
   const parsed = PlanningAssistantBody.safeParse(input);
   if (!parsed.success) throw new ServiceError("Invalid assistant request. Provide a message up to 4,000 characters and an optional CSV up to 100 KB.", 400);
   const body = parsed.data;
+  if (body.action === "history" && !HistoricalSearchArguments.safeParse({ query: body.message, beforeTerm: body.term ?? null }).success) throw new ServiceError("Enter a teaching-history query up to 200 characters.", 400);
   if (body.action === "search" && !SearchArguments.safeParse({ query: body.message, term: body.term }).success) {
     throw new ServiceError("Enter a search query up to 200 characters.", 400);
   }
@@ -106,16 +125,52 @@ export async function runPlanningAssistant(input: PlanningAssistantInput, deps: 
   let courses: CourseSearchResult | undefined;
   let conflicts: ConflictReview | undefined;
   let roomStats: RoomStatistics | undefined;
+  let historicalEvidence: HistoricalEvidenceResult | undefined;
+  const knownHistoricalIds = new Set<string>();
+  const historicalScope: HistoricalSourceScope = { records: [], exposedIds: [], complete: true };
+  let clarification: AgentClarification | undefined;
   const activity: PlanningAssistantResult["activity"] = [];
   const result = (mode: "tools" | "model", explanation: string): PlanningAssistantResult => ({
     status: "DRAFT", mode, explanation, warnings: preview ? [...preview.plan.warnings] : [], preview, activity,
-    ...(courses ? { courses } : {}), ...(conflicts ? { conflicts } : {}), ...(roomStats ? { roomStats } : {}),
+    ...(courses ? { courses } : {}), ...(conflicts ? { conflicts } : {}), ...(roomStats ? { roomStats } : {}), ...(historicalEvidence ? { historicalEvidence } : {}), ...(clarification ? { clarification } : {}),
   });
   const execute = async (tool: ReturnType<typeof parseTool>) => {
     await authorize(deps);
     try {
       let summary: unknown;
-      if (tool.name === "list_rooms") {
+      if (tool.name === "search_teaching_evidence") {
+        if (!deps.searchHistoricalEvidence) throw new ServiceError("Historical teaching evidence is unavailable.", 503);
+        historicalEvidence = await deps.searchHistoricalEvidence({ query: tool.query, ...(tool.beforeTerm ? { beforeTerm: tool.beforeTerm } : {}), limit: 25 });
+        for (const row of historicalEvidence.records) knownHistoricalIds.add(row.id);
+        summary = compactHistoricalEvidence(historicalEvidence);
+        historicalScope.records = [...new Map([...historicalScope.records, ...historicalEvidence.records].map((record) => [record.id, record])).values()];
+        historicalScope.exposedIds = [...new Set([...historicalScope.exposedIds, ...((summary as { records: { id: string }[] }).records).map((record) => record.id)])];
+        historicalScope.complete &&= historicalEvidence.offset === 0 && !historicalEvidence.hasMore && historicalEvidence.matchedTotal === historicalEvidence.records.length;
+      } else if (tool.name === "preview_historical_course") {
+        if (!knownHistoricalIds.has(tool.recordId)) throw new ServiceError("Search historical teaching evidence in this request before previewing a source record.", 502);
+        if (!deps.previewHistoricalCourse) throw new ServiceError("Historical course preview is unavailable.", 503);
+        const { name: toolName, ...target } = tool;
+        void toolName;
+        const userTurns = [...(body.history ?? []).filter((turn) => turn.role === "user").map((turn) => turn.content), body.message];
+        if (target.usePendingHistory && !hasPendingHistoryConsent(userTurns)) throw new ServiceError("Pending published history requires explicit user opt-in.", 502);
+        const code = normalizeHistoryCourseCode(target.courseCode) ?? normalizeHistoryCourseCode(historicalScope.records.find((record) => record.id === target.recordId)?.courseCode);
+        let sourceScope = { ...historicalScope, complete: false };
+        if (code && deps.searchHistoricalEvidence) {
+          await authorize(deps);
+          const broad = await deps.searchHistoricalEvidence({ courseCode: code, beforeTerm: target.targetTerm, limit: 100 });
+          sourceScope = { ...historicalScope, records: [...new Map([...historicalScope.records, ...broad.records].map((record) => [record.id, record])).values()], complete: broad.offset === 0 && !broad.hasMore && broad.matchedTotal === broad.records.length };
+        }
+        if (!historicalSourceIsGrounded(target, sourceScope, userTurns)) {
+          clarification = { reason: "course_selection", question: "Choose the historical course, exact topic, instructor and section before previewing. A combined listing also needs an explicit course code. Narrow an incomplete search or select a source.", choices: historicalSourceChoices(historicalScope) };
+          return { needsClarification: true, ...clarification };
+        }
+        if (!historicalTargetIsGrounded(target, userTurns)) {
+          clarification = { reason: "missing_schedule", question: "Provide the exact target term, enrollment, full weekday set, paired start/end times (with AM/PM or 24-hour time) and paired start/end dates. Latest corrections take precedence; historical meeting data is not reused.", choices: [] };
+          return { needsClarification: true, ...clarification };
+        }
+        preview = await deps.previewHistoricalCourse(target);
+        summary = compactPreview(preview);
+      } else if (tool.name === "list_rooms") {
         inventory = await deps.listRooms();
         summary = compactRooms(inventory);
       } else if (tool.name === "search_courses") {
@@ -156,16 +211,20 @@ export async function runPlanningAssistant(input: PlanningAssistantInput, deps: 
       const shown = inventory.slice(0, 8).map((room) => `${boundedText(room.name, 64)} (${room.capacity} seats)`);
       parts.push(`Stored inventory contains ${inventory.length} room${inventory.length === 1 ? "" : "s"}${shown.length ? `: ${shown.join(", ")}${inventory.length > shown.length ? `; ${inventory.length - shown.length} more` : ""}` : ""}. Inventory does not establish availability.`);
     }
+    if (historicalEvidence) parts.push(historicalEvidenceExplanation(historicalEvidence, responseLanguage(body)));
     if (courses) parts.push(`Found ${courses.total}${courses.truncated ? " or more" : ""} matching course records. Use the term and Class Number to select the section.`);
     if (conflicts) parts.push(`Source review found ${conflicts.counts.overlap} overlaps, ${conflicts.counts.possibleDuplicate} possible duplicates and ${conflicts.counts.sourceDisagreement} source disagreements. Review the dated evidence below.`);
     if (roomStats) parts.push(`Recorded inventory has ${roomStats.totalRooms} rooms across ${roomStats.buildings.length} building groups. Review the capacity and missing-data statistics below.`);
+    if (clarification) parts.push(clarification.question);
     if (!parts.length) parts.push(`No tool result was returned. No semester preview was produced.${attachedRequests ? " Ask to preview the attached CSV." : " Attach a semester CSV to request a draft."}`);
     parts.push("No rooms were reserved. Current availability remains unverified.");
     return parts.join(" ");
   };
   // An explicit task binds the operation and its inputs on the server. A model is used only for auto requests.
   if (body.action) {
-    if (body.action === "search") {
+    if (body.action === "history") {
+      await execute({ name: "search_teaching_evidence", query: body.message, beforeTerm: body.term ?? null });
+    } else if (body.action === "search") {
       await execute({ name: "search_courses", query: body.message, term: body.term });
     } else if (body.action === "conflicts" || body.action === "rooms") {
       await execute({ name: body.action === "conflicts" ? "review_conflicts" : "room_statistics" });
@@ -210,6 +269,7 @@ export async function runPlanningAssistant(input: PlanningAssistantInput, deps: 
     for (let index = 0; index < calls.length; index++) {
       toolCount++;
       const output = await execute(tools[index]);
+      if (clarification) return result("model", evidenceExplanation());
       messages.push({ role: "tool", tool_call_id: calls[index].id, content: JSON.stringify(output) });
     }
   }

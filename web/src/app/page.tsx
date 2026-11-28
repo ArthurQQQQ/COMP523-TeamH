@@ -1,4 +1,4 @@
-import { auth, devAdmin, isAdmin, signIn, signOut } from "@/auth";
+import { devAdmin, requireWorkspaceAccess, signIn, signOut, workspaceSignInProviders } from "@/auth";
 import type { CalendarItem } from "@/components/ScheduleCalendar";
 import ScheduleExplorer from "@/components/ScheduleExplorer";
 import SemesterPlanner from "@/components/SemesterPlanner";
@@ -7,7 +7,12 @@ import WorkspaceShell from "@/components/WorkspaceShell";
 import { integrationMode } from "@/integrations/types";
 import OtherBuildings from "@/components/OtherBuildings";
 import TableTabs from "@/components/TableTabs";
+import AnnualCsvImportPanel from "@/components/AnnualCsvImportPanel";
 import SchedulingRecords from "@/components/SchedulingRecords";
+import AdminAccessPanel from "@/components/AdminAccessPanel";
+import RoomEvaluationPanel from "@/components/RoomEvaluationPanel";
+import FacultyAccountPanel from "@/components/FacultyAccountPanel";
+import HistoryWorkspace from "@/components/HistoryWorkspace";
 import { getTwentyFiveLiveClient, twentyFiveLiveMode } from "@/integrations/twentyfive-live";
 import type { OtherBuildingCourse } from "@/integrations/twentyfive-live/export-file";
 import { getSchedule } from "@/lib/schedule-data";
@@ -36,10 +41,16 @@ async function otherBuildingCourses(): Promise<OtherBuildingCourse[]> {
 }
 
 export default async function Home() {
-  const [session, schedule] = await Promise.all([auth(), getSchedule()]);
+  const access = await requireWorkspaceAccess();
+  if (!access) {
+    const providers = workspaceSignInProviders();
+    return <main className="workspace-sign-in"><section className="view-panel"><p className="sign-in-brand">ScheduleSync</p><h1>University sign-in</h1><p>Use your approved UNC account. A workspace administrator assigns your department and permissions.</p>{providers.length ? <div className="sign-in-actions">{providers.map((provider) => <form key={provider.id} action={async () => { "use server"; await signIn(provider.id); }}><button className="ui-button ui-button-primary">{provider.label}</button></form>)}</div> : <p className="notice notice-warning">University sign-in is not configured on this host. Ask the workspace administrator to configure an approved provider.</p>}<p className="evidence-note">An email domain alone does not grant access. If you already signed in, ask an administrator to check your permission record.</p><form action={async () => { "use server"; await signOut(); }}><button className="ui-button ui-button-subtle">Use another account</button></form></section></main>;
+  }
+  const schedule = await getSchedule();
   const { rooms, meetings, reservations, conflicts, conflictGroups, capacityIssues, lastSyncs } = schedule;
   const dev = devAdmin();
-  const canEdit = Boolean(dev) || isAdmin(session?.user?.email);
+  const canEdit = access.role === "ADMIN" || access.role === "SCHEDULER";
+  const canManageAccess = access.role === "ADMIN";
   const elsewhere = canEdit ? await otherBuildingCourses() : [];
 
   const conflictIds = new Set(conflicts.flatMap((c) => [c.meetingId, c.otherMeetingId]));
@@ -147,9 +158,9 @@ export default async function Home() {
 
   const account = dev ? (
     <span className="account-pill"><span className="account-avatar" aria-hidden="true">D</span><span>Demo administrator</span></span>
-  ) : session?.user ? (
+  ) : access ? (
     <form className="account-form" action={async () => { "use server"; await signOut(); }}>
-      <span title={session.user.email ?? undefined}>{isAdmin(session.user.email) ? "Administrator" : "View only"}</span>
+      <span title={`${access.email}${access.unit ? ` · ${access.unit.name}` : ""}`}>{access.role === "ADMIN" ? "Administrator" : access.role === "SCHEDULER" ? "Scheduler" : access.role === "FACULTY" ? "Faculty" : "Viewer"}</span>
       <button className="ui-button ui-button-subtle">Sign out</button>
     </form>
   ) : (
@@ -226,7 +237,7 @@ export default async function Home() {
       </section>}
       semester={<SemesterPlanner canEdit={canEdit} />}
       assistant={<AgentAssistant canEdit={canEdit} />}
-      courses={<>{canEdit && <SchedulingRecords/>}<TableTabs tabs={[
+      courses={<>{canEdit && <HistoryWorkspace canEdit={canEdit}/>}{canEdit && <AnnualCsvImportPanel initialYear={Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", year: "numeric" }).format(new Date()))}/>}{canManageAccess && <AdminAccessPanel/>}{(access.role === "FACULTY" || (canEdit && access.instructorId)) && <FacultyAccountPanel/>}{canEdit && <SchedulingRecords/>}{(canEdit || (access.role === "FACULTY" && access.instructorId)) && <RoomEvaluationPanel canConfirm={canEdit}/>}<TableTabs tabs={[
         { id: "cs-rooms", label: `CS rooms (${meetings.length})`, content: <section className="course-panel view-panel"><div className="panel-heading"><h2>Loaded course meetings</h2><p>Review room assignments, enrollment and source data.</p></div>
         {meetings.length ? <div className="course-table-scroll"><table className="course-table">
           <thead><tr><th scope="col">Course</th><th scope="col">Title</th><th scope="col">Days</th><th scope="col">Time</th><th scope="col">Room</th><th scope="col">Enrollment / seats</th><th scope="col">Source</th></tr></thead>

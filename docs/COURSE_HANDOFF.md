@@ -1,5 +1,7 @@
 # COMP 523 Team H delivery plan
 
+November 27 update: the current candidate includes yearly CSV import, 336 pending historical observations and real Chinese Agent tool orchestration on an explicitly zero-cost OpenRouter model. See [fresh free-Agent verification](VERIFICATION-2026-11-27-FREE-AGENT.md), [policy review](POLICY_REVIEW_2026-11-27.md) and [closeout register](CLOSEOUT_2026-11-27.md). Course delivery requires a runnable package, documentation, website materials and videos. Public production deployment and real UNC SSO are separate items for client-scope acceptance, rather than universal course prerequisites.
+
 November 24 implementation update: course identity, exact-date conflict evidence, instructor records,
 room metadata and bounded policy planning are implemented locally. See the [current handoff](AGENT_COMPLETION_2026-11-24.md)
 and [current verification](VERIFICATION-2026-11-24.md). Public-site publication, client acceptance and
@@ -22,6 +24,8 @@ The published weekly milestones say “EOW” without specifying a day or time. 
 Each Section 2 student prepares their own confidential report, including a project reflection and an allocation of $100 across the team with justification. Follow the individual submission instructions in the final submission page and keep these reports off the team website. [Individual report instructions](https://www.cs.unc.edu/~stotts/COMP523-F26/handin.html)
 
 ## Demonstrate the product
+
+For the current real-AI presentation, use [the final English script](FINAL_DEMO_2026-11-27.md) and [zero-cost Agent setup](CONVERSATIONAL_AGENT.md). The older walkthrough below is the optional tools-mode fallback and does not require a model credential.
 
 1. Open the local site at `http://127.0.0.1:3016`. Show the Calendar day and week views, find a room by name or minimum capacity, and open a course or booking detail. Show the loaded data source and any schedule or capacity issues.
 2. Open **Semester**, select **Load fictional example**, and select **Generate read-only draft**. Review the proposed rooms and dates checked. Point out that the draft uses the loaded schedule and that each recommendation requires current availability and source coverage to be checked before booking.
@@ -47,7 +51,7 @@ npx next typegen
 npx tsc --noEmit
 npm run lint
 npm test
-npm run build
+npm run build -- --webpack
 npx playwright install chromium
 COMP523_E2E_BASE_URL=http://127.0.0.1:3016 npm run test:e2e -- --project=chromium --workers=1
 ```

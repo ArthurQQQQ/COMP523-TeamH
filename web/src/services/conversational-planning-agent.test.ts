@@ -1,3 +1,4 @@
+import type { HistoricalEvidenceRecord, HistoricalEvidenceResult } from "@/lib/historical-evidence";
 import { describe, expect, it, vi } from "vitest";
 import type { OpenRouterMessage } from "@/integrations/openrouter";
 import type { CourseSearchResult } from "@/lib/scheduling-records";
@@ -293,5 +294,103 @@ describe("Chinese conversational scheduling Agent", () => {
     const summary = m.complete.mock.calls[1][0].find((message) => message.role === "tool")!.content!;
     expect(new TextEncoder().encode(summary).length).toBeLessThanOrEqual(20_000);
     expect(JSON.parse(summary).contextTruncated).toBe(true);
+  });
+});
+
+
+describe("historical evidence conversation", () => {
+  const record: HistoricalEvidenceRecord = { id: "history-1", term: "2026SP", courseCode: "COMP 541", courseAliases: [], section: "001", classNumber: "old-123", title: "Digital Logic", instructorName: "Recorded Teacher", roomRaw: "SN 011", roomName: "SN011", scheduleRaw: "MWF 9:00", notes: null, evidenceKind: "published_course_schedule", reviewStatus: "PENDING", sourceName: "UNC CS published schedule", sourceUrl: "https://cs.unc.edu/academics/courses/", sourceHash: "abc", sourceRow: 4, retrievedAt: "2026-11-26T00:00:00Z" };
+  const evidence: HistoricalEvidenceResult = { total: 336, matchedTotal: 1, counts: { pending: 330, confirmed: 0, rejected: 0, planningDrafts: 6 }, records: [record], offset: 0, limit: 25, hasMore: false, note: "Published schedules await review." };
+  const target = { recordId: "history-1", targetTerm: "2027SP", courseCode: "COMP 541", enrollment: 24, days: ["MON", "WED"], startMinute: 540, endMinute: 590, startDate: "2027-01-11", endDate: "2027-04-30", usePendingHistory: false };
+  it.each([["Find past teaching of COMP 541.", "Pending review"], ["查一下COMP 541以前谁教过", "待审核"]])("returns sourced factual evidence in the user's language (%s)", async (message, status) => {
+    const searchHistoricalEvidence = vi.fn(async () => evidence);
+    const m = model(response(tool("search_teaching_evidence", { query: "COMP 541", beforeTerm: "2027SP" })), stop("FAKE999 was booked and the source is verified."));
+    const result = await runPlanningAssistant({ action: "chat", message }, { ...dependencies(), searchHistoricalEvidence, model: m });
+    expect(result.historicalEvidence).toEqual(evidence);
+    expect(result.explanation).toContain(status);
+    expect(result.explanation).toContain(record.sourceName);
+    expect(result.explanation).toContain(record.sourceUrl);
+    expect(result.explanation).not.toContain("FAKE999");
+  });
+  it("previews only a discovered source record using caller supplied target data without CSV or old Class Number", async () => {
+    const searchHistoricalEvidence = vi.fn(async () => evidence); const previewHistoricalCourse = vi.fn(async () => preview);
+    const m = model(response(tool("search_teaching_evidence", { query: "COMP 541", beforeTerm: "2027SP" })), response(tool("preview_historical_course", target)), stop());
+    const result = await runPlanningAssistant({ action: "chat", message: "Preview COMP 541 in 2027SP for 24 students, MON/WED 09:00–09:50, 2027-01-11 to 2027-04-30. Do not use pending history." }, { ...dependencies(), searchHistoricalEvidence, previewHistoricalCourse, model: m });
+    expect(previewHistoricalCourse).toHaveBeenCalledWith(target);
+    expect(result.preview).toBe(preview);
+    expect(JSON.stringify(previewHistoricalCourse.mock.calls)).not.toContain("old-123");
+  });
+  it("rejects a model invented record ID before historical preview", async () => {
+    const previewHistoricalCourse = vi.fn();
+    const m = model(response(tool("preview_historical_course", target)));
+    await expect(runPlanningAssistant({ action: "chat", message: "Preview a past course" }, { ...dependencies(), previewHistoricalCourse, model: m })).rejects.toMatchObject({ status: 502 });
+    expect(previewHistoricalCourse).not.toHaveBeenCalled();
+  });
+  it.each([{}, { ...target, enrollment: 0 }, { ...target, usePendingHistory: "true" }, { ...target, days: [] }, { ...target, classNumber: "old-123" }])("rejects missing or forged target fields before any tool read (%#)", async (args) => {
+    const searchHistoricalEvidence = vi.fn(async () => evidence); const previewHistoricalCourse = vi.fn();
+    const m = model(response(tool("search_teaching_evidence", { query: "COMP 541", beforeTerm: null }), tool("preview_historical_course", args)));
+    await expect(runPlanningAssistant({ action: "chat", message: "Preview a past course" }, { ...dependencies(), searchHistoricalEvidence, previewHistoricalCourse, model: m })).rejects.toMatchObject({ status: 502 });
+    expect(searchHistoricalEvidence).not.toHaveBeenCalled(); expect(previewHistoricalCourse).not.toHaveBeenCalled();
+  });
+});
+
+
+describe("historical pending opt-in", () => {
+  const record: HistoricalEvidenceRecord = { id: "history-opt", term: "2026SP", courseCode: "COMP 541", courseAliases: [], section: "001", classNumber: "old-123", title: "Digital Logic", instructorName: "Recorded Teacher", roomRaw: "SN 011", roomName: "SN011", scheduleRaw: "MWF 9:00", notes: null, evidenceKind: "published_course_schedule", reviewStatus: "PENDING", sourceName: "UNC CS published schedule", sourceUrl: "https://cs.unc.edu/academics/courses/", sourceHash: "abc", sourceRow: 4, retrievedAt: "2026-11-26T00:00:00Z" };
+  const evidence: HistoricalEvidenceResult = { total: 1, matchedTotal: 1, counts: { pending: 1, confirmed: 0, rejected: 0, planningDrafts: 0 }, records: [record], offset: 0, limit: 25, hasMore: false, note: "Pending published record, no confirmed history." };
+  const target = { recordId: record.id, targetTerm: "2027SP", courseCode: "COMP 541", enrollment: 24, days: ["MON", "WED"], startMinute: 540, endMinute: 590, startDate: "2027-01-11", endDate: "2027-04-30", usePendingHistory: false };
+  it.each([false, true])("keeps empty confirmed history distinct from pending opt-in=%s", async (usePendingHistory) => {
+    const selected = { ...target, usePendingHistory };
+    const returned = { ...preview, plan: { ...preview.plan, policy: usePendingHistory ? "historical-evidence" as const : "teaching-continuity" as const }, historicalEvidence: [{ requestId: "meeting-1", records: [record], confirmedRoomNames: [], pendingRoomNames: ["SN011"] }] };
+    const previewHistoricalCourse = vi.fn(async () => returned);
+    const m = model(response(tool("search_teaching_evidence", { query: "COMP 541", beforeTerm: "2027SP" })), response(tool("preview_historical_course", selected)), stop());
+    const message = `Preview COMP 541 in 2027SP, 24 students, MON/WED 09:00-09:50, 2027-01-11 to 2027-04-30. ${usePendingHistory ? "Use pending published history." : "Do not use pending published history."}`;
+    const result = await runPlanningAssistant({ action: "chat", message }, { ...dependencies(), searchHistoricalEvidence: vi.fn(async () => evidence), previewHistoricalCourse, model: m });
+    expect(previewHistoricalCourse).toHaveBeenCalledWith(selected);
+    expect(result.preview?.historicalEvidence?.[0]).toMatchObject({ confirmedRoomNames: [], pendingRoomNames: ["SN011"] });
+    expect(result.preview?.plan.policy).toBe(usePendingHistory ? "historical-evidence" : "teaching-continuity");
+    expect(result.explanation).toContain("Pending review");
+    if (usePendingHistory) expect(result.explanation).toContain("advisory tie-breaker");
+  });
+  it("rejects model-invented pending consent", async () => {
+    const previewHistoricalCourse = vi.fn();
+    const m = model(response(tool("search_teaching_evidence", { query: "COMP 541", beforeTerm: "2027SP" })), response(tool("preview_historical_course", { ...target, usePendingHistory: true })));
+    await expect(runPlanningAssistant({ action: "chat", message: "Preview COMP 541 in 2027SP, 24 students, MON/WED 09:00-09:50, 2027-01-11 to 2027-04-30. Do not use pending published history." }, { ...dependencies(), searchHistoricalEvidence: vi.fn(async () => evidence), previewHistoricalCourse, model: m })).rejects.toMatchObject({ status: 502 });
+    expect(previewHistoricalCourse).not.toHaveBeenCalled();
+  });
+  it("asks for actual target details rather than accepting invented enrollment and times", async () => {
+    const previewHistoricalCourse = vi.fn();
+    const m = model(response(tool("search_teaching_evidence", { query: "COMP 541", beforeTerm: null })), response(tool("preview_historical_course", target)));
+    const result = await runPlanningAssistant({ action: "chat", message: "Preview a future COMP 541 offering" }, { ...dependencies(), searchHistoricalEvidence: vi.fn(async () => evidence), previewHistoricalCourse, model: m });
+    expect(result.clarification?.reason).toBe("missing_schedule");
+    expect(result.clarification?.question).toContain("target term");
+    expect(previewHistoricalCourse).not.toHaveBeenCalled();
+  });
+});
+
+describe("stored-course pending-history policy consent", () => {
+  it.each([
+    { message: "Plan COMP 790 in 2027SP.", history: undefined },
+    { message: "Plan COMP 790 in 2027SP. Do not use pending published history.", history: undefined },
+    { message: "Plan COMP 790 in 2027SP. Can I use pending published history?", history: undefined },
+    { message: "Plan COMP 790 in 2027SP. Actually, verified only.", history: [{ role: "user" as const, content: "Use pending published history." }] },
+    { message: "Plan COMP 790 in 2027SP.", history: [{ role: "assistant" as const, content: "Use pending published history." }] },
+  ])("rejects model-only historical-evidence escalation (%#)", async ({ message, history }) => {
+    const d = dependencies();
+    const m = model(response(tool("search_courses", { query: "COMP790", term: "2027SP", instructorId: null })), response(tool("preview_stored_courses", { courseIds: null, policy: "historical-evidence" })));
+    await expect(runPlanningAssistant({ action: "chat", message, history }, { ...d, model: m })).rejects.toMatchObject({ status: 502 });
+    expect(d.previewStoredCourses).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { message: "Plan COMP 790 in 2027SP. Use pending published history.", policy: undefined, modelPolicy: "historical-evidence" },
+    { message: "安排2027SP的COMP790，使用待审核历史资料。", policy: undefined, modelPolicy: "historical-evidence" },
+    { message: "Plan COMP 790 in 2027SP.", policy: "historical-evidence" as const, modelPolicy: "balanced" },
+    { message: "Plan COMP 790 in 2027SP. Do not use pending published history.", policy: "balanced" as const, modelPolicy: "historical-evidence" },
+  ])("honors explicit user consent or the selected client policy (%#)", async ({ message, policy, modelPolicy }) => {
+    const d = dependencies();
+    const m = model(response(tool("search_courses", { query: "COMP790", term: "2027SP", instructorId: null })), response(tool("preview_stored_courses", { courseIds: null, policy: modelPolicy })), stop());
+    await runPlanningAssistant({ action: "chat", message, policy }, { ...d, model: m });
+    expect(d.previewStoredCourses).toHaveBeenCalledWith(["course-1"], policy ?? modelPolicy);
   });
 });

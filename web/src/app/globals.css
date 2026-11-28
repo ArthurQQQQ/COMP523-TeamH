@@ -470,3 +470,23 @@ input, textarea, select { accent-color: var(--accent); }
 .event-capacity::after {
   background: #f59e0b;
 }
+
+/* University account forms share the workspace's system typography and semantic colors. */
+.workspace-sign-in { min-height: 100dvh; display: grid; place-items: center; padding: 24px; background: var(--canvas); color: var(--ink); }
+.workspace-sign-in > section { width: min(100%, 440px); padding: 32px; border-radius: 20px; }
+.workspace-sign-in h1 { margin: 16px 0 12px; font-size: 30px; font-weight: 650; letter-spacing: -.8px; }
+.workspace-sign-in p { margin-block: 14px; line-height: 1.6; color: var(--secondary); }
+.workspace-sign-in .sign-in-brand { color: var(--ink); font-weight: 650; font-size: 14px; }
+.sign-in-actions { display: grid; gap: 12px; margin-block: 24px; }
+.sign-in-actions .ui-button { width: 100%; min-height: 44px; }
+.admin-access-records label, .course-panel form label { min-width: 0; }
+.admin-access-records form label > .ui-field, .course-panel form label > .ui-field { display: block; width: 100%; margin-top: 6px; }
+.admin-access-records section { padding-top: 18px; border-top: 1px solid var(--rule); }
+.teaching-evidence { margin-top: 20px; border-top: 1px solid var(--rule); padding-top: 16px; }
+@media (max-width: 767px) {
+  .workspace-sign-in { padding: 16px; }
+  .workspace-sign-in > section { padding: 24px; }
+  .course-panel summary { min-height: 44px; align-content: center; }
+  .course-panel input[type="checkbox"] { width: 18px; height: 18px; }
+  .course-panel label:has(> input[type="checkbox"]) { min-height: 44px; }
+}

@@ -1,3 +1,4 @@
+import type { HistoricalEvidenceRecord, HistoricalEvidenceResult, HistoricalEvidenceQuery } from "@/lib/historical-evidence";
 import { describe, expect, it, vi } from "vitest";
 import type { SemesterPreview } from "./semester-planning";
 import { createOpenRouter } from "@/integrations/openrouter";
@@ -286,5 +287,68 @@ describe("planning assistant", () => {
   it("does not expose stored-schedule errors", async () => {
     const d = deps(); d.preview.mockRejectedValue(new Error("private database details"));
     await expect(runPlanningAssistant({ message: "Plan", csv }, d)).rejects.toThrow("The stored schedule could not be checked");
+  });
+});
+
+
+describe("published teaching evidence tools", () => {
+  const record: HistoricalEvidenceRecord = { id: "history-1", term: "2026SP", courseCode: "COMP 541", courseAliases: [], section: "001", classNumber: "old-123", title: "Digital Logic", instructorName: "Recorded Teacher", roomRaw: "SN 011", roomName: "SN011", scheduleRaw: "MWF 9:00", notes: null, evidenceKind: "published_course_schedule", reviewStatus: "PENDING", sourceName: "UNC CS published schedule", sourceUrl: "https://cs.unc.edu/academics/courses/", sourceHash: "abc", sourceRow: 4, retrievedAt: "2026-11-26T00:00:00Z" };
+  const evidence: HistoricalEvidenceResult = { total: 336, matchedTotal: 1, counts: { pending: 330, confirmed: 0, rejected: 0, planningDrafts: 6 }, records: [record], offset: 0, limit: 25, hasMore: false, note: "Published schedules await review." };
+  it("runs explicit history search without CSV or paid model, preserving pending status and source", async () => {
+    const searchHistoricalEvidence = vi.fn(async () => evidence); const complete = vi.fn();
+    const result = await runPlanningAssistant({ action: "history", message: "COMP 541", term: "2027SP" }, { ...deps(), searchHistoricalEvidence, model: { complete } });
+    expect(searchHistoricalEvidence).toHaveBeenCalledWith({ query: "COMP 541", beforeTerm: "2027SP", limit: 25 });
+    expect(complete).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ mode: "tools", historicalEvidence: evidence, preview: null, activity: [{ tool: "search_teaching_evidence", status: "complete" }] });
+    expect(result.explanation).toContain("Pending review");
+    expect(result.explanation).toContain(record.sourceName);
+    expect(result.explanation).toContain(record.sourceUrl);
+  });
+  it("bounds source evidence sent to the model and ignores fabricated final narrative", async () => {
+    const searchHistoricalEvidence = vi.fn(async () => evidence); const messages: OpenRouterMessage[][] = []; let round = 0;
+    const result = await runPlanningAssistant({ message: "Find past COMP 541 teaching" }, { ...deps(), searchHistoricalEvidence, model: { complete: async (input) => { messages.push(structuredClone(input)); return ++round === 1 ? { role: "assistant", content: null, tool_calls: [call("search_teaching_evidence", { query: "COMP 541", beforeTerm: null })] } : { role: "assistant", content: "Teacher FAKE has verified preference priority." }; } } });
+    expect(result.historicalEvidence).toEqual(evidence);
+    expect(result.explanation).toContain("Pending review");
+    expect(result.explanation).not.toContain("FAKE");
+    const output = JSON.parse(messages[1].find((m) => m.role === "tool")!.content!);
+    expect(output.records[0]).toMatchObject({ id: record.id, reviewStatus: "PENDING", sourceName: record.sourceName, sourceUrl: record.sourceUrl });
+    expect(new TextEncoder().encode(JSON.stringify(output)).length).toBeLessThanOrEqual(20_000);
+  });
+  it("rejects oversized history queries before model or evidence reads", async () => {
+    const searchHistoricalEvidence = vi.fn(); const complete = vi.fn();
+    await expect(runPlanningAssistant({ action: "history", message: "x".repeat(201) }, { ...deps(), searchHistoricalEvidence, model: { complete } })).rejects.toMatchObject({ status: 400 });
+    expect(searchHistoricalEvidence).not.toHaveBeenCalled(); expect(complete).not.toHaveBeenCalled();
+  });
+});
+
+
+describe("historical source preview hardening in both model paths", () => {
+  const record: HistoricalEvidenceRecord = { id: "history-guard", term: "2026SP", courseCode: "COMP 590", courseAliases: ["COMP 590"], section: "001", classNumber: "123", title: "Robotics", instructorName: "Alice Teacher", roomRaw: "FB007", roomName: "FB007", scheduleRaw: "MWF 9:00", notes: null, evidenceKind: "published_course_schedule", reviewStatus: "PENDING", sourceName: "UNC published schedule", sourceUrl: "https://cs.unc.edu/", sourceHash: "abc", sourceRow: 1, retrievedAt: "2026-11-26T00:00:00Z" };
+  const target = { recordId: record.id, targetTerm: "2027SP", courseCode: "COMP 590", enrollment: 24, days: ["MON", "WED"], startMinute: 540, endMinute: 590, startDate: "2027-01-11", endDate: "2027-04-30", usePendingHistory: false };
+  const schedule = "2027SP, 24 students, MON/WED 09:00–09:50, 2027-01-11 to 2027-04-30.";
+  it.each([undefined, "chat"] as const)("clarifies arbitrary source choices with action=%s", async (action) => {
+    const records = [record, { ...record, id: "history-other", title: "Graphics", instructorName: "Bob Teacher" }];
+    const evidence: HistoricalEvidenceResult = { total: 2, matchedTotal: 2, counts: { pending: 2, confirmed: 0, rejected: 0, planningDrafts: 0 }, records, offset: 0, limit: 25, hasMore: false, note: "Pending sources." };
+    const previewHistoricalCourse = vi.fn(async () => preview); let round = 0;
+    const complete = vi.fn(async (): Promise<OpenRouterMessage> => ++round === 1 ? { role: "assistant", content: null, tool_calls: [call("search_teaching_evidence", { query: "COMP 590", beforeTerm: null }, "source-search")] } : round === 2 ? { role: "assistant", content: null, tool_calls: [call("preview_historical_course", target, "source-preview")] } : { role: "assistant", content: "Done" });
+    const result = await runPlanningAssistant({ action, message: `Preview COMP 590, ${schedule}` }, { ...deps(), model: { complete }, searchHistoricalEvidence: vi.fn(async () => evidence), previewHistoricalCourse });
+    expect(result.clarification?.reason).toBe("course_selection"); expect(result.preview).toBeNull(); expect(previewHistoricalCourse).not.toHaveBeenCalled();
+  });
+  it.each([undefined, "chat"] as const)("does not let a model-invented narrow query manufacture source uniqueness with action=%s", async (action) => {
+    const other = { ...record, id: "history-other", title: "Graphics", instructorName: "Bob Teacher" };
+    const evidence = (records: HistoricalEvidenceRecord[]): HistoricalEvidenceResult => ({ total: 2, matchedTotal: records.length, counts: { pending: 2, confirmed: 0, rejected: 0, planningDrafts: 0 }, records, offset: 0, limit: 100, hasMore: false, note: "Pending sources." });
+    const searchHistoricalEvidence = vi.fn(async (query: HistoricalEvidenceQuery) => evidence(query.courseCode === "COMP 590" ? [record, other] : [record]));
+    const previewHistoricalCourse = vi.fn(async () => preview); let round = 0;
+    const complete = vi.fn(async (): Promise<OpenRouterMessage> => ++round === 1 ? { role: "assistant", content: null, tool_calls: [call("search_teaching_evidence", { query: "COMP 590 Robotics Alice Teacher", beforeTerm: null }, "source-search")] } : round === 2 ? { role: "assistant", content: null, tool_calls: [call("preview_historical_course", target, "source-preview")] } : { role: "assistant", content: "Done" });
+    const result = await runPlanningAssistant({ action, message: `Preview COMP 590, ${schedule}` }, { ...deps(), model: { complete }, searchHistoricalEvidence, previewHistoricalCourse });
+    expect(result.clarification?.reason).toBe("course_selection"); expect(previewHistoricalCourse).not.toHaveBeenCalled();
+    expect(searchHistoricalEvidence).toHaveBeenCalledWith({ courseCode: "COMP 590", beforeTerm: "2027SP", limit: 100 });
+  });
+  it.each([undefined, "chat"] as const)("clarifies subset-day and collapsed-date proposals with action=%s", async (action) => {
+    const evidence: HistoricalEvidenceResult = { total: 1, matchedTotal: 1, counts: { pending: 1, confirmed: 0, rejected: 0, planningDrafts: 0 }, records: [record], offset: 0, limit: 25, hasMore: false, note: "Pending source." };
+    const previewHistoricalCourse = vi.fn(async () => preview); let round = 0;
+    const complete = vi.fn(async (): Promise<OpenRouterMessage> => ++round === 1 ? { role: "assistant", content: null, tool_calls: [call("search_teaching_evidence", { query: "COMP 590 Robotics", beforeTerm: null }, "source-search")] } : round === 2 ? { role: "assistant", content: null, tool_calls: [call("preview_historical_course", { ...target, days: ["MON"], endDate: target.startDate }, "source-preview")] } : { role: "assistant", content: "Done" });
+    const result = await runPlanningAssistant({ action, message: `Preview COMP 590 Robotics, ${schedule.replace("MON/WED", "MWF")}` }, { ...deps(), model: { complete }, searchHistoricalEvidence: vi.fn(async () => evidence), previewHistoricalCourse });
+    expect(result.clarification?.reason).toBe("missing_schedule"); expect(result.preview).toBeNull(); expect(previewHistoricalCourse).not.toHaveBeenCalled();
   });
 });

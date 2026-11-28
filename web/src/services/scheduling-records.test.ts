@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const db = vi.hoisted(() => ({
   room: { count: vi.fn(), findUnique: vi.fn(), findMany: vi.fn(), update: vi.fn() },
@@ -64,5 +64,115 @@ describe("scheduling records", () => {
     await expect(searchCourses(" ")).rejects.toMatchObject({ status: 400 });
     await expect(searchCourses("COMP", "fall")).rejects.toMatchObject({ status: 400 });
     expect(db.course.findMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("confirmed affiliation and teaching evidence", () => {
+  const actor = "scheduler@unc.edu";
+  const now = new Date("2026-11-26T15:00:00Z");
+  const profile = { kind: "instructor", id: "teacher", name: "Fictional instructor", preferredRoomIds: [], requiredFeatures: [] };
+  const history = { kind: "history", instructorId: "teacher", roomId: "room-1", term: "2026SP", classNumber: "00123", courseLabel: "Systems course", preferenceSatisfied: null };
+  beforeEach(() => {
+    vi.useFakeTimers(); vi.setSystemTime(now);
+    db.room.count.mockResolvedValue(0);
+    db.instructorProfile.findUnique.mockResolvedValue({ id: "teacher" });
+    db.room.findUnique.mockResolvedValue({ id: "room-1" });
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("records a confirmed start date with its source, server actor and server timestamp", async () => {
+    await changeSchedulingRecord({ ...profile, uncStartDate: "2020-07-01", affiliationSource: " Department appointment record ", confirmAffiliation: true }, actor);
+    expect(db.instructorProfile.update).toHaveBeenCalledWith({ where: { id: "teacher" }, data: expect.objectContaining({
+      uncStartDate: new Date("2020-07-01T00:00:00Z"), affiliationSource: "Department appointment record", affiliationConfirmedBy: actor, affiliationConfirmedAt: now,
+    }) });
+    expect(db.instructorProfile.update.mock.calls[0][0].data).not.toHaveProperty("confirmAffiliation");
+  });
+
+  it.each([
+    { source: "Appointment record", date: "2020-07-01", actor: undefined },
+    { source: " ", date: "2020-07-01", actor },
+    { source: "Appointment record", date: null, actor },
+  ])("requires source, date and scheduler before confirming affiliation: %j", async (change) => {
+    await expect(changeSchedulingRecord({ ...profile, uncStartDate: change.date, affiliationSource: change.source, confirmAffiliation: true }, change.actor)).rejects.toMatchObject({ status: 400 });
+    expect(db.instructorProfile.update).not.toHaveBeenCalled();
+    expect(db.instructorProfile.create).not.toHaveBeenCalled();
+  });
+
+  it.each(["2026-02-30", "2026-13-01", "2026-11-27", "2020-07-01T00:00:00Z"])("rejects invalid or future UNC start dates: %s", async (uncStartDate) => {
+    await expect(changeSchedulingRecord({ ...profile, uncStartDate, affiliationSource: "Appointment record", confirmAffiliation: true }, actor)).rejects.toMatchObject({ status: 400 });
+    expect(db.room.count).not.toHaveBeenCalled();
+    expect(db.instructorProfile.update).not.toHaveBeenCalled();
+  });
+
+  it("clears confirmation when affiliation changes and preserves it when untouched", async () => {
+    await changeSchedulingRecord({ ...profile, uncStartDate: "2021-07-01", affiliationSource: "Correction awaiting confirmation" }, actor);
+    expect(db.instructorProfile.update.mock.calls[0][0].data).toMatchObject({
+      uncStartDate: new Date("2021-07-01T00:00:00Z"), affiliationSource: "Correction awaiting confirmation", affiliationConfirmedBy: null, affiliationConfirmedAt: null,
+    });
+    await changeSchedulingRecord(profile, actor);
+    const unchanged = db.instructorProfile.update.mock.calls[1][0].data;
+    for (const field of ["uncStartDate", "affiliationSource", "affiliationConfirmedAt", "affiliationConfirmedBy"]) expect(unchanged).not.toHaveProperty(field);
+  });
+
+  it.each([
+    { affiliationConfirmedBy: "spoofed@unc.edu" }, { affiliationConfirmedAt: "2000-01-01" }, { actorEmail: "spoofed@unc.edu" }, { firstSignedInAt: "2000-01-01" },
+  ])("strictly rejects client-supplied affiliation identity or confirmation fields: %j", async (spoof) => {
+    await expect(changeSchedulingRecord({ ...profile, ...spoof }, actor)).rejects.toMatchObject({ status: 400 });
+    expect(db.room.count).not.toHaveBeenCalled();
+    expect(db.instructorProfile.update).not.toHaveBeenCalled();
+  });
+
+  it("records verified history with normalized identity and server-generated provenance", async () => {
+    await changeSchedulingRecord({ ...history, courseCode: " comp211 ", courseTopic: " Systems fundamentals ", evidenceSource: " Approved department roster ", verified: true }, actor);
+    const saved = db.assignmentHistory.upsert.mock.calls[0][0];
+    expect(saved.where).toEqual({ instructorId_term_identityKey: { instructorId: "teacher", term: "2026SP", identityKey: "class:00123" } });
+    expect(saved.create).toMatchObject({ courseCode: "COMP 211", courseTopic: "Systems fundamentals", classNumber: "00123", evidenceSource: "Approved department roster", verified: true, verifiedBy: actor, verifiedAt: now, recordedAt: now });
+    expect(saved.update).toEqual(saved.create);
+  });
+
+  it("keeps different special topics separate without a Class Number even under the same generic label", async () => {
+    const shared = { ...history, classNumber: null, courseLabel: "COMP 79", courseCode: "COMP79", evidenceSource: "Approved roster", verified: true };
+    await changeSchedulingRecord({ ...shared, courseTopic: "Natural Language Processing" }, actor);
+    await changeSchedulingRecord({ ...shared, courseTopic: "Computer Vision" }, actor);
+    const [nlp, vision] = db.assignmentHistory.upsert.mock.calls.map(([query]) => query);
+    expect(nlp.where.instructorId_term_identityKey).toMatchObject({ instructorId: "teacher", term: "2026SP" });
+    expect(nlp.where.instructorId_term_identityKey.identityKey).not.toBe(vision.where.instructorId_term_identityKey.identityKey);
+    await changeSchedulingRecord({ ...shared, courseCode: " comp 79 ", courseTopic: " natural  language processing " }, actor);
+    expect(db.assignmentHistory.upsert.mock.calls[2][0].where).toEqual(nlp.where);
+  });
+
+  it("uses explicit course identity before a generic label and retains the legacy label fallback", async () => {
+    await changeSchedulingRecord({ ...history, classNumber: null, courseLabel: "Systems", courseCode: "COMP 211" }, actor);
+    await changeSchedulingRecord({ ...history, classNumber: null, courseLabel: "Systems", courseCode: "COMP 301" }, actor);
+    const explicit = db.assignmentHistory.upsert.mock.calls;
+    expect(explicit[0][0].where).not.toEqual(explicit[1][0].where);
+    await changeSchedulingRecord({ ...history, classNumber: null, courseLabel: " Legacy   systems label " }, actor);
+    expect(db.assignmentHistory.upsert.mock.calls[2][0].where.instructorId_term_identityKey.identityKey).toBe("course:legacy systems label");
+  });
+
+  it.each([
+    { courseCode: "COMP 211", evidenceSource: "Department roster", actor: undefined },
+    { courseCode: null, evidenceSource: "Department roster", actor },
+    { courseCode: "COMP 211", evidenceSource: " ", actor },
+  ])("requires a course identity, source and scheduler before verifying history: %j", async (change) => {
+    await expect(changeSchedulingRecord({ ...history, courseCode: change.courseCode, evidenceSource: change.evidenceSource, verified: true }, change.actor)).rejects.toMatchObject({ status: 400 });
+    expect(db.assignmentHistory.upsert).not.toHaveBeenCalled();
+    expect(db.assignmentHistory.update).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { verifiedBy: "spoofed@unc.edu" }, { verifiedAt: "2000-01-01" }, { recordedAt: "2000-01-01" }, { actorEmail: "spoofed@unc.edu" },
+  ])("strictly rejects client-supplied history actor and timestamps: %j", async (spoof) => {
+    await expect(changeSchedulingRecord({ ...history, ...spoof }, actor)).rejects.toMatchObject({ status: 400 });
+    expect(db.instructorProfile.findUnique).not.toHaveBeenCalled();
+    expect(db.assignmentHistory.upsert).not.toHaveBeenCalled();
+  });
+
+  it("leaves unconfirmed history without a verification actor or date", async () => {
+    await changeSchedulingRecord({ ...history, courseCode: "COMP 211", evidenceSource: "Unconfirmed worksheet" }, actor);
+    expect(db.assignmentHistory.upsert.mock.calls[0][0].create).toMatchObject({ verified: false, verifiedBy: null, verifiedAt: null, recordedAt: now });
+    db.room.findUnique.mockResolvedValue(null);
+    await expect(changeSchedulingRecord({ ...history, id: "history-1" }, actor)).rejects.toMatchObject({ status: 400 });
+    expect(db.assignmentHistory.update).not.toHaveBeenCalled();
   });
 });

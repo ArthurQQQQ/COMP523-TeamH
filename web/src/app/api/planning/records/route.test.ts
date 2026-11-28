@@ -21,7 +21,7 @@ describe("scheduling records API", () => {
     expect(await result.json()).toEqual({ instructors: [], rooms: [], history: [] });
     d.write.mockResolvedValue({ id: "new" });
     expect((await PUT(request({ kind: "instructor" }))).status).toBe(200);
-    expect(d.write).toHaveBeenCalledWith({ kind: "instructor" });
+    expect(d.write).toHaveBeenCalledWith({ kind: "instructor" }, "admin@invalid.edu");
   });
   it("reports validation failures without exposing database or auth details", async () => {
     d.write.mockRejectedValue(new ServiceError("Choose a recorded room.", 400));

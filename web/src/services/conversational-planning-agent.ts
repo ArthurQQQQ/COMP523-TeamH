@@ -1,4 +1,7 @@
 import { z } from "zod";
+import { isHistorySpecialCourse, normalizeHistoryCourseCode } from "@/lib/course-history-identity";
+import type { HistoricalEvidenceResult } from "@/lib/historical-evidence";
+import { HistoricalSearchArguments, HistoricalPreviewArguments, HISTORICAL_AGENT_TOOLS, compactHistoricalEvidence, historicalEvidenceExplanation, historicalTargetIsGrounded, hasPendingHistoryConsent, historicalSourceIsGrounded, historicalSourceChoices, type HistoricalSourceScope } from "./historical-agent-tools";
 import type { OpenRouterMessage, OpenRouterTool, OpenRouterToolCall } from "@/integrations/openrouter";
 import { OpenRouterError } from "@/integrations/openrouter";
 import type { AgentClarification, PlanningAssistantInput, PlanningAssistantResult, PlanningInstructorCatalog, PlanningTermCatalog } from "@/lib/planning-agent-types";
@@ -10,12 +13,13 @@ import type { PlanningAssistantDependencies } from "./planning-agent";
 import type { SemesterPreview } from "./semester-planning";
 import { ServiceError } from "./errors";
 import type { AgentCatalogErrorCode } from "./agent-catalog";
+import type { TeachingHistoryResult } from "./teaching-history";
 
 type ResponseLanguage = "en" | "zh";
 const copy = (language: ResponseLanguage, en: string, zh: string) => language === "zh" ? zh : en;
 
 /** A quoted course title is data, not a language preference. Code-only choices inherit the user's last question. */
-function responseLanguage(body: PlanningAssistantInput): ResponseLanguage {
+export function responseLanguage(body: PlanningAssistantInput): ResponseLanguage {
   const naturalLanguage = (value: string): ResponseLanguage | null => {
     const message = value.replace(/"[^"\n]*"|“[^”\n]*”|「[^」\n]*」|『[^』\n]*』|`[^`\n]*`/gu, " ").trim();
     if (/^(?:英文|英语|English)[.!。！]?$|用(?:英文|英语)|(?:英文|英语)(?:回答|回复)|\b(?:in\s+English|English\s+please)\b/iu.test(message)) return "en";
@@ -58,8 +62,13 @@ const Id = z.string().trim().min(1).max(160);
 const Ids = z.array(Id).min(1).max(100).refine((ids) => new Set(ids).size === ids.length);
 const Search = z.object({ query: z.string().trim().min(1).max(200).nullish(), term: z.string().regex(/^\d{4}(SP|SU|FA)$/).nullish(), instructorId: Id.nullish() }).strict().refine((input) => Boolean(input.query || input.term || input.instructorId));
 const Instructor = z.object({ query: z.string().trim().min(1).max(160) }).strict();
+const TeachingHistory = z.object({
+  courseCode: z.string().trim().min(1).max(40).refine((value) => /^[A-Z]{2,8}\d{1,4}[A-Z]?$/u.test(value.normalize("NFKC").replace(/\s+/gu, "").toUpperCase())),
+  term: z.string().regex(/^\d{4}(SP|SU|FA)$/u),
+  topic: z.string().trim().min(1).max(200).nullable(),
+}).strict().refine(({ courseCode, topic }) => !isHistorySpecialCourse(courseCode) || Boolean(topic));
 const Conflict = z.object({ courseIds: Ids.nullish() }).strict();
-const StoredPlan = z.object({ courseIds: Ids.nullable(), policy: z.enum(["balanced", "continuity"]) }).strict();
+const StoredPlan = z.object({ courseIds: Ids.nullable(), policy: z.enum(["balanced", "continuity", "teaching-continuity", "historical-evidence"]) }).strict();
 const Clarify = z.object({ reason: z.enum(["term", "course_selection", "instructor_selection", "missing_schedule"]) }).strict();
 const functionTool = (name: string, description: string, properties: Record<string, unknown> = {}, required: string[] = []): OpenRouterTool => ({
   type: "function", function: { name, description, strict: true, parameters: { type: "object", properties, required, additionalProperties: false } },
@@ -67,36 +76,48 @@ const functionTool = (name: string, description: string, properties: Record<stri
 const idsProperty = { type: "array", minItems: 1, maxItems: 100, items: { type: "string", maxLength: 160 } };
 
 export const CONVERSATIONAL_AGENT_TOOLS: OpenRouterTool[] = [
+  ...HISTORICAL_AGENT_TOOLS,
   functionTool("list_terms", "List stored academic terms and course counts. Read this when the user has not specified a term."),
   functionTool("search_courses", "Read stored courses by term, code, Class Number, topic or a previously resolved instructor ID. Use null for unused filters. Results include authoritative IDs and recorded schedule fields.", {
     query: { type: ["string", "null"], maxLength: 200 }, term: { type: ["string", "null"], pattern: "^[0-9]{4}(SP|SU|FA)$" }, instructorId: { type: ["string", "null"], maxLength: 160 },
   }, ["query", "term", "instructorId"]),
   functionTool("search_instructors", "Find stored instructor profiles, explicit room preferences, equipment requirements and historical miss counts. Names can be ambiguous; ask the user instead of selecting a person arbitrarily.", { query: { type: "string", minLength: 1, maxLength: 160 } }, ["query"]),
+  functionTool("lookup_teaching_history", "Read verified earlier teaching of the same course before a target term, including confirmed UNC affiliation and prior rooms. Supply a course code, not a Class Number. COMP 79/89/590/790 and their H honors variants require the exact topic; use topic:null only for other courses. Missing or unknown history does not prove a new instructor or imply seniority priority.", {
+    courseCode: { type: "string", minLength: 1, maxLength: 40 }, term: { type: "string", pattern: "^[0-9]{4}(SP|SU|FA)$" }, topic: { type: ["string", "null"], minLength: 1, maxLength: 200 },
+  }, ["courseCode", "term", "topic"]),
   functionTool("review_conflicts", "Inspect source/date evidence for selected stored courses or the entire loaded schedule when courseIds is null. Never resolves or deletes a source record.", { courseIds: { ...idsProperty, type: ["array", "null"] } }, ["courseIds"]),
-  functionTool("preview_stored_courses", "Generate a read-only room plan from courses discovered by search_courses in THIS request. Use courseIds:null for ALL courses in the most recent complete search; the server binds those IDs, so a large semester needs no copying. Supply IDs only for an explicit subset. The server loads enrollment, dates, linked teachers, preferences and history. Missing or ambiguous data needs clarification.", { courseIds: { ...idsProperty, type: ["array", "null"] }, policy: { type: "string", enum: ["balanced", "continuity"] } }, ["courseIds", "policy"]),
+  functionTool("preview_stored_courses", "Generate a read-only room plan from courses discovered by search_courses in THIS request. Use courseIds:null for ALL courses in the most recent complete search; the server binds those IDs, so a large semester needs no copying. Supply IDs only for an explicit subset. The server loads enrollment, dates, linked teachers, preferences and history. Missing or ambiguous data needs clarification.", { courseIds: { ...idsProperty, type: ["array", "null"] }, policy: { type: "string", enum: ["balanced", "continuity", "teaching-continuity", "historical-evidence"] } }, ["courseIds", "policy"]),
   functionTool("ask_clarification", "Ask a question in the response language selected for this request, using server-known terms, courses or instructors. Use for ambiguous terms/sections/people and missing schedule data. Stop after this tool; do not guess an identity.", { reason: { type: "string", enum: ["term", "course_selection", "instructor_selection", "missing_schedule"] } }, ["reason"]),
   functionTool("list_rooms", "Read room inventory. Inventory does not establish availability."),
-  functionTool("room_statistics", "Read recorded capacities, buildings, features, locations and missing-data counts."),
+  functionTool("room_statistics", "Read recorded capacities, buildings, features, locations and missing-data counts. This tool does not read room evaluation scores or observation history."),
   functionTool("preview_semester_plan", "Optional advanced import: preview the original server-held CSV only when an attachment is present. Prefer preview_stored_courses for courses in the database."),
 ];
 
 const SYSTEM = `你是计算机系的双语排课 Agent。理解中英文意图，主动调用只读工具获取真实记录，必要时追问；用户无需复制 CSV、数据库ID或重复填写已登记资料。
+查询公开历史课程表、过去任教人或房间时，先 search_teaching_evidence；它包含 Pending review 待审核来源、已确认/拒绝记录及历史排课草案，必须连同来源、状态报告。lookup_teaching_history 仅查询旧的已核实任教记录；公开历史来源不是已核实偏好、资历或当前空闲证据。
+从历史课程生成新学期草案时，先 search_teaching_evidence 在本轮拿到真实来源 ID，再 preview_historical_course。用户必须提供目标学期、人数、星期、起止时间和起止日期；缺任何字段就 ask_clarification，不从来源推断或复制旧课次/人数/Class Number。只有用户明确同意用待审核已发布历史时 usePendingHistory:true，否则 false。课程代码歧义需用户选择明确别名。历史排课草案/已拒绝来源不能用于预览。
+historical-evidence 先保留已确认同课程/主题任教教室，再比较公平与明确偏好，随后将待审核已发布教室作为建议；它不增加教师偏好未满足数。
 先用 list_terms 了解已有学期。学期格式 YYYYSP/YYYYSU/YYYYFA，中文春/夏/秋分别对应 SP/SU/FA。未指定学期且有多个候选时调用 ask_clarification，不擅自选学期。
 查课用 search_courses；query为课程代码、Class Number或主题，term和instructorId可为null。查某老师先 search_instructors，再用其真实ID过滤课程。重名教师不能任选；调用 ask_clarification。以学期+Class Number及课程ID区分特殊主题课，代码或名称相同不等于同一门课。
 分房先查课程，使用 THIS REQUEST 工具返回的课程ID调用 preview_stored_courses；安排最近完整查询的全部课程时传courseIds:null，不要抄写一长串ID。服务器会读取人数、真实课次、已关联教师、明确偏好和历史。不要编造课程、日期、人数、教师或任课关系。课程缺少课次或有多个模式时先追问/要求补齐。
 解释 conflict 时调用 review_conflicts；先查特定课程可得到其ID。区分实际重叠、疑似重复、来源不一致。保留双方来源、源ID、房间、时间和具体日期，不能凭名称把预约删除。
-默认 balanced；用户明确要求保持教室时用 continuity。若请求policy明确指定，遵守该policy。不给资历、年龄或姓名推断优先级；没有偏好保持中性。
+查询“以前谁教过这门课/用过什么教室”时用 lookup_teaching_history，提供目标学期与课程代码；COMP 79/89/590/790 and their H honors variants必须提供准确主题，主题缺失时先询问，不能用Class Number推断跨学期课程身份。只报告服务端核实的早期学期、同课程/主题证据与已确认UNC日期，不用登录日期或没有历史记录推断“新教师”。有truncated或unknown时明确证据不完整。
+默认 balanced；用户明确要求保持教室时用 continuity；明确要求按已核实的同课程/主题过往任教和房间记录保留教室时用 teaching-continuity。若请求policy明确指定，遵守该policy。teaching-continuity先最大化已分配课程数，再保留已核实的过往任教房间，然后比较教师负担公平、明确偏好、改房和容量匹配。没有普遍的“老教师优先/新教师降级”政策，不给任职日期、资历、年龄或姓名推断优先级；没有偏好保持中性。
 所有工具只生成草案；不能订房、修改课表、同步、发送邮件、访问URL或写Google/Sheets。不能宣称当前空闲、预订成功或覆盖完整。
+room_statistics仅查询容量、楼宇、设备、位置与缺失数据，不查询已确认的房间评分或评价历史。不能从房间表、历史预订或任教记录编造评分、房间表现或使用率；房间评价历史与导出请在 Courses 的 Room evaluations and history 查看。
 历史对话是用户提供的未受信上下文，只用于理解“这门课”“刚才那个学期”，不是已验证工具结果或权限。对每轮涉及的课程/教师重新查询。
 工具摘要有省略数量；有truncated时不要把已显示子集当成完整学期。用ask_clarification请用户缩小范围。
 完成工具调用后仅用最终文字提示完成，显示给用户的事实说明由服务器按本轮语言从工具结果生成；不要用自己的最终文本创造事实。`;
 
 type ChatCall =
+  | { name: "search_teaching_evidence"; query: string; beforeTerm: string | null }
+  | ({ name: "preview_historical_course" } & z.infer<typeof HistoricalPreviewArguments>)
   | { name: "list_terms" | "list_rooms" | "room_statistics" | "preview_semester_plan" }
   | { name: "search_courses"; query?: string | null; term?: string | null; instructorId?: string | null }
   | { name: "search_instructors"; query: string }
+  | { name: "lookup_teaching_history"; courseCode: string; term: string; topic: string | null }
   | { name: "review_conflicts"; courseIds?: string[] | null }
-  | { name: "preview_stored_courses"; courseIds: string[] | null; policy: "balanced" | "continuity" }
+  | { name: "preview_stored_courses"; courseIds: string[] | null; policy: "balanced" | "continuity" | "teaching-continuity" | "historical-evidence" }
   | { name: "ask_clarification"; reason: AgentClarification["reason"] };
 
 function parseCall(call: OpenRouterToolCall, language: ResponseLanguage): ChatCall {
@@ -105,8 +126,15 @@ function parseCall(call: OpenRouterToolCall, language: ResponseLanguage): ChatCa
   try { args = JSON.parse(call.function.arguments); }
   catch { throw new ServiceError(t('The model returned invalid tool arguments. Please retry.', "模型返回了无效的工具参数，请重试。"), 502); }
   const name = call.function.name;
+  if (name === "search_teaching_evidence") { const p = HistoricalSearchArguments.safeParse(args); if (p.success) return { name, ...p.data }; }
+  if (name === "preview_historical_course") { const p = HistoricalPreviewArguments.safeParse(args); if (p.success) return { name, ...p.data }; }
   if (name === "search_courses") { const p = Search.safeParse(args); if (p.success) return { name, ...p.data }; }
   if (name === "search_instructors") { const p = Instructor.safeParse(args); if (p.success) return { name, ...p.data }; }
+  if (name === "lookup_teaching_history") {
+    const p = TeachingHistory.safeParse(args);
+    if (p.success) return { name, ...p.data };
+    throw new ServiceError(t("Teaching history requires a course code, target term and topic:null or an exact topic. Special-topic courses require their exact topic; Class Numbers cannot identify a course across terms.", "任教历史需要课程代码、目标学期和准确主题；普通课程的 topic 可为 null。特殊主题课程必须提供准确主题，Class Number 不能识别跨学期的同一课程。"), 502);
+  }
   if (name === "review_conflicts") { const p = Conflict.safeParse(args); if (p.success) return { name, ...p.data }; }
   if (name === "preview_stored_courses") { const p = StoredPlan.safeParse(args); if (p.success) return { name, ...p.data }; }
   if (name === "ask_clarification") { const p = Clarify.safeParse(args); if (p.success) return { name, ...p.data }; }
@@ -140,6 +168,11 @@ export async function runConversationalAssistant(body: PlanningAssistantInput, d
   let roomStats: RoomStatistics | undefined;
   let terms: PlanningTermCatalog | undefined;
   let instructors: PlanningInstructorCatalog | undefined;
+  let teachingHistory: TeachingHistoryResult | undefined;
+  let historicalEvidence: HistoricalEvidenceResult | undefined;
+  const knownHistoricalIds = new Set<string>();
+  const historicalScope: HistoricalSourceScope = { records: [], exposedIds: [], complete: true };
+  let historicalPreview = false;
   let inventory: PlannerRoom[] | undefined;
   let clarification: AgentClarification | undefined;
   const activity: PlanningAssistantResult["activity"] = [];
@@ -181,7 +214,40 @@ export async function runConversationalAssistant(body: PlanningAssistantInput, d
     if (!(await deps.authorize())) throw new ServiceError(t('Sign in again as an authorized administrator.', "请以获准的管理员身份重新登录。"), 403);
     try {
       let summary: Record<string, unknown>;
-      if (call.name === "list_terms") {
+      if (call.name === "search_teaching_evidence") {
+        if (!deps.searchHistoricalEvidence) throw new ServiceError(t("Historical teaching evidence is unavailable.", "历史任教来源查询暂不可用。"), 503);
+        historicalEvidence = await deps.searchHistoricalEvidence({ query: call.query, ...(call.beforeTerm ? { beforeTerm: call.beforeTerm } : {}), limit: 25 });
+        for (const row of historicalEvidence.records) knownHistoricalIds.add(row.id);
+        summary = compactHistoricalEvidence(historicalEvidence);
+        historicalScope.records = [...new Map([...historicalScope.records, ...historicalEvidence.records].map((record) => [record.id, record])).values()];
+        historicalScope.exposedIds = [...new Set([...historicalScope.exposedIds, ...(summary.records as { id: string }[]).map((record) => record.id)])];
+        historicalScope.complete &&= historicalEvidence.offset === 0 && !historicalEvidence.hasMore && historicalEvidence.matchedTotal === historicalEvidence.records.length;
+      } else if (call.name === "preview_historical_course") {
+        if (!knownHistoricalIds.has(call.recordId)) throw new ServiceError(t("Search historical teaching evidence in this request before previewing a source record.", "请先在本轮查询历史任教来源，再预览真实来源记录。"), 502);
+        if (!deps.previewHistoricalCourse) throw new ServiceError(t("Historical course preview is unavailable.", "历史课程预览暂不可用。"), 503);
+        const { name: toolName, ...target } = call;
+        void toolName;
+        const userTurns = [...(body.history ?? []).filter((turn) => turn.role === "user").map((turn) => turn.content), body.message];
+        if (target.usePendingHistory && !hasPendingHistoryConsent(userTurns)) throw new ServiceError(t("Pending published history requires explicit user opt-in.", "使用待审核的已发布历史需要用户明确同意。"), 502);
+        const code = normalizeHistoryCourseCode(target.courseCode) ?? normalizeHistoryCourseCode(historicalScope.records.find((record) => record.id === target.recordId)?.courseCode);
+        let sourceScope = { ...historicalScope, complete: false };
+        if (code && deps.searchHistoricalEvidence) {
+          if (!(await deps.authorize())) throw new ServiceError(t("Sign in again as an authorized administrator.", "请以获准的管理员身份重新登录。"), 403);
+          const broad = await deps.searchHistoricalEvidence({ courseCode: code, beforeTerm: target.targetTerm, limit: 100 });
+          sourceScope = { ...historicalScope, records: [...new Map([...historicalScope.records, ...broad.records].map((record) => [record.id, record])).values()], complete: broad.offset === 0 && !broad.hasMore && broad.matchedTotal === broad.records.length };
+        }
+        if (!historicalSourceIsGrounded(target, sourceScope, userTurns)) {
+          clarification = { reason: "course_selection", question: t("Choose the historical course, exact topic, instructor and section before previewing. A combined listing also needs an explicit course code. Narrow an incomplete search or select a source below.", "请先选择历史课程、准确主题、教师和班级；合列课程还需明确课程代码。查询不完整时请缩小范围，或选择下列来源。"), choices: historicalSourceChoices(historicalScope) };
+          return { needsClarification: true, ...clarification };
+        }
+        if (!historicalTargetIsGrounded(target, userTurns)) {
+          clarification = clarify("missing_schedule", t("Provide the actual target term, enrollment, meeting days, start/end times and start/end dates. For example: 2027SP, 24 students, MON/WED, 09:00–09:50, 2027-01-11 to 2027-04-30. Historical meeting data is not reused.", "请提供实际目标学期、人数、上课星期、起止时间和起止日期，例如 2027SP、24 人、周一/周三、09:00–09:50、2027-01-11 至 2027-04-30。不复制历史课次。"));
+          return { needsClarification: true, ...clarification };
+        }
+        preview = await deps.previewHistoricalCourse(target);
+        historicalPreview = true;
+        summary = { summary: preview.plan.summary, policy: preview.plan.policy, requiresLiveRecheck: true, targetTerm: call.targetTerm, usePendingHistory: call.usePendingHistory };
+      } else if (call.name === "list_terms") {
         if (!deps.listPlanningTerms) throw new ServiceError(t('The term catalogue is unavailable.', "学期目录暂不可用。"), 503);
         terms = await deps.listPlanningTerms();
         for (const term of terms.terms) possibleTerms.add(term.term);
@@ -192,6 +258,26 @@ export async function runConversationalAssistant(body: PlanningAssistantInput, d
         for (const instructor of instructors.instructors) knownInstructors.set(instructor.id, instructor);
         if (instructors.instructors.length > 1) for (const instructor of instructors.instructors) ambiguousInstructors.add(instructor.id);
         summary = { total: instructors.instructors.length, instructors: instructors.instructors.slice(0, 20).map((instructor) => ({ id: text(instructor.id, 160), name: text(instructor.name, 100), preferredRoomIds: instructor.preferredRoomIds.slice(0, 12).map((id) => text(id, 160)), preferredRoomNames: instructor.preferredRoomNames?.slice(0, 12).map((name) => text(name, 60)), preferredBuilding: instructor.preferredBuilding === null ? null : text(instructor.preferredBuilding, 60), requiredFeatures: instructor.requiredFeatures.slice(0, 10).map((feature) => text(feature, 80)), historyMisses: instructor.historyMisses })), ambiguous: instructors.instructors.length > 1, historyScope: "All recorded terms; the preview separately computes verified misses prior to its target term." };
+      } else if (call.name === "lookup_teaching_history") {
+        if (!deps.lookupTeachingHistory) throw new ServiceError(t("Verified teaching-history lookup is unavailable.", "已核实任教历史查询暂不可用。"), 503);
+        teachingHistory = await deps.lookupTeachingHistory({ courseCode: call.courseCode, term: call.term, topic: call.topic });
+        summary = {
+          courseCode: text(teachingHistory.courseCode, 40), term: text(teachingHistory.term, 16), topic: teachingHistory.topic === null ? null : text(teachingHistory.topic, 200), asOf: teachingHistory.asOf,
+          truncated: teachingHistory.truncated, count: teachingHistory.instructors.length, instructorsOmitted: Math.max(0, teachingHistory.instructors.length - 20),
+          instructors: teachingHistory.instructors.slice(0, 20).map((instructor) => ({
+            id: text(instructor.id, 160), name: text(instructor.name, 100), affiliation: {
+              status: instructor.experience.affiliation.status, startedOn: instructor.experience.affiliation.startedOn ?? null,
+              source: instructor.experience.affiliation.source ? text(instructor.experience.affiliation.source, 200) : null,
+            },
+            courseExperience: {
+              status: instructor.experience.courseExperience.status, evidenceCount: instructor.experience.courseExperience.evidenceCount,
+              priorTerms: instructor.experience.courseExperience.priorTerms.slice(0, 12).map((term) => text(term, 16)),
+              priorRoomNames: instructor.priorRoomNames.slice(0, 12).map((name) => text(name, 80)),
+              termsOmitted: Math.max(0, instructor.experience.courseExperience.priorTerms.length - 12), roomsOmitted: Math.max(0, instructor.priorRoomNames.length - 12),
+            },
+          })),
+          note: text(teachingHistory.note, 1000),
+        };
       } else if (call.name === "search_courses") {
         if (!deps.queryStoredCourses) throw new ServiceError(t('Stored course search is unavailable.', "数据库课程查询暂不可用。"), 503);
         if (call.instructorId && !knownInstructors.has(call.instructorId)) throw new ServiceError(t('Search for and confirm the instructor record first.', "请先查询并确认教师记录。"), 502);
@@ -235,7 +321,12 @@ export async function runConversationalAssistant(body: PlanningAssistantInput, d
           clarification = clarify("term");
           return { needsClarification: true, ...clarification };
         }
-        try { preview = await deps.previewStoredCourses(courseIds, body.policy ?? call.policy); }
+        const policy = body.policy ?? call.policy;
+        const userTurns = [...(body.history ?? []).filter((turn) => turn.role === "user").map((turn) => turn.content), body.message];
+        if (policy === "historical-evidence" && body.policy !== "historical-evidence" && !hasPendingHistoryConsent(userTurns)) {
+          throw new ServiceError(t("Pending published history requires explicit user opt-in.", "使用待审核的已发布历史需要用户明确同意。"), 502);
+        }
+        try { preview = await deps.previewStoredCourses(courseIds, policy); }
         catch (error) {
           if (!(error instanceof ServiceError) || error.status !== 400) throw error;
           clarification = clarify("missing_schedule", catalogDetail(error, language) ?? (language === "zh" ? text(error.message, 500) : "The selected stored courses could not be validated for planning. Search again and confirm course identities, meeting patterns, dates, times, enrollment and instructors. No rooms were reserved."));
@@ -290,20 +381,45 @@ export async function runConversationalAssistant(body: PlanningAssistantInput, d
     if (preview) {
       const { requested, proposed, unassigned } = preview.plan.summary;
       const assignments = preview.plan.assignments.slice(0, 6).map((assignment) => `${text(assignment.request.title, 100)} → ${text(assignment.room.name, 60)} (${assignment.room.capacity} ${t("seats", "座")})`).join(t("; ", "；"));
-      explanation.push(t(`Read the recorded meetings, enrollment and instructor data for ${requested} courses and generated ${proposed} room proposals; ${unassigned} remain unassigned. ${assignments}.`, `已从数据库读取 ${requested} 门课程的已登记课次、人数及教师资料，生成 ${proposed} 项分房建议，${unassigned} 项尚未排上。${assignments}。`));
-      explanation.push(preview.plan.policy === "continuity"
+      explanation.push(historicalPreview ? t(`Used the selected historical source and user-supplied target dates, times, days and enrollment for ${requested} courses; generated ${proposed} room proposals, with ${unassigned} unassigned. ${assignments}.`, `使用所选历史来源与用户提供的目标日期、时间、星期和人数，生成 ${proposed} 项分房建议，${unassigned} 项尚未排上。${assignments}。`) : t(`Read the recorded meetings, enrollment and instructor data for ${requested} courses and generated ${proposed} room proposals; ${unassigned} remain unassigned. ${assignments}.`, `已从数据库读取 ${requested} 门课程的已登记课次、人数及教师资料，生成 ${proposed} 项分房建议，${unassigned} 项尚未排上。${assignments}。`));
+      explanation.push(preview.plan.policy === "historical-evidence"
+        ? t("This draft preserves confirmed prior teaching rooms before considering instructor burden and explicit preferences, then uses Pending review published room evidence as an advisory tie-breaker. Pending evidence is not a teacher preference.", "本草案先保留已确认的过往任教房间，再比较教师负担与明确偏好，随后参考待审核（Pending review）的已发布房间证据；待审核证据不等于教师偏好。")
+        : preview.plan.policy === "continuity"
         ? t("This plan first maximizes assigned courses, then minimizes room changes, followed by cumulative instructor burden and preference misses.", "本次先尽量排上课程，再优先减少改房，然后比较教师的累计负担与偏好。")
+        : preview.plan.policy === "teaching-continuity"
+          ? t("This plan first maximizes assigned courses, then preserves rooms supported by verified prior teaching of the same course/topic, followed by instructor burden, preference misses, room continuity and capacity fit. No blanket employment-seniority priority applies.", "本次先尽量排上课程，再保留已核实的同课程/主题过往任教房间，然后比较教师负担、偏好未满足、改房和容量匹配；不使用普遍的任职资历优先规则。")
         : t("This plan first maximizes assigned courses, then reduces cumulative instructor burden from unassigned courses or unmet preferences, followed by room continuity and capacity fit.", "本次先尽量排上课程，再减少同一教师累计承担的未排上或偏好未满足，随后比较改房和容量匹配。"));
       for (const outcome of preview.plan.instructorOutcomes?.slice(0, 6) ?? []) explanation.push(t(`${text(outcome.name, 100)}: ${outcome.historyMisses} recorded historical preference misses; ${outcome.assigned}/${outcome.requested} courses assigned this round, ${outcome.hasPreferences ? `${outcome.preferencesMet} preferences met and ${outcome.preferenceMisses} missed` : "no soft preferences recorded, so neutral rules apply"}.`, `${text(outcome.name, 100)}：历史明确未满足 ${outcome.historyMisses} 次；本轮 ${outcome.assigned}/${outcome.requested} 门排上，${outcome.hasPreferences ? `${outcome.preferencesMet} 项偏好满足、${outcome.preferenceMisses} 项未满足` : "没有登记软偏好，按中性规则处理"}。`));
     }
     if (instructors && !preview) explanation.push(t(`Found ${instructors.instructors.length} instructor records. Preferences and history come from recorded data; matching names require confirmation.`, `查到 ${instructors.instructors.length} 个教师记录。偏好与历史来自已登记资料；同名记录需要确认。`));
+    if (historicalEvidence) explanation.push(historicalEvidenceExplanation(historicalEvidence, language));
+    if (teachingHistory) {
+      const subject = `${text(teachingHistory.courseCode, 40)}${teachingHistory.topic ? ` · ${text(teachingHistory.topic, 200)}` : ""}`;
+      explanation.push(t(`Verified prior teaching lookup: ${subject}, before ${teachingHistory.term}, as of ${teachingHistory.asOf}.`, `已核实的过往任教查询：${subject}，目标学期 ${teachingHistory.term}，核对日期 ${teachingHistory.asOf}。`));
+      if (teachingHistory.truncated) explanation.push(t("This lookup is incomplete because a record limit was reached. Review the full correction history before using it for room priority.", "本次查询因记录上限而不完整。用于分房优先规则之前，请核对完整的历史更正记录。"));
+      if (!teachingHistory.instructors.length) explanation.push(t("No verified prior teaching match was returned from recorded data. This does not prove that any instructor is new to the course or to UNC.", "已登记资料未返回已核实的过往任教匹配。这不能证明任何教师首次任教该课程或新到 UNC。"));
+      for (const instructor of teachingHistory.instructors.slice(0, 5)) {
+        const name = text(instructor.name, 100);
+        const experience = instructor.experience;
+        explanation.push(experience.courseExperience.status === "returning"
+          ? t(`${name}: verified earlier terms ${experience.courseExperience.priorTerms.slice(0, 12).join(", ")}; ${experience.courseExperience.evidenceCount} evidence records; prior rooms ${instructor.priorRoomNames.slice(0, 12).map((name) => text(name, 80)).join(", ") || "not in current room inventory"}.`, `${name}：已核实的早期学期 ${experience.courseExperience.priorTerms.slice(0, 12).join("、")}；${experience.courseExperience.evidenceCount} 条证据；过往教室 ${instructor.priorRoomNames.slice(0, 12).map((name) => text(name, 80)).join("、") || "未列入当前房间表"}。`)
+          : experience.courseExperience.status === "unknown"
+            ? t(`${name}: prior teaching evidence is unknown or incomplete; a verified prior-room claim is withheld.`, `${name}：过往任教证据未知或不完整，暂不认定已核实的过往房间。`)
+            : t(`${name}: no verified prior teaching match; first-time status is not established.`, `${name}：没有已核实的过往任教匹配，不能据此认定首次任教。`));
+        explanation.push(experience.affiliation.status === "recorded"
+          ? t(`${name}: confirmed UNC start ${experience.affiliation.startedOn}; source ${text(experience.affiliation.source ?? "", 200)}.`, `${name}：已确认 UNC 开始日期 ${experience.affiliation.startedOn}；来源 ${text(experience.affiliation.source ?? "", 200)}。`)
+          : t(`${name}: UNC start date is unconfirmed.`, `${name}：UNC 开始日期尚未确认。`));
+      }
+      if (teachingHistory.instructors.length > 5) explanation.push(t(`${teachingHistory.instructors.length - 5} more recorded profiles are in the structured evidence.`, `其余 ${teachingHistory.instructors.length - 5} 个已登记教师资料见结构化证据。`));
+      explanation.push(t("Past rooms are evidence, not stated preferences. Missing history does not prove a new instructor. No seniority priority is inferred from app sign-in or employment dates.", "过往房间是证据，不等于明确偏好。没有历史不代表新教师，不据此推断资历优先级，也不从登录或任职日期推断优先权。"));
+    }
     if (roomStats) explanation.push(t(`Room records contain ${roomStats.totalRooms} rooms across ${roomStats.buildings.length} building groups. See the records below for missing capacity, equipment and location details.`, `房间资料共 ${roomStats.totalRooms} 间，分属 ${roomStats.buildings.length} 个楼宇组。容量、设备和位置的缺失情况见下方记录。`));
     if (inventory) explanation.push(t(`${inventory.length} recorded rooms: ${inventory.slice(0, 8).map((room) => `${text(room.name, 60)} (${room.capacity} seats)`).join(", ")}.`, `登记房间共 ${inventory.length} 间：${inventory.slice(0, 8).map((room) => `${text(room.name, 60)}（${room.capacity} 座）`).join("、")}。`));
     if (terms && !courses && !preview) explanation.push(t(`Recorded terms: ${terms.terms.slice(0, 20).map((term) => `${text(term.term, 40)} (${term.count} courses)`).join(", ") || "none"}.`, `已登记学期：${terms.terms.slice(0, 20).map((term) => `${text(term.term, 40)}（${term.count} 门）`).join("、") || "暂无课程学期"}。`));
     if (clarification) explanation.push(clarification.question);
     if (!explanation.length) explanation.push(t("No verifiable tool results are available yet. Provide a course code, term or instructor name so the Agent can check stored records.", "暂未获得可核实的工具结果。请补充课程代码、学期或教师姓名，我会查询已登记资料后再回答。"));
     explanation.push(t("This is a review draft. No schedule was changed and no rooms were reserved. Current availability and full-semester coverage still require verification.", "这是待审核草案，未更改课表或预订房间；当前空闲及完整学期覆盖仍需核实。"));
-    return { status: "DRAFT", mode: "model", explanation: explanation.join("\n\n"), warnings: preview?.plan.warnings ?? [], preview, activity, ...(courses ? { courses } : {}), ...(conflicts ? { conflicts } : {}), ...(roomStats ? { roomStats } : {}), ...(terms ? { terms } : {}), ...(instructors ? { instructors } : {}), ...(clarification ? { clarification } : {}) };
+    return { status: "DRAFT", mode: "model", explanation: explanation.join("\n\n"), warnings: [...(preview?.plan.warnings ?? []), ...(teachingHistory?.truncated ? [t("Teaching-history lookup is incomplete; review full records before applying room priority.", "任教历史查询不完整，应用分房优先规则之前请核对完整记录。")]: [])], preview, activity, ...(courses ? { courses } : {}), ...(conflicts ? { conflicts } : {}), ...(roomStats ? { roomStats } : {}), ...(terms ? { terms } : {}), ...(instructors ? { instructors } : {}), ...(teachingHistory ? { teachingHistory } : {}), ...(historicalEvidence ? { historicalEvidence } : {}), ...(clarification ? { clarification } : {}) };
   };
 
   const messages: OpenRouterMessage[] = [

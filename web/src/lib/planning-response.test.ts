@@ -70,6 +70,24 @@ describe("isSemesterPreview", () => {
 });
 
 describe("isPlanningAssistantResult", () => {
+  it("validates teaching-history evidence before rendering dates, status and room records", () => {
+    const instructor = { id: "teacher-a", name: "Recorded Teacher", email: null, priorRoomNames: ["FB009"], experience: {
+      affiliation: { status: "recorded", startedOn: "2022-08-01", source: "Approved roster" },
+      courseExperience: { status: "returning", priorTerms: ["2026SP"], priorRoomIds: ["room-a"], evidenceCount: 1, notes: [] },
+      method: "verified_prior_course_history", asOf: "2026-11-26", notes: [],
+    } };
+    const teachingHistory = { courseCode: "COMP 79", term: "2027SP", topic: "Robotics", asOf: "2026-11-26", truncated: false, instructors: [instructor], note: "Only verified earlier terms count." };
+    const answer = { ...result(), preview: null, teachingHistory };
+    expect(isPlanningAssistantResult(answer)).toBe(true);
+    expect(isPlanningAssistantResult({ ...answer, teachingHistory: null })).toBe(false);
+    expect(isPlanningAssistantResult({ ...answer, teachingHistory: { ...teachingHistory, truncated: "false" } })).toBe(false);
+    expect(isPlanningAssistantResult({ ...answer, teachingHistory: { ...teachingHistory, asOf: "2026-02-30" } })).toBe(false);
+    expect(isPlanningAssistantResult({ ...answer, teachingHistory: { ...teachingHistory, instructors: [{ ...instructor, priorRoomNames: [null] }] } })).toBe(false);
+    expect(isPlanningAssistantResult({ ...answer, teachingHistory: { ...teachingHistory, instructors: [{ ...instructor, experience: { ...instructor.experience, courseExperience: { ...instructor.experience.courseExperience, status: "new" } } }] } })).toBe(false);
+    expect(isPlanningAssistantResult({ ...answer, teachingHistory: { ...teachingHistory, instructors: [{ ...instructor, experience: { ...instructor.experience, affiliation: { status: "recorded" } } }] } })).toBe(false);
+    expect(isPlanningAssistantResult({ ...answer, teachingHistory: { ...teachingHistory, instructors: [{ ...instructor, experience: { ...instructor.experience, courseExperience: { ...instructor.experience.courseExperience, evidenceCount: -1 } } }] } })).toBe(false);
+  });
+
   it("accepts structured tool and model results, including a no-preview response", () => {
     expect(isPlanningAssistantResult(result())).toBe(true);
     expect(isPlanningAssistantResult({ ...result(), mode: "model", preview: null, activity: [] })).toBe(true);
@@ -95,5 +113,23 @@ describe("isPlanningAssistantResult", () => {
     null,
   ])("rejects a malformed assistant result %#", (value) => {
     expect(isPlanningAssistantResult(value)).toBe(false);
+  });
+});
+
+
+describe("historical evidence response boundary", () => {
+  const record = { id: "history-1", term: "2026SP", courseCode: "COMP 541", courseAliases: [], section: "001", classNumber: "123", title: "Digital Logic", instructorName: "Recorded Teacher", roomRaw: "SN 011", roomName: "SN011", scheduleRaw: "MWF 9:00", notes: null, evidenceKind: "published_course_schedule", reviewStatus: "PENDING", sourceName: "UNC CS schedule", sourceUrl: "https://cs.unc.edu/academics/courses/", sourceHash: "abc", sourceRow: 4, retrievedAt: "2026-11-26T00:00:00Z" };
+  const evidence = { total: 336, matchedTotal: 1, counts: { pending: 330, confirmed: 0, rejected: 0, planningDrafts: 6 }, records: [record], offset: 0, limit: 25, hasMore: false, note: "Pending published evidence." };
+  it("validates status, provenance and pagination before rendering", () => {
+    const answer = { ...result(), historicalEvidence: evidence };
+    expect(isPlanningAssistantResult(answer)).toBe(true);
+    for (const malformed of [{ ...evidence, records: [{ ...record, reviewStatus: "VERIFIED" }] }, { ...evidence, records: [{ ...record, sourceUrl: "javascript:alert(1)" }] }, { ...evidence, records: [{ ...record, retrievedAt: "yesterday" }] }, { ...evidence, counts: { pending: -1 } }, { ...evidence, records: [null] }, { ...evidence, hasMore: "false" }]) expect(isPlanningAssistantResult({ ...answer, historicalEvidence: malformed })).toBe(false);
+  });
+  it("accepts historical-evidence policy and validates its new metric and preview evidence", () => {
+    const plan = { ...preview().plan, policy: "historical-evidence", metrics: { assigned: 1, worstInstructorMisses: 0, totalPreferenceMisses: 0, continuityChanges: 0, wastedSeats: 6, publishedTeachingRoomMisses: 0 } };
+    const historicalEvidence = [{ requestId: "COMP-101", records: [record], confirmedRoomNames: [], pendingRoomNames: ["SN011"] }];
+    expect(isSemesterPreview({ ...preview(), plan, historicalEvidence })).toBe(true);
+    expect(isSemesterPreview({ ...preview(), plan: { ...plan, metrics: { ...plan.metrics, publishedTeachingRoomMisses: -1 } }, historicalEvidence })).toBe(false);
+    expect(isSemesterPreview({ ...preview(), plan, historicalEvidence: [{ ...historicalEvidence[0], records: [null] }] })).toBe(false);
   });
 });

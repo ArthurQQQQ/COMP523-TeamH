@@ -2,7 +2,7 @@ import { parseDayPattern, parseTime } from "./scheduling";
 import { validateSemesterRequests, type SemesterRequest } from "./semester-planner";
 
 const REQUIRED = ["id", "title", "enrollment", "days", "start", "end", "startDate", "endDate"] as const;
-const ALLOWED = [...REQUIRED, "preferredBuilding", "excludedDates", "term", "classNumber", "instructorId", "preferredRoomIds", "requiredFeatures"];
+const ALLOWED = [...REQUIRED, "preferredBuilding", "excludedDates", "term", "classNumber", "instructorId", "preferredRoomIds", "requiredFeatures", "courseCode", "courseTopic", "instructorName"];
 
 interface CsvRow {
   fields: string[];
@@ -116,6 +116,9 @@ export function parseSemesterCsv(csv: string): SemesterRequest[] {
         term: value("term") || undefined,
         classNumber: value("classNumber") || undefined,
         instructorId: value("instructorId") || undefined,
+        courseCode: value("courseCode") || undefined,
+        courseTopic: value("courseTopic") || undefined,
+        instructorName: value("instructorName") || undefined,
         preferredRoomIds: value("preferredRoomIds") ? value("preferredRoomIds").split("|") : undefined,
         requiredFeatures: value("requiredFeatures") ? value("requiredFeatures").split("|") : undefined,
       };

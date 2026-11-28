@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { verifyAgentKeyBudget } from "./agent-provider-check.mjs";
+import { verifyAgentKeyBudget, verifyFreeAgentKey, isFreeAgentModel } from "./agent-provider-check.mjs";
 
 const target = process.env.COMP523_DEMO_DATABASE_URL;
 if (!target) {
@@ -20,7 +20,10 @@ if (!["postgres:", "postgresql:"].includes(database.protocol) || !database.pathn
 const args = process.argv.slice(2);
 const enableModel = process.env.COMP523_DEMO_MODEL === "true";
 const approvedBudget = Number(process.env.COMP523_AGENT_BUDGET_USD);
-if (enableModel && (!process.env.OPENROUTER_API_KEY?.trim() || !process.env.OPENROUTER_MODEL?.trim() || !Number.isFinite(approvedBudget) || approvedBudget <= 0)) {
+const freeOnly = process.env.COMP523_AGENT_FREE_ONLY === "true";
+const budgetApproved = process.env.COMP523_AGENT_BUDGET_USD?.trim() !== "" && process.env.COMP523_AGENT_BUDGET_USD !== undefined
+  && Number.isFinite(approvedBudget) && (freeOnly ? approvedBudget === 0 && isFreeAgentModel(process.env.OPENROUTER_MODEL?.trim()) : approvedBudget > 0);
+if (enableModel && (!process.env.OPENROUTER_API_KEY?.trim() || !process.env.OPENROUTER_MODEL?.trim() || !budgetApproved)) {
   console.error("Use npm run dev:agent with a configured OpenRouter key, model and approved test budget.");
   process.exit(1);
 }
@@ -35,7 +38,10 @@ for (let index = 0; index < args.length; index++) {
   }
 }
 if (enableModel) {
-  try { await verifyAgentKeyBudget(process.env.OPENROUTER_API_KEY, approvedBudget); }
+  try {
+    if (freeOnly) await verifyFreeAgentKey(process.env.OPENROUTER_API_KEY, process.env.OPENROUTER_MODEL);
+    else await verifyAgentKeyBudget(process.env.OPENROUTER_API_KEY, approvedBudget);
+  }
   catch (error) {
     console.error(error instanceof Error ? error.message : "The approved model budget could not be checked.");
     process.exit(1);

@@ -58,6 +58,15 @@ describe("semester planning API", () => {
     expect(deps.preview.mock.calls[0][0][0]).toMatchObject({ id: "new-1", enrollment: 30, days: ["MON", "WED", "FRI"] });
   });
 
+  it("accepts only the explicit historical policy with ordinary course identity fields", async () => {
+    deps.preview.mockResolvedValue({ plan: { status: "DRAFT", requiresLiveRecheck: true } });
+    const identifiedCsv = `${csv.split("\n")[0]},term,courseCode,instructorName\n${csv.split("\n")[1]},2027SP,COMP541,Montek Singh`;
+    const response = await POST(request({ csv: identifiedCsv, policy: "historical-evidence" }));
+    expect(response.status).toBe(200);
+    expect(deps.preview.mock.calls[0]).toEqual([[expect.objectContaining({ courseCode: "COMP 541", instructorName: "Montek Singh" })], "historical-evidence"]);
+    expect((await POST(request({ csv, policy: "historical-evidence", publishedTeachingRooms: { "new-1": ["room-1"] } }))).status).toBe(400);
+  });
+
   it("does not expose database failure details as a successful proposal", async () => {
     deps.preview.mockRejectedValue(new Error("private database detail"));
     const response = await POST(request({ csv }));

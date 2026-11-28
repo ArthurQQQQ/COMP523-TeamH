@@ -8,6 +8,7 @@ import { validateSemesterRequests, type AllocationPolicy, type SemesterRequest }
 import { previewSemesterPlan, type SemesterPreview } from "./semester-planning";
 import { reviewScheduleConflicts } from "./conflict-review";
 import { ServiceError } from "./errors";
+import { historyFactIdentity } from "@/lib/course-history-identity";
 
 
 export type AgentCatalogErrorCode = "selection" | "query" | "instructor_query" | "courses_missing" | "mixed_terms" | "ambiguous_identity" | "missing_meetings" | "multiple_meetings" | "missing_dates" | "invalid_schedule" | "conflict_courses_missing" | "conflicts_truncated";
@@ -87,7 +88,7 @@ export async function findPlanningInstructors(query: string): Promise<PlanningIn
   return { truncated: rows.length > 20, instructors: rows.slice(0, 20).map((profile) => {
     const facts = new Map<string, typeof profile.history>();
     for (const fact of profile.history) {
-      const key = `${fact.term}:${fact.classNumber ? `class:${fact.classNumber}` : `course:${fact.courseLabel.trim().replace(/\s+/g, " ").toLowerCase()}`}`;
+      const key = historyFactIdentity(fact);
       facts.set(key, [...(facts.get(key) ?? []), fact]);
     }
     const historyMisses = [...facts.values()].filter((group) => {

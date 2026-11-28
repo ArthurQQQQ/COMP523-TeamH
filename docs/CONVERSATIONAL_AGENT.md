@@ -46,3 +46,24 @@ API 规格参考：[OpenRouter 工具调用](https://openrouter.ai/docs/guides/f
 2026-11-24 已使用获准的专用 OpenRouter 密钥和 `openai/gpt-4.1-mini` 完成真实 Chrome 联调：中文查课、沿用学期的冲突追问、直接从数据库按教师偏好和历史分房，均成功，无需 CSV。分房使用明确标注的虚构课程，结果仅为草案。费用、证据及复现步骤见 [真实模型验证](LIVE_AGENT_VERIFICATION-2026-11-24.md)。
 
 自动化测试仍使用受控模型响应或 fake HTTP transport；它们验证适配器、工具编排、数据库读取和浏览器流程，与上述真实调用分别记录。没有密钥或密钥过期时，页面显示连接状态及错误，明确的手动工具仍可使用。本次临时测试密钥在美东时间 2026-11-25 晚上到期，后续演示需要有效且获准的凭据。
+
+## 免费模型模式（2026-11-27）
+
+OpenRouter 提供 `openrouter/free` 和目录中确实存在的 `:free` 模型。免费线路仍需有效账户密钥，并受每日/每分钟额度及服务商容量限制。ChatGPT/Codex 会话不向这个项目提供可转用的 API 凭据。
+
+启动前安全配置独立的 OpenRouter 密钥。macOS 免费入口读取钥匙串 service `COMP523 OpenRouter Free`；也可由操作员将密钥放入服务器环境变量 `OPENROUTER_API_KEY`。不要把密钥写进仓库、聊天或终端命令记录。免费设置示例（数据库 URL 必须显式指向本机 `_demo` 库）：
+
+```sh
+COMP523_DEMO_DATABASE_URL="$YOUR_APPROVED_DEMO_DATABASE_URL" \
+COMP523_AGENT_FREE_ONLY=true COMP523_AGENT_BUDGET_USD=0 \
+OPENROUTER_MODEL=openrouter/free npm run dev:agent -- --port 3019 --webpack
+```
+
+入口先只读验证密钥和当前公开模型目录：所选条目须为免费线路，提示、输出及存在的每次请求价格须为零，并支持工具调用。每次模型请求另带 `provider.max_price` 的 prompt/completion/request 三项零上限；不提交付费模型回退、在线搜索插件或计费附加项。零费用模式允许最多45秒等待和4096输出token；原付费入口的限额检查、15秒等待和1200输出上限保留。
+
+零额度密钥可能被提供商的密钥额度规则拦截，即使请求选了免费模型。此时如实报告401/402/429等结果，不自动提高信用额度或切回付费模型。免费线路的模型供给和输出质量可能变化；真实联调结果应写入当日验证记录，而不是把目录可见、连通状态或受控响应当成成功调用。
+
+官方参考：[免费路由](https://openrouter.ai/docs/guides/routing/routers/free-router)、[免费模型变体及付费回退说明](https://openrouter.ai/docs/guides/routing/model-variants/free)、[模型目录](https://openrouter.ai/api/v1/models)、[提供商价格上限](https://openrouter.ai/docs/guides/routing/provider-selection)、[额度规则](https://openrouter.ai/docs/api_reference/limits)。
+
+
+本轮真实免费联调选用 `baidu/ernie-5.5-flash-preview:free`，四个中文 HTTP 工作流及一段实际浏览器流程已通过，累计费用为0，见[当日验收记录](VERIFICATION-2026-11-27-FREE-AGENT.md)。它仍使用示例当前占用和真实待审核历史，不代表学校实际预约成功。可用独立的 `playwright.free-agent.config.ts` 选择性复现实验；普通会创建示例预约的浏览器测试继续要求关闭模型。

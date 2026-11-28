@@ -92,17 +92,22 @@ test("fairness planning reads recorded preferences and exposes policy and teache
     teachers.push(await response.json());
   }
   await request.put("/api/planning/records", { data: { kind: "history", instructorId: teachers[0].id, roomId: preferred.id, term: "2025FA", classNumber: "00789", courseLabel: "Fictional preference miss", preferenceSatisfied: false } });
+  // These are new hypothetical requests. Do not reuse Class Numbers belonging to
+  // stored demo seminars linked to another browser's fictional instructor.
+  // Use a date outside those seminars' exact Jan 11 meeting, too.
   const csv = [
-    "id,title,enrollment,days,start,end,startDate,endDate,term,classNumber,instructorId",
-    `fair-a,Fictional A,20,M,09:00,09:50,2027-01-11,2027-01-11,2027SP,01111,${teachers[0].id}`,
-    `fair-b,Fictional B,20,M,09:00,09:50,2027-01-11,2027-01-11,2027SP,02222,${teachers[1].id}`,
+    "id,title,enrollment,days,start,end,startDate,endDate,term,instructorId",
+    `fair-a,Fictional A,20,M,09:00,09:50,2027-01-25,2027-01-25,2027SP,${teachers[0].id}`,
+    `fair-b,Fictional B,20,M,09:00,09:50,2027-01-25,2027-01-25,2027SP,${teachers[1].id}`,
   ].join("\n");
   await page.goto("/#semester-planning");
   await page.getByLabel("Course CSV", { exact: true }).fill(csv);
   await page.getByLabel("Semester allocation policy", { exact: true }).selectOption("balanced");
   const response = page.waitForResponse((r) => r.url().includes("/api/planning/semester") && r.request().method() === "POST");
   await page.getByRole("button", { name: "Generate read-only draft" }).click();
-  const draft = await (await response).json();
+  const draftResponse = await response;
+  const draft = await draftResponse.json();
+  expect(draftResponse.ok(), JSON.stringify(draft)).toBe(true);
   expect(draft.plan.summary.proposed).toBe(2);
   expect(draft.plan.assignments.find((a: { request: { id: string } }) => a.request.id === "fair-a").room.id).toBe(preferred.id);
   expect(draft.plan.instructorOutcomes).toHaveLength(2);

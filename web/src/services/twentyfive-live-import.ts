@@ -4,7 +4,7 @@ import { getTwentyFiveLiveClient } from "@/integrations/twentyfive-live";
 import { mapReservation, mapSpace } from "@/integrations/twentyfive-live/map";
 import { prisma } from "@/lib/prisma";
 import { configuredRooms } from "@/lib/rooms";
-import type { TwentyFiveLiveEvent } from "@/integrations/twentyfive-live/types";
+import type { TwentyFiveLiveClient, TwentyFiveLiveEvent } from "@/integrations/twentyfive-live/types";
 import { normalizeRoomName, parseTime, weekdayOf } from "@/lib/scheduling";
 import { describeChanges } from "./changes";
 import { courseLabel } from "./labels";
@@ -31,9 +31,21 @@ export interface ImportResult {
   errors: string[];
 }
 
-export async function importFrom25Live(options: { term?: string; overwrite?: boolean; prune?: boolean } = {}): Promise<ImportResult> {
-  const client = getTwentyFiveLiveClient();
+export interface ImportOptions { term?: string; overwrite?: boolean; prune?: boolean }
+export interface ImportContext {
+  /** Internal CSV scope, never forwarded from the ordinary sync request body. */
+  calendarYear?: number;
+  onImported?: (db: Prisma.TransactionClient, result: ImportResult) => Promise<void>;
+}
+export async function importFrom25Live(options: ImportOptions = {}): Promise<ImportResult> {
+  return importTwentyFiveLiveClient(getTwentyFiveLiveClient(), options);
+}
 
+/** The upload path supplies an already validated in-memory snapshot, never an environment/API client. */
+export async function importTwentyFiveLiveClient(client: TwentyFiveLiveClient, options: ImportOptions = {}, context: ImportContext = {}): Promise<ImportResult> {
+  const scope = context.calendarYear === undefined ? null : {
+    from: new Date(`${context.calendarYear}-01-01T00:00:00Z`), to: new Date(`${context.calendarYear + 1}-01-01T00:00:00Z`),
+  };
   return recordSync(
     "TWENTYFIVE_LIVE",
     async () => {
@@ -86,7 +98,7 @@ export async function importFrom25Live(options: { term?: string; overwrite?: boo
 
         const groups = new Map<string, { course: Awaited<ReturnType<typeof resolveCourse>>; meetings: ImportedMeeting[] }>();
         for (const meeting of imported) {
-          const course = await resolveCourse(db, meeting);
+          const course = await resolveCourse(db, meeting, Boolean(scope && !options.overwrite));
           const group = groups.get(course.id) ?? { course, meetings: [] };
           group.meetings.push(meeting);
           groups.set(course.id, group);
@@ -94,6 +106,11 @@ export async function importFrom25Live(options: { term?: string; overwrite?: boo
         const seen: string[] = [];
         for (const { course, meetings } of groups.values()) {
           const stored = await db.meeting.findMany({ where: { courseId: course.id }, include: { room: true } });
+          // A course can have several source patterns. Use the largest enrollment in this
+          // snapshot, rather than whichever pattern happened to resolve last.
+          if (scope && !(stored.some((meeting) => meeting.source === "LOCAL") && !options.overwrite)) {
+            await db.course.update({ where: { id: course.id }, data: { expectedEnrollment: Math.max(...meetings.map((meeting) => meeting.expectedEnrollment)) } });
+          }
           const aliases = await db.courseSourceIdentity.findMany({
             where: { system: "TWENTYFIVE_LIVE", externalId: { in: meetings.map((item) => reservationIdentity(item.term, item.externalId)) } },
           });
@@ -152,6 +169,7 @@ export async function importFrom25Live(options: { term?: string; overwrite?: boo
             ...(options.prune ? { externalId: { not: null } } : { source: "TWENTYFIVE_LIVE" }),
             id: { notIn: seen },
             ...(options.term ? { course: { term: options.term } } : {}),
+            ...(scope ? { startDate: { lt: scope.to }, endDate: { gte: scope.from } } : {}),
           },
           include: { course: true },
         });
@@ -161,7 +179,8 @@ export async function importFrom25Live(options: { term?: string; overwrite?: boo
           await db.course.deleteMany({ where: { meetings: { none: {} }, sourceIdentities: { some: { system: "TWENTYFIVE_LIVE" } }, ...(options.term ? { term: options.term } : {}) } });
           result.pruned.meetings = stale.length;
         } else result.missing = stale.map((meeting) => courseLabel(meeting.course));
-        if (events) await importBookings(db, events, roomBySpace, result, options.prune ?? false);
+        if (events) await importBookings(db, events, roomBySpace, result, options.prune ?? false, scope);
+        await context.onImported?.(db, result);
       }, { isolationLevel: "Serializable", maxWait: 10000, timeout: 60000 });
       return result;
     },
@@ -174,7 +193,7 @@ export async function importFrom25Live(options: { term?: string; overwrite?: boo
   );
 }
 
-async function resolveCourse(db: Prisma.TransactionClient, meeting: ImportedMeeting) {
+async function resolveCourse(db: Prisma.TransactionClient, meeting: ImportedMeeting, protectLocalCourse = false) {
   const identities = sectionIdentities(meeting);
   const aliases = await db.courseSourceIdentity.findMany({
     where: { system: "TWENTYFIVE_LIVE", externalId: { in: identities.map((identity) => identity.externalId) } },
@@ -191,9 +210,10 @@ async function resolveCourse(db: Prisma.TransactionClient, meeting: ImportedMeet
   if (old?.classNumber && !identities.some((identity) => identity.classNumber === old.classNumber)) {
     throw new Error(`25Live section ${meeting.code}.${meeting.section} has a different Class Number from the stored course. Review the identities before importing.`);
   }
+  const locallyEdited = old && protectLocalCourse && await db.meeting.findFirst({ where: { courseId: old.id, source: "LOCAL" }, select: { id: true } });
   const data = {
     term: meeting.term, classNumber: meeting.classNumber, code: meeting.code, section: meeting.section,
-    title: meeting.title, instructorName: meeting.instructorName ?? old?.instructorName ?? null, expectedEnrollment: meeting.expectedEnrollment,
+    title: locallyEdited ? old.title : meeting.title, instructorName: locallyEdited ? old.instructorName : meeting.instructorName ?? old?.instructorName ?? null, expectedEnrollment: locallyEdited ? old.expectedEnrollment : meeting.expectedEnrollment,
   };
   const course = old
     ? await db.course.update({ where: { id: old.id }, data })
@@ -232,6 +252,7 @@ async function importBookings(
   roomBySpace: Map<number, Room>,
   result: ImportResult,
   prune: boolean,
+  scope: { from: Date; to: Date } | null = null,
 ) {
   const now = new Date();
   const rows: Prisma.RoomReservationCreateManyInput[] = [];
@@ -255,7 +276,7 @@ async function importBookings(
     });
   }
 
-  const existing = await db.roomReservation.findMany({ where: { source: "TWENTYFIVE_LIVE" } });
+  const existing = await db.roomReservation.findMany({ where: { source: "TWENTYFIVE_LIVE", ...(scope ? { startDate: { gte: scope.from, lt: scope.to } } : {}) } });
   const key = (r: { roomId: string; externalId: string }) => `${r.roomId}|${r.externalId}`;
   const byKey = new Map(existing.map((r) => [key(r), r]));
   const seen = new Set(rows.map(key));
@@ -270,7 +291,7 @@ async function importBookings(
     ...(prune ? [db.roomReservation.deleteMany({ where: { id: { in: gone.map((r) => r.id) } } })] : []),
     db.roomReservation.createMany({ data: rows.filter((row) => !byKey.has(key(row))), skipDuplicates: true }),
     ...changed.map((row) => db.roomReservation.update({ where: { id: byKey.get(key(row))!.id }, data: row })),
-    db.roomReservation.updateMany({ where: { source: "TWENTYFIVE_LIVE" }, data: { lastSyncedAt: now } }),
+    db.roomReservation.updateMany({ where: { source: "TWENTYFIVE_LIVE", ...(scope ? { id: { in: existing.filter((row) => seen.has(key(row))).map((row) => row.id) } } : {}) }, data: { lastSyncedAt: now } }),
   ]);
   result.bookings = {
     created: rows.filter((row) => !byKey.has(key(row))).length,

@@ -17,8 +17,9 @@ export async function GET() {
 }
 export async function PUT(request: Request) {
   try {
-    if (!(await authorized())) return Response.json({ error: "Administrator sign-in is required." }, { status: 403, headers });
-    return Response.json(await changeSchedulingRecord(await readPlanningJson(request)), { headers });
+    const actor = await authorized();
+    if (!actor) return Response.json({ error: "Administrator sign-in is required." }, { status: 403, headers });
+    return Response.json(await changeSchedulingRecord(await readPlanningJson(request), actor), { headers });
   }
   catch (error) { return Response.json({ error: error instanceof ServiceError ? error.message : "The record could not be saved. Check its ID and any duplicate email." }, { status: error instanceof ServiceError ? error.status : 400, headers }); }
 }

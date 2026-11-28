@@ -90,3 +90,11 @@ it("preserves scoped Class Number and explicit instructor preferences", () => {
   expect(() => parseSemesterCsv(csv.replace(",2026FA,", ",,"))).toThrow(/explicit term/);
   expect(() => parseSemesterCsv(csv + "\n" + csv.split("\n")[1].replace("COMP-1", "COMP-2"))).toThrow(/duplicates term and Class Number/);
 });
+
+it("accepts explicit historical course and instructor identity without past Class Numbers", () => {
+  const csv = `${header},term,courseCode,courseTopic,instructorName\n${row},2027SP,COMP89H,Special Topics: Computer Vision,Jan Prins`;
+  expect(parseSemesterCsv(csv)[0]).toMatchObject({ term: "2027SP", courseCode: "COMP 89H", courseTopic: "Special Topics: Computer Vision", instructorName: "Jan Prins" });
+  expect(parseSemesterCsv(csv)[0]).not.toHaveProperty("classNumber");
+  expect(() => parseSemesterCsv(csv.replace("COMP89H", "COMP 89H / COMP 89"))).toThrow(/courseCode/);
+  expect(() => parseSemesterCsv(`${header},publishedTeachingRooms\n${row},SN014`)).toThrow(/unknown headers/);
+});

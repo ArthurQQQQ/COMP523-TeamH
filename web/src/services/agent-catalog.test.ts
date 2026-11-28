@@ -72,6 +72,14 @@ describe("Agent catalogue tools", () => {
     expect(result.instructors[0].preferredRoomNames).toEqual(["FB009"]);
     expect(JSON.stringify(result)).not.toContain("email");
   });
+
+  it("does not collapse different explicit topics under a generic instructor-history label", async () => {
+    const prior = { term: "2025FA", classNumber: null, roomId: room.id, courseLabel: "COMP 79", courseCode: "COMP79", preferenceSatisfied: false, recordedAt: new Date("2026-01-01") };
+    db.instructorProfile.findMany.mockResolvedValue([{ ...profile, history: [
+      { ...prior, courseTopic: "Natural Language Processing" }, { ...prior, courseTopic: "Computer Vision" },
+    ] }]);
+    expect((await findPlanningInstructors("Recorded Teacher")).instructors[0].historyMisses).toBe(2);
+  });
   it("replans a stored legacy course by verified meeting ID, preserving exact dates, teacher and continuity", async () => {
     db.roomReservation.findMany.mockResolvedValue([{ id: "holiday-booking", roomId: room.id, title: "Holiday event", days: ["MON"], startMinute: 540, endMinute: 600,
       startDate: new Date("2026-10-12T00:00:00Z"), endDate: new Date("2026-10-12T00:00:00Z") }]);

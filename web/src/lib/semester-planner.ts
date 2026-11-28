@@ -1,5 +1,7 @@
 import type { BusySlot } from "./room-search";
 import { meetingDatesFor, normalizeRoomName, WEEKDAYS, type Weekday } from "./scheduling";
+import { historyFactIdentity, normalizeHistoryCourseCode } from "./course-history-identity";
+import { normalizeHistoricalInstructorName } from "./historical-evidence";
 
 export interface SemesterRequest {
   id: string;
@@ -15,6 +17,9 @@ export interface SemesterRequest {
   term?: string;
   classNumber?: string;
   instructorId?: string;
+  courseCode?: string;
+  courseTopic?: string;
+  instructorName?: string;
   preferredRoomIds?: string[];
   requiredFeatures?: string[];
   /** Explicit local calendar dates on which this course does not meet. */
@@ -36,10 +41,11 @@ export interface PlannerBusySlot extends BusySlot {
   term?: string;
   classNumber?: string;
   instructorId?: string;
+  instructorName?: string;
   meetingDates?: string[];
 }
 
-export type AllocationPolicy = "balanced" | "continuity";
+export type AllocationPolicy = "balanced" | "continuity" | "teaching-continuity" | "historical-evidence";
 export interface PlannerInstructor {
   id: string;
   name: string;
@@ -54,6 +60,9 @@ export interface PlannerHistory {
   term: string;
   courseLabel: string;
   classNumber?: string | null;
+  courseCode?: string | null;
+  courseTopic?: string | null;
+  identityKey?: string | null;
   preferenceSatisfied?: boolean | null;
   recordedAt?: Date | string;
 }
@@ -73,6 +82,8 @@ export interface PlanMetrics {
   totalPreferenceMisses: number;
   continuityChanges: number;
   wastedSeats: number;
+  verifiedTeachingRoomMisses?: number;
+  publishedTeachingRoomMisses?: number;
 }
 
 export interface SemesterPlanInput {
@@ -88,6 +99,10 @@ export interface SemesterPlanInput {
   maxSearchNodes?: number;
   /** Internal, server-verified meeting IDs selected from the stored catalogue. Never a CSV field. */
   releasedMeetingIds?: string[];
+  /** Server-derived, verified prior rooms for this same course. Never accepted from CSV or model arguments. */
+  verifiedTeachingRooms?: Record<string, string[]>;
+  /** Server-derived PENDING published same-course rooms. Advisory only under historical-evidence. */
+  publishedTeachingRooms?: Record<string, string[]>;
 }
 
 export interface SemesterAssignment {
@@ -215,6 +230,13 @@ export function validateSemesterRequests(requests: SemesterRequest[]): SemesterR
         throw new Error(`${label} ${field} must be non-empty text of at most 120 characters.`);
       }
     }
+    for (const field of ["courseCode", "courseTopic", "instructorName"] as const) {
+      if (request[field] !== undefined && (typeof request[field] !== "string" || !request[field]!.trim() || request[field]!.length > 300)) {
+        throw new Error(`${label} ${field} must be non-empty text of at most 300 characters.`);
+      }
+    }
+    const courseCode = request.courseCode === undefined ? undefined : normalizeHistoryCourseCode(request.courseCode);
+    if (courseCode === null) throw new Error(`${label} courseCode must identify one course, such as COMP 541.`);
     if (request.classNumber && (!/^\d{1,12}$/.test(request.classNumber) || !request.term)) {
       throw new Error(`${label} classNumber needs 1–12 digits and an explicit term.`);
     }
@@ -242,6 +264,9 @@ export function validateSemesterRequests(requests: SemesterRequest[]): SemesterR
       ...(request.term ? { term: request.term.trim() } : {}),
       ...(request.classNumber ? { classNumber: request.classNumber } : {}),
       ...(request.instructorId ? { instructorId: request.instructorId.trim() } : {}),
+      ...(courseCode ? { courseCode } : {}),
+      ...(request.courseTopic ? { courseTopic: request.courseTopic.trim() } : {}),
+      ...(request.instructorName ? { instructorName: request.instructorName.trim() } : {}),
       ...(preferredRoomIds?.length ? { preferredRoomIds } : {}),
       ...(requiredFeatures?.length ? { requiredFeatures } : {}),
     };
@@ -322,8 +347,7 @@ function termsBefore(a: string, b: string): boolean {
 function historicalFacts(history: PlannerHistory[]): { entries: PlannerHistory[]; warnings: string[] } {
   const grouped = new Map<string, PlannerHistory[]>();
   for (const entry of history) {
-    const course = entry.classNumber ? `class:${entry.classNumber}` : `label:${entry.courseLabel.trim().replace(/\s+/g, " ").toUpperCase()}`;
-    const key = JSON.stringify([entry.instructorId, entry.term, course]);
+    const key = JSON.stringify([entry.instructorId, historyFactIdentity(entry)]);
     const group = grouped.get(key) ?? [];
     group.push(entry);
     grouped.set(key, group);
@@ -359,7 +383,7 @@ export function planSemester(input: SemesterPlanInput): SemesterPlan {
   const rooms = normalizeRooms(input.rooms).sort((a, b) => compareText(a.name, b.name) || compareText(a.id, b.id));
   if (!input.busyByRoom || typeof input.busyByRoom !== "object" || Array.isArray(input.busyByRoom)) throw new Error("busyByRoom must contain the loaded room schedules.");
   const policy = input.policy ?? "balanced";
-  if (policy !== "balanced" && policy !== "continuity") throw new Error("Unknown allocation policy.");
+  if (policy !== "balanced" && policy !== "continuity" && policy !== "teaching-continuity" && policy !== "historical-evidence") throw new Error("Unknown allocation policy.");
   const maxNodes = input.maxSearchNodes ?? 20_000;
   if (!Number.isSafeInteger(maxNodes) || maxNodes < 1 || maxNodes > 100_000) throw new Error("maxSearchNodes must be between 1 and 100000.");
   const profiles = new Map((input.instructors ?? []).map((profile) => [profile.id, profile]));
@@ -370,6 +394,14 @@ export function planSemester(input: SemesterPlanInput): SemesterPlan {
     if (profile.historyMisses !== undefined && (!Number.isSafeInteger(profile.historyMisses) || profile.historyMisses < 0)) throw new Error("Instructor historyMisses must be a non-negative integer.");
   }
   const history = historicalFacts(input.history ?? []);
+  const sameInstructor = (first: { instructorId?: string; instructorName?: string }, second: { instructorId?: string; instructorName?: string }) => {
+    if (first.instructorId && second.instructorId) return first.instructorId === second.instructorId;
+    const firstName = normalizeHistoricalInstructorName(first.instructorName ?? (first.instructorId ? profiles.get(first.instructorId)?.name : "") ?? "");
+    const secondName = normalizeHistoricalInstructorName(second.instructorName ?? (second.instructorId ? profiles.get(second.instructorId)?.name : "") ?? "");
+    return Boolean(firstName && firstName === secondName);
+  };
+  const verifiedTeachingRooms = requests.map((request) => new Set(cleanList(input.verifiedTeachingRooms?.[request.id], `Verified history for ${request.id}`) ?? []));
+  const publishedTeachingRooms = requests.map((request) => new Set(policy === "historical-evidence" ? cleanList(input.publishedTeachingRooms?.[request.id], `Published history for ${request.id}`) ?? [] : []));
   // Only an explicit, term-scoped Class Number permits a draft to replace a
   // current class. Display titles and caller request IDs never release occupancy.
   const identities = new Set(requests.filter((request) => request.term && request.classNumber).map((request) => `${request.term}:${request.classNumber}`));
@@ -412,14 +444,14 @@ export function planSemester(input: SemesterPlanInput): SemesterPlan {
   const eligible = (index: number, room: PlannerRoom) => room.capacity >= requests[index].enrollment &&
     (!room.category || room.category === "Classroom") && preferences[index].features.every((feature) => roomFeatures.get(room.id)!.has(feature));
   const loadedBlockers = requests.map((request) => rooms.map((room) => busyByRoom.get(room.id)!.filter((slot) => overlaps(request, slot))));
-  const teacherBlockers = requests.map((request) => request.instructorId ? instructorBusy.filter((slot) => slot.instructorId === request.instructorId && overlaps(request, slot)) : []);
+  const teacherBlockers = requests.map((request) => instructorBusy.filter((slot) => sameInstructor(request, slot) && overlaps(request, slot)));
   const candidates = requests.map((_request, index) => rooms.map((_room, roomIndex) => roomIndex).filter((roomIndex) => eligible(index, rooms[roomIndex]) && !loadedBlockers[index][roomIndex].length && !teacherBlockers[index].length).sort((a, b) =>
     Number(preferenceMet(index, rooms[b])) - Number(preferenceMet(index, rooms[a])) ||
     Number(preferences[index].previousRooms.has(rooms[b].id)) - Number(preferences[index].previousRooms.has(rooms[a].id)) ||
     rooms[a].capacity - rooms[b].capacity || compareText(rooms[a].name, rooms[b].name) || compareText(rooms[a].id, rooms[b].id)));
   const conflict = requests.map((request) => requests.map((other) => overlaps(request, other)));
   const compatible = (index: number, roomIndex: number, selections: number[]) => selections.every((selected, otherIndex) => selected < 0 || otherIndex === index || !conflict[index][otherIndex] ||
-    (selected !== roomIndex && !(requests[index].instructorId && requests[index].instructorId === requests[otherIndex].instructorId)));
+    (selected !== roomIndex && !sameInstructor(requests[index], requests[otherIndex])));
   const outcomes = (selections: number[]): InstructorOutcome[] => {
     const result = new Map<string, InstructorOutcome>();
     requests.forEach((request, index) => {
@@ -450,11 +482,17 @@ export function planSemester(input: SemesterPlanInput): SemesterPlan {
       totalPreferenceMisses: selections.reduce((total, selected, index) => total + Number(hasPreferences(index) && (selected < 0 || !preferenceMet(index, rooms[selected]))), 0),
       continuityChanges: selections.reduce((total, selected, index) => total + Number(selected >= 0 && preferences[index].previousRooms.size > 0 && !preferences[index].previousRooms.has(rooms[selected].id)), 0),
       wastedSeats: selections.reduce((total, selected, index) => total + (selected >= 0 ? rooms[selected].capacity - requests[index].enrollment : 0), 0),
+      ...(policy === "teaching-continuity" || policy === "historical-evidence" ? { verifiedTeachingRoomMisses: selections.reduce((total, selected, index) => total + Number(verifiedTeachingRooms[index].size > 0 && (selected < 0 || !verifiedTeachingRooms[index].has(rooms[selected].id))), 0) } : {}),
+      ...(policy === "historical-evidence" ? { publishedTeachingRoomMisses: selections.reduce((total, selected, index) => total + Number(publishedTeachingRooms[index].size > 0 && (selected < 0 || !publishedTeachingRooms[index].has(rooms[selected].id))), 0) } : {}),
     };
   };
   const score = (value: PlanMetrics) => policy === "balanced"
     ? [-value.assigned, value.worstInstructorMisses, value.totalPreferenceMisses, value.continuityChanges, value.wastedSeats]
-    : [-value.assigned, value.continuityChanges, value.worstInstructorMisses, value.totalPreferenceMisses, value.wastedSeats];
+    : policy === "historical-evidence"
+      ? [-value.assigned, value.verifiedTeachingRoomMisses ?? 0, value.worstInstructorMisses, value.totalPreferenceMisses, value.publishedTeachingRoomMisses ?? 0, value.continuityChanges, value.wastedSeats]
+    : policy === "teaching-continuity"
+      ? [-value.assigned, value.verifiedTeachingRoomMisses ?? 0, value.worstInstructorMisses, value.totalPreferenceMisses, value.continuityChanges, value.wastedSeats]
+      : [-value.assigned, value.continuityChanges, value.worstInstructorMisses, value.totalPreferenceMisses, value.wastedSeats];
   const better = (a: PlanMetrics, b: PlanMetrics) => {
     const first = score(a);
     const second = score(b);
@@ -501,7 +539,7 @@ export function planSemester(input: SemesterPlanInput): SemesterPlan {
         "No room fits every requested meeting date around the loaded schedule and other draft assignments.",
         ...rooms.filter((room) => eligible(index, room)).map((room) => {
           const roomIndex = rooms.indexOf(room);
-          const blockers = [...loadedBlockers[index][roomIndex].map((slot) => slot.label), ...teacherBlockers[index].map((slot) => `Instructor: ${slot.label}`), ...requests.flatMap((other, otherIndex) => best[otherIndex] >= 0 && conflict[index][otherIndex] && (best[otherIndex] === roomIndex || (request.instructorId && request.instructorId === other.instructorId)) ? [`Draft ${other.id}: ${other.title}`] : [])];
+          const blockers = [...loadedBlockers[index][roomIndex].map((slot) => slot.label), ...teacherBlockers[index].map((slot) => `Instructor: ${slot.label}`), ...requests.flatMap((other, otherIndex) => best[otherIndex] >= 0 && conflict[index][otherIndex] && (best[otherIndex] === roomIndex || sameInstructor(request, other)) ? [`Draft ${other.id}: ${other.title}`] : [])];
           return `${room.name}: overlaps ${blockers.join(", ") || "no supplied classroom meeting the required features"}.`;
         }),
       ];
@@ -517,6 +555,8 @@ export function planSemester(input: SemesterPlanInput): SemesterPlan {
         ...exclusionNotes,
         ...(hasPreferences(index) ? [preferenceMet(index, room) ? "Matches the recorded room and building preferences." : "Uses an alternative to improve the complete allocation; recorded preferences are unmet."] : []),
         ...(preferences[index].previousRooms.size ? [preferences[index].previousRooms.has(room.id) ? "Retains a room from recorded assignment history or the current assignment." : "Changes room to satisfy the selected allocation policy."] : []),
+        ...((policy === "teaching-continuity" || policy === "historical-evidence") && verifiedTeachingRooms[index].size ? [verifiedTeachingRooms[index].has(room.id) ? "Preserves a verified prior room for this instructor teaching the same course (CONFIRMED continuity evidence)." : "Uses another eligible room; the verified teaching-continuity request could not be retained in the selected complete plan."] : []),
+        ...(policy === "historical-evidence" && publishedTeachingRooms[index].size ? [publishedTeachingRooms[index].has(room.id) ? "Uses a prior room from a PENDING published schedule for the same instructor and course; this advisory evidence is pending review and is not a stated preference." : "Uses another eligible room after assignment count, confirmed continuity and current preferences; the PENDING published schedule is advisory only."] : []),
         `Allocated using the ${policy} policy with capacity fit as a final tie-breaker.`,
       ],
       alternativeRoomIds: candidates[index].filter((roomIndex) => roomIndex !== selectedRoom && compatible(index, roomIndex, best)).map((roomIndex) => rooms[roomIndex].id),
@@ -533,6 +573,8 @@ export function planSemester(input: SemesterPlanInput): SemesterPlan {
       ...(rooms.some((room) => !room.category) ? ["Some room categories are unknown; confirm teaching eligibility before approving those rooms."] : []),
       ...(requests.some((request) => request.instructorId && !profiles.has(request.instructorId)) ? ["Some instructor IDs have no stored profile; preferences and assignment history may be incomplete."] : []),
       ...history.warnings,
+      ...(policy === "teaching-continuity" || policy === "historical-evidence" ? ["Teaching continuity uses confirmed prior teaching of the same course, not first login, age, title or inferred UNC seniority. Missing history is unknown, not proof that an instructor is new.", ...(verifiedTeachingRooms.every((rooms) => !rooms.size) ? ["No verified prior teaching-room evidence matched this request. The teaching-continuity criterion has no effect."] : [])] : []),
+      ...(policy === "historical-evidence" ? ["Pending published schedules are advisory only. Planning drafts, rejected records and current or future terms provide no historical room priority or preference debt."] : []),
     ],
     summary: { requested: requests.length, proposed: assignments.length, unassigned: unassigned.length },
     checkedAgainst: "loaded-schedule", requiresLiveRecheck: true, policy, metrics: bestMetrics,

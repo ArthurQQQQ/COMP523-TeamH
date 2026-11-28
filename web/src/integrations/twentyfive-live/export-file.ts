@@ -152,7 +152,8 @@ export function readExport(csv: string, rooms: string[]): ExportData {
       // "SN-" is Sitterson and Brooks; a class in any other building goes on the separate list.
       if (SECTION.test(row.name) && !row.location.startsWith("SN-")) {
         const key = [row.name, row.location, row.start, row.end].join("|");
-        const group = otherBuildingGroups.get(key) ?? { row, room: row.location, dates: new Set<string>() };
+        const group = otherBuildingGroups.get(key) ?? { row: { ...row }, room: row.location, dates: new Set<string>() };
+        group.row.expected = String(Math.max(Number(group.row.expected) || Number(group.row.registered) || 0, Number(row.expected) || Number(row.registered) || 0));
         group.dates.add(isoDate(row.day));
         otherBuildingGroups.set(key, group);
       }
@@ -163,7 +164,8 @@ export function readExport(csv: string, rooms: string[]): ExportData {
 
     if (SECTION.test(row.name)) {
       const key = [row.name, room, row.start, row.end].join("|");
-      const group = courseGroups.get(key) ?? { row, room, dates: new Set<string>() };
+      const group = courseGroups.get(key) ?? { row: { ...row }, room, dates: new Set<string>() };
+      group.row.expected = String(Math.max(Number(group.row.expected) || Number(group.row.registered) || 0, Number(row.expected) || Number(row.registered) || 0));
       group.dates.add(date);
       courseGroups.set(key, group);
       continue;
@@ -314,10 +316,10 @@ function to24h(time: string): string {
   return `${String(hour).padStart(2, "0")}:${m[2]}`;
 }
 
-/** UNC term codes: "2269" is Fall 2026 (2 + year + term digit). Other terms keep their code for now. */
+/** UNC source terms: final 2 = spring, 9 = fall. Separate summer sessions retain raw identities. */
 function termName(code: string): string {
-  const m = /^2(\d{2})9$/.exec(code);
-  return m ? `20${m[1]}FA` : code;
+  const m = /^2(\d{2})([29])$/.exec(code);
+  return m ? `20${m[1]}${m[2] === "2" ? "SP" : "FA"}` : code;
 }
 
 /** 25Live titles are upper case: "READING AND RESEARCH" -> "Reading and Research". */

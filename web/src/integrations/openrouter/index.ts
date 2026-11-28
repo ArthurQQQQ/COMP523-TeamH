@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isFreeAgentModel } from "../../../scripts/agent-provider-check.mjs";
 
 export interface OpenRouterTool {
   type: "function";
@@ -23,15 +24,16 @@ export interface OpenRouterClient {
 type Environment = Record<string, string | undefined>;
 
 export function openRouterStatus(env: Environment = process.env): { mode: "tools" | "model"; model: string | null } {
-  const enabled = env.OPENROUTER_ENABLED === "true" && Boolean(env.OPENROUTER_API_KEY?.trim()) && Boolean(env.OPENROUTER_MODEL?.trim());
+  const enabled = env.OPENROUTER_ENABLED === "true" && Boolean(env.OPENROUTER_API_KEY?.trim()) && Boolean(env.OPENROUTER_MODEL?.trim())
+    && (env.COMP523_AGENT_FREE_ONLY !== "true" || isFreeAgentModel(env.OPENROUTER_MODEL?.trim()));
   return enabled ? { mode: "model", model: env.OPENROUTER_MODEL!.trim() } : { mode: "tools", model: null };
 }
 
 /** Every message is chosen here, never copied from upstream bodies, headers, or exceptions. */
 export class OpenRouterError extends Error {
-  constructor(kind: "http" | "timeout" | "network" | "invalid" | "truncated", status?: number) {
+  constructor(kind: "http" | "timeout" | "network" | "invalid" | "truncated", status?: number, timeoutSeconds = 15) {
     super(kind === "http" ? `OpenRouter request failed (HTTP ${status}).`
-      : kind === "timeout" ? "OpenRouter request timed out after 15 seconds."
+      : kind === "timeout" ? `OpenRouter request timed out after ${timeoutSeconds} seconds.`
         : kind === "network" ? "OpenRouter could not be reached."
           : kind === "truncated" ? "OpenRouter stopped at the completion limit. Shorten the request and try again."
             : "OpenRouter returned an invalid response.");
@@ -54,12 +56,14 @@ export function createOpenRouter(env: Environment = process.env, transport: type
   const config = openRouterStatus(env);
   if (config.mode !== "model") return null;
   const key = env.OPENROUTER_API_KEY!.trim();
+  const freeOnly = env.COMP523_AGENT_FREE_ONLY === "true";
+  const deadlineMs = freeOnly ? 45_000 : 15_000;
   return {
     async complete(messages, tools) {
       const controller = new AbortController();
       let timer: ReturnType<typeof setTimeout> | undefined;
       const timedOut = new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => { controller.abort(); reject(new OpenRouterError("timeout")); }, 15_000);
+        timer = setTimeout(() => { controller.abort(); reject(new OpenRouterError("timeout", undefined, deadlineMs / 1000)); }, deadlineMs);
       });
       try {
         return await Promise.race([timedOut, (async () => {
@@ -69,10 +73,12 @@ export function createOpenRouter(env: Environment = process.env, transport: type
               method: "POST", headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
               signal: controller.signal, cache: "no-store", redirect: "error",
               body: JSON.stringify({ model: config.model, messages, tools, tool_choice: "auto", stream: false,
-                max_completion_tokens: 1200, provider: { allow_fallbacks: false, require_parameters: true } }),
+                ...(freeOnly ? { max_tokens: 4096 } : { max_completion_tokens: 1200 }),
+                provider: { allow_fallbacks: false, require_parameters: true,
+                  ...(freeOnly ? { max_price: { prompt: 0, completion: 0, request: 0 } } : {}) } }),
             });
           } catch {
-            throw new OpenRouterError(controller.signal.aborted ? "timeout" : "network");
+            throw new OpenRouterError(controller.signal.aborted ? "timeout" : "network", undefined, deadlineMs / 1000);
           }
           if (!response.ok) throw new OpenRouterError("http", response.status);
           const parsed = Completion.safeParse(await response.json().catch(() => null));

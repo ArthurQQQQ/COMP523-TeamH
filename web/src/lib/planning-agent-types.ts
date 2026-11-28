@@ -1,13 +1,15 @@
+import type { HistoricalEvidenceResult } from "./historical-evidence";
 import type { SemesterPreview } from "@/services/semester-planning";
 import type { CourseSearchResult, RoomStatistics } from "./scheduling-records";
 import type { ConflictReview } from "./conflict-evidence";
+import type { TeachingHistoryResult } from "@/services/teaching-history";
 
 export interface PlanningAssistantInput {
   message: string;
   csv?: string;
-  action?: "plan" | "search" | "conflicts" | "rooms" | "chat";
+  action?: "plan" | "search" | "conflicts" | "rooms" | "history" | "chat";
   term?: string;
-  policy?: "balanced" | "continuity";
+  policy?: "balanced" | "continuity" | "teaching-continuity" | "historical-evidence";
   /** Untrusted conversation context only; never permissions or authoritative tool evidence. */
   history?: { role: "user" | "assistant"; content: string }[];
 }
@@ -36,5 +38,7 @@ export interface PlanningAssistantResult {
   clarification?: AgentClarification;
   terms?: PlanningTermCatalog;
   instructors?: PlanningInstructorCatalog;
+  teachingHistory?: TeachingHistoryResult;
+  historicalEvidence?: HistoricalEvidenceResult;
   activity: { tool: string; status: "complete" | "failed" }[];
 }
