@@ -133,3 +133,32 @@ describe("historical evidence response boundary", () => {
     expect(isSemesterPreview({ ...preview(), plan, historicalEvidence: [{ ...historicalEvidence[0], records: [null] }] })).toBe(false);
   });
 });
+
+describe("room availability response boundary", () => {
+  const availability = {
+    query: { room: "SN011", date: "2028-04-20", startMinute: 780, endMinute: 840, requireLive: false },
+    generatedAt: "2028-04-18T19:00:00Z", status: "no_conflict_in_snapshot", requiresLiveRecheck: true,
+    source: { kind: "snapshot", name: "Fictional 25Live fixture", method: "browser_observation", capturedAt: "2028-04-18T18:00:00Z", sha256: "a".repeat(64), url: null },
+    room: { name: "SN011", sourceName: "Fixture room SN011", sourceSpaceId: "fixture-space-19", sourceCapacity: 72, configuredCapacity: 60 },
+    coverage: { status: "unknown", from: "2028-04-20", to: "2028-04-20", startMinute: 0, endMinute: 1440, requestedIncluded: true, reason: "partial_snapshot" },
+    conflicts: [], omittedConflicts: 0, reason: "no_recorded_conflict", warnings: [],
+  };
+  const answer = { ...result(), preview: null, explanation: "No recorded conflict in the snapshot." };
+
+  it("accepts qualified room availability evidence", () => {
+    expect(isPlanningAssistantResult({ ...answer, availability })).toBe(true);
+  });
+
+  it.each([
+    { ...availability, status: "free" },
+    { ...availability, requiresLiveRecheck: false },
+    { ...availability, coverage: { ...availability.coverage, status: "complete" } },
+    { ...availability, query: { ...availability.query, date: "2026-02-30" } },
+  ])("rejects malformed or unqualified availability evidence (%#)", (invalid) => {
+    expect(isPlanningAssistantResult({ ...answer, availability: invalid })).toBe(false);
+  });
+
+  it("accepts a room schedule clarification without a term", () => {
+    expect(isPlanningAssistantResult({ ...answer, clarification: { reason: "room_schedule", question: "Which room, date and time?", choices: [] } })).toBe(true);
+  });
+});

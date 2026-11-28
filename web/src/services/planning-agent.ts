@@ -13,6 +13,8 @@ import { ServiceError } from "./errors";
 import type { CourseSearchResult, RoomStatistics } from "@/lib/scheduling-records";
 import type { ConflictReview } from "@/lib/conflict-evidence";
 import { runConversationalAssistant, responseLanguage } from "./conversational-planning-agent";
+import { groundRoomSchedule } from "./availability-agent-tools";
+import type { RoomAvailabilityEvidence, RoomAvailabilityQuery } from "@/lib/room-availability";
 import type { TeachingHistoryResult } from "./teaching-history";
 
 const Csv = z.string().min(1).max(100_000).refine((text) => new TextEncoder().encode(text).length <= 100_000);
@@ -44,6 +46,7 @@ export interface PlanningAssistantDependencies {
   reviewCourseConflicts?: (courseIds?: string[]) => Promise<ConflictReview>;
   searchHistoricalEvidence?: (input: HistoricalEvidenceQuery) => Promise<HistoricalEvidenceResult>;
   previewHistoricalCourse?: (input: HistoricalPreviewInput) => Promise<SemesterPreview>;
+  queryRoomAvailability?: (query: RoomAvailabilityQuery) => Promise<RoomAvailabilityEvidence>;
   lookupTeachingHistory?: (input: { courseCode: string; term: string; topic: string | null }) => Promise<TeachingHistoryResult>;
 }
 
@@ -119,7 +122,12 @@ export async function runPlanningAssistant(input: PlanningAssistantInput, deps: 
   }
   // Validate user data before a paid model request or a schedule read.
   const attachedRequests = body.csv ? parseCsv(body.csv) : null;
-  if (body.action === "chat") return runConversationalAssistant(body, deps, attachedRequests);
+  if (body.action === "chat" || !body.action) {
+    const schedule = groundRoomSchedule(body);
+    if (body.action === "chat" || schedule.recognized) {
+      return runConversationalAssistant(body, deps, attachedRequests, schedule);
+    }
+  }
   let preview: SemesterPreview | null = null;
   let inventory: PlannerRoom[] | null = null;
   let courses: CourseSearchResult | undefined;

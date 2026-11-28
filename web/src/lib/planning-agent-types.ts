@@ -1,3 +1,4 @@
+import type { RoomAvailabilityEvidence } from "./room-availability";
 import type { HistoricalEvidenceResult } from "./historical-evidence";
 import type { SemesterPreview } from "@/services/semester-planning";
 import type { CourseSearchResult, RoomStatistics } from "./scheduling-records";
@@ -15,7 +16,7 @@ export interface PlanningAssistantInput {
 }
 
 export interface AgentClarification {
-  reason: "term" | "course_selection" | "instructor_selection" | "missing_schedule";
+  reason: "term" | "course_selection" | "instructor_selection" | "missing_schedule" | "room_schedule";
   question: string;
   choices: { label: string; value: string }[];
 }
@@ -40,5 +41,6 @@ export interface PlanningAssistantResult {
   instructors?: PlanningInstructorCatalog;
   teachingHistory?: TeachingHistoryResult;
   historicalEvidence?: HistoricalEvidenceResult;
+  availability?: RoomAvailabilityEvidence;
   activity: { tool: string; status: "complete" | "failed" }[];
 }

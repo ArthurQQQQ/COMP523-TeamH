@@ -244,13 +244,39 @@ input, textarea, select { accent-color: var(--accent); }
 .assistant-empty > p { max-width: 480px; margin: 12px 0 0; color: var(--secondary); font-size: 16px; line-height: 1.6; }
 .assistant-empty-icon { display: grid; place-items: center; width: 52px; height: 52px; margin-inline: auto; border-radius: 15px; color: var(--accent); background: var(--pale-blue); }
 .assistant-empty-icon svg { width: 28px; height: 28px; }
-.assistant-prompts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 22px; text-align: left; }
+.assistant-prompts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 22px; text-align: left; }
 .assistant-prompt { display: grid; grid-template-columns: 36px minmax(0, 1fr); grid-template-rows: auto auto; align-items: center; gap: 2px 12px; min-height: 88px; padding: 16px; border: 1px solid var(--rule); border-radius: 14px; background: var(--paper); color: var(--ink); text-align: left; transition: background-color 120ms, border-color 120ms; }
 .assistant-prompt:hover { background: var(--fill); border-color: color-mix(in srgb, var(--accent) 30%, var(--rule)); }
 .assistant-prompt:active { background: var(--pale-blue); }
 .assistant-prompt svg { width: 21px; height: 21px; color: currentColor; }
 .assistant-prompt strong { font-size: 14px; font-weight: 650; line-height: 1.4; }
 .assistant-prompt > span:not(.prompt-icon) { color: var(--secondary); font-size: 12px; line-height: 1.5; }
+.availability-evidence { min-width: 0; padding: 20px; border: 1px solid var(--rule); border-radius: 14px; background: var(--paper); }
+.availability-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.availability-source-label { color: var(--secondary); font-size: 11px; font-weight: 600; letter-spacing: .03em; }
+.availability-heading h4 { margin-top: 3px; font-size: 24px; font-weight: 650; letter-spacing: -.5px; }
+.availability-status { max-width: 100%; padding: 6px 10px; border: 1px solid var(--rule); border-radius: 8px; color: var(--ink); background: var(--fill); font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
+.availability-status[data-status="busy"] { color: var(--warning-ink); background: var(--warning-bg); }
+.availability-query { display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px; margin-top: 12px; font-size: 14px; font-weight: 550; font-variant-numeric: tabular-nums; }
+.availability-query > span { color: var(--secondary); font-size: 11px; font-weight: 400; }
+.availability-explanation { margin-top: 16px; font-size: 14px; line-height: 1.8; }
+.availability-conflicts { margin-top: 18px; border-block: 1px solid var(--rule); }
+.availability-conflicts > li { min-width: 0; padding-block: 13px; overflow-wrap: anywhere; }
+.availability-conflicts > li + li { border-top: 1px solid var(--rule); }
+.availability-conflicts strong { font-size: 14px; font-weight: 600; }
+.availability-conflicts p { margin-top: 5px; color: var(--secondary); font-size: 12px; line-height: 1.7; }
+.availability-block-time { color: var(--ink); font-variant-numeric: tabular-nums; font-weight: 550; }
+.availability-conflicts .availability-hold-note { font-size: 11px; }
+.availability-limit { margin-top: 16px; color: var(--secondary); font-size: 12px; line-height: 1.7; }
+.availability-provenance { margin-top: 10px; color: var(--secondary); font-size: 11px; line-height: 1.8; }
+.availability-capacity-warning strong { color: var(--ink); }
+.availability-source-details { margin-top: 12px; border-top: 1px solid var(--rule); padding-top: 2px; }
+.availability-source-details > summary { display: flex; align-items: center; min-height: 44px; color: var(--secondary); font-size: 12px; cursor: pointer; }
+.availability-source-details > summary::after { content: "+"; margin-left: auto; font-size: 16px; }
+.availability-source-details[open] > summary::after { content: "−"; }
+.availability-source-details dl { display: grid; gap: 12px; padding-bottom: 8px; font-size: 12px; line-height: 1.7; }
+.availability-source-details dt { color: var(--secondary); }
+.availability-source-details dd { color: var(--ink); overflow-wrap: anywhere; }
 .assistant-conversation { min-width: 0; }
 .assistant-panel:has(.assistant-turn) .assistant-conversation { max-height: min(58dvh, 680px); overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--rule) transparent; padding: 4px 8px 8px 4px; scroll-padding: 12px; }
 .assistant-turn + .assistant-turn { margin-top: 28px; }

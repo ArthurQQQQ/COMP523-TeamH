@@ -116,3 +116,45 @@ describe("assistant API", () => {
   });
 
 });
+
+describe("assistant availability route", () => {
+  const body = { action: "chat", message: "SN011 2028-04-20 13:00–14:00 有没有冲突？" };
+  it("returns no-store source-attributed availability from the configured snapshot", async () => {
+    const { mkdtemp, writeFile, rm } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const folder = await mkdtemp(join(tmpdir(), "assistant-availability-test-"));
+    const snapshot = join(folder, "snapshot.json");
+    try {
+      const capturedAt = new Date().toISOString();
+      await writeFile(snapshot, JSON.stringify({
+        version: 1, name: "Fictional 25Live fixture", method: "browser_observation", sourceUrl: null,
+        capturedAt, timezone: "America/New_York",
+        scope: { from: "2028-04-20", to: "2028-04-20", startMinute: 0, endMinute: 1440, includesRequested: true, complete: false },
+        rooms: [{ name: "SN011", sourceName: "Fixture room SN011", sourceSpaceId: "fixture-space-19", capacity: 72 }],
+        occurrences: [{ id: "observed-1", room: "SN011", date: "2028-04-20", startMinute: 787, endMinute: 832, eventStartMinute: 792, eventEndMinute: 827, label: "Fictional Design Workshop", visibility: "visible", status: "Confirmed", reference: null }],
+      }));
+      vi.stubEnv("TWENTYFIVE_LIVE_AVAILABILITY_FILE", snapshot);
+      const response = await POST(req(body));
+      expect(response.status).toBe(200);
+      expect(response.headers.get("Cache-Control")).toBe("no-store");
+      expect(await response.json()).toMatchObject({
+        mode: "tools", availability: { status: "busy", source: { method: "browser_observation", capturedAt }, conflicts: [{ label: "Fictional Design Workshop" }] },
+      });
+      expect(d.admin).toHaveBeenCalledTimes(3);
+      expect(d.storedCourses).not.toHaveBeenCalled();
+      expect(d.rooms).not.toHaveBeenCalled();
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+
+  it("returns no-store forbidden when authorization expires before the room source read", async () => {
+    d.admin.mockResolvedValueOnce("admin@unc.edu").mockResolvedValueOnce("admin@unc.edu").mockResolvedValueOnce(null);
+    const response = await POST(req(body));
+    expect(response.status).toBe(403);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(await response.json()).not.toHaveProperty("availability");
+    expect(d.admin).toHaveBeenCalledTimes(3);
+  });
+});

@@ -1,6 +1,6 @@
 import type { HistoricalEvidenceRecord, HistoricalEvidenceResult } from "@/lib/historical-evidence";
 import { describe, expect, it, vi } from "vitest";
-import type { OpenRouterMessage } from "@/integrations/openrouter";
+import type { OpenRouterClient, OpenRouterMessage } from "@/integrations/openrouter";
 import type { CourseSearchResult } from "@/lib/scheduling-records";
 import type { ConflictReview } from "@/lib/conflict-evidence";
 import { planSemester, type SemesterRequest } from "@/lib/semester-planner";
@@ -31,7 +31,7 @@ function dependencies() {
 
 function model(...responses: OpenRouterMessage[]) {
   let next = 0;
-  const complete = vi.fn<(messages: OpenRouterMessage[]) => Promise<OpenRouterMessage>>(async () => responses[next++] ?? stop());
+  const complete = vi.fn<OpenRouterClient["complete"]>(async () => responses[next++] ?? stop());
   return { complete };
 }
 
@@ -392,5 +392,334 @@ describe("stored-course pending-history policy consent", () => {
     const m = model(response(tool("search_courses", { query: "COMP790", term: "2027SP", instructorId: null })), response(tool("preview_stored_courses", { courseIds: null, policy: modelPolicy })), stop());
     await runPlanningAssistant({ action: "chat", message, policy }, { ...d, model: m });
     expect(d.previewStoredCourses).toHaveBeenCalledWith(["course-1"], policy ?? modelPolicy);
+  });
+});
+
+const availabilityQuery = { room: "SN011", date: "2028-04-20", startMinute: 780, endMinute: 840, requireLive: false };
+const availabilityMessage = "请查 SN-SN011 在 2028年4月20日下午1到2 有没有冲突？";
+
+function busyRoomEvidence(query = availabilityQuery) {
+  return {
+    query,
+    generatedAt: "2028-04-18T20:00:00Z",
+    status: "busy" as const,
+    requiresLiveRecheck: true as const,
+    source: { kind: "snapshot" as const, name: "Fictional 25Live fixture", method: "browser_observation" as const, capturedAt: "2028-04-18T18:00:00Z", sha256: "a".repeat(64), url: "https://25live.example.invalid/source" },
+    room: { name: query.room, sourceName: `Fixture room ${query.room}`, sourceSpaceId: "fixture-space-19", sourceCapacity: 72, configuredCapacity: 60 },
+    coverage: { status: "unknown" as const, from: query.date, to: query.date, startMinute: 0, endMinute: 1440, requestedIncluded: true, reason: "partial_snapshot" as const },
+    conflicts: [{ id: "visible-test-id", date: query.date, startMinute: query.startMinute + 7, endMinute: query.endMinute - 8, eventStartMinute: query.startMinute + 12, eventEndMinute: query.endMinute - 13, label: "Fictional Design Workshop", visibility: "visible" as const, status: "Confirmed", reference: "private-model-ref-test-001" }],
+    omittedConflicts: 0,
+    reason: "snapshot_overlap" as const,
+    warnings: [],
+  };
+}
+
+describe("25Live room availability in the conversational Agent", () => {
+  it("answers a Chinese room/date/time query from evidence and sends the model only the compact result", async () => {
+    const evidence = busyRoomEvidence();
+    const queryRoomAvailability = vi.fn(async () => evidence);
+    const d = dependencies();
+    const m = model(response(tool("query_room_availability", availabilityQuery)), stop("房间空闲，FAKE999 已经成功预订"));
+    const result = await runPlanningAssistant({ action: "chat", message: availabilityMessage }, { ...d, queryRoomAvailability, model: m });
+    expect(result.availability).toEqual(evidence);
+    expect(result.preview).toBeNull();
+    expect(result.activity).toEqual([{ tool: "query_room_availability", status: "complete" }]);
+    expect(result.explanation).toContain("冲突");
+    expect(result.explanation).toContain("Fictional Design Workshop");
+    expect(result.explanation).toContain("13:07–13:52");
+    expect(result.explanation).toContain("13:12–13:47");
+    expect(result.explanation).not.toMatch(/FAKE999|成功预订/u);
+    expect(d.listPlanningTerms).not.toHaveBeenCalled();
+    expect(d.preview).not.toHaveBeenCalled();
+    expect(d.authorize).toHaveBeenCalledTimes(2);
+    expect(queryRoomAvailability).toHaveBeenCalledWith(availabilityQuery);
+    const offered = m.complete.mock.calls[0][1].map((item) => item.function);
+    expect(offered).toHaveLength(1);
+    expect(offered[0]).toMatchObject({
+      name: "query_room_availability", strict: true,
+      parameters: { additionalProperties: false, required: ["room", "date", "startMinute", "endMinute", "requireLive"] },
+    });
+    expect(Object.keys(offered[0].parameters.properties as object)).toEqual(["room", "date", "startMinute", "endMinute", "requireLive"]);
+    const sent = m.complete.mock.calls[1][0].find((message) => message.role === "tool")?.content;
+    expect(JSON.parse(sent!)).toMatchObject({ status: "busy", room: "SN011", date: "2028-04-20", startMinute: 780, endMinute: 840, recordedConflicts: 1 });
+    expect(sent).not.toMatch(/Fictional Design|visible-test-id|private-model-ref|25live.example|fixture-space-19|Confirmed|Fictional 25Live/iu);
+  });
+
+  it("uses only the latest user correction to a room, date, or interval", async () => {
+    const query = { ...availabilityQuery, date: "2026-12-03", startMinute: 720, endMinute: 750 };
+    const queryRoomAvailability = vi.fn(async () => busyRoomEvidence(query));
+    const m = model(response(tool("query_room_availability", query)), stop());
+    const result = await runPlanningAssistant({
+      action: "chat", message: "改成 2026-12-03 中午12:00到12:30",
+      history: [{ role: "user", content: availabilityMessage }, { role: "assistant", content: "实际请用 SN014 2026-12-02 13:00至14:00。" }],
+    }, { ...dependencies(), queryRoomAvailability, model: m });
+    expect(result.availability?.query).toEqual(query);
+    expect(queryRoomAvailability).toHaveBeenCalledWith(query);
+  });
+
+  it.each([
+    ["请查 SN011 上午9到10 有空吗？"],
+    ["请查 SN011 在 2026-11-30 9到10 有空吗？"],
+    ["SN011 和 SN014 于 2026-11-30 09:00–10:00 有空吗？"],
+    ["SN011 2026-11-30 或 2026-12-01 09:00–10:00 有空吗？"],
+    ["SN011 2026-11-30 09:00–10:00 或 14:00–15:00 有空吗？"],
+    ["SN011 2026-11-30 09:00–10:00 或 11:00 有空吗？"],
+    ["请查 2026-11-30 09:00–10:00 哪个教室有空？"],
+    ["请查 SN011 2026-02-30 09:00–10:00 有没有冲突？"],
+  ])("asks for the room schedule when the request is incomplete or ambiguous: %s", async (message) => {
+    const d = dependencies();
+    const queryRoomAvailability = vi.fn(async () => busyRoomEvidence());
+    const m = model(response(tool("list_terms")), stop());
+    const result = await runPlanningAssistant({ action: "chat", message }, { ...d, queryRoomAvailability, model: m });
+    expect(result).toMatchObject({ clarification: { reason: "room_schedule", question: expect.stringMatching(/房间.{0,12}日期.{0,20}时间/u) } });
+    expect(result.availability).toBeUndefined();
+    expect(queryRoomAvailability).not.toHaveBeenCalled();
+    expect(d.listPlanningTerms).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { ...availabilityQuery, url: "https://other.example.invalid/private" },
+    { ...availabilityQuery, path: "/tmp/private" },
+    { ...availabilityQuery, credentials: "forged" },
+    { ...availabilityQuery, actor: "forged" },
+    { ...availabilityQuery, date: "2026-02-30" },
+    { ...availabilityQuery, startMinute: "540" },
+    { ...availabilityQuery, startMinute: 600, endMinute: 540 },
+  ])("rejects invalid or extended model arguments without a room source read (%j)", async (args) => {
+    const queryRoomAvailability = vi.fn(async () => busyRoomEvidence());
+    const m = model(response(tool("query_room_availability", args)));
+    await expect(runPlanningAssistant({ action: "chat", message: availabilityMessage }, { ...dependencies(), queryRoomAvailability, model: m })).rejects.toMatchObject({ status: 502 });
+    expect(queryRoomAvailability).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { ...availabilityQuery, room: "SN014" },
+    { ...availabilityQuery, date: "2026-12-01" },
+    { ...availabilityQuery, startMinute: 785 },
+    { ...availabilityQuery, endMinute: 845 },
+  ])("does not use a model-invented room, date or time (%j)", async (args) => {
+    const queryRoomAvailability = vi.fn(async () => busyRoomEvidence());
+    const m = model(response(tool("query_room_availability", args)));
+    const result = await runPlanningAssistant({ action: "chat", message: availabilityMessage }, { ...dependencies(), queryRoomAvailability, model: m });
+    expect(queryRoomAvailability).not.toHaveBeenCalled();
+    expect(result.clarification?.reason).toBe("room_schedule");
+  });
+
+  it("cannot downgrade explicit live requests even if the model supplies false", async () => {
+    const queryRoomAvailability = vi.fn(async (query: typeof availabilityQuery) => ({
+      ...busyRoomEvidence(query),
+      status: "unknown" as const,
+      reason: "live_unavailable" as const,
+      source: { kind: "unavailable" as const, name: "25Live", method: "none" as const, capturedAt: null, sha256: null, url: null },
+      coverage: { status: "unknown" as const, from: null, to: null, startMinute: null, endMinute: null, requestedIncluded: null, reason: "live_unavailable" as const },
+      conflicts: [],
+    }));
+    const m = model(response(tool("query_room_availability", availabilityQuery)), stop());
+    const result = await runPlanningAssistant({ action: "chat", message: `${availabilityMessage} 我要实时状态。` }, { ...dependencies(), queryRoomAvailability, model: m });
+    expect(queryRoomAvailability).toHaveBeenCalledWith({ ...availabilityQuery, requireLive: true });
+    expect(result.availability).toMatchObject({ status: "unknown", reason: "live_unavailable" });
+    expect(result.explanation).toContain("实时");
+  });
+
+  it.each([
+    ["SN011 今天上午9点到10点空吗？", "2026-11-28", 540, 600],
+    ["Is SN011 available tomorrow 2 to 3:30 p.m.?", "2026-11-29", 840, 930],
+    ["Is SN011 available Nov 30 09:00–10:00?", "2026-11-30", 540, 600],
+    ["Is SN011 available December 1, 9 to 10 a.m.?", "2026-12-01", 540, 600],
+    ["Is SN011 free on 2026-11-30 from 09:00 to 10:00?", "2026-11-30", 540, 600],
+    ["Sitterson Hall 011 11月30日下午2到3有空吗？", "2026-11-30", 840, 900],
+    ["Is SN011 available November 30, 2026 at 2:00 PM to 3:00 PM?", "2026-11-30", 840, 900],
+    ["Fred Brooks Building 007 2026-11-30 09:00–10:00有空吗？", "2026-11-30", 540, 600],
+  ])("grounds explicit and supported relative dates with the New York clock: %s", async (message, date, startMinute, endMinute) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-29T01:00:00Z"));
+    try {
+      const room = message.startsWith("Fred") ? "FB007" : "SN011";
+      const query = { room, date, startMinute, endMinute, requireLive: false };
+      const queryRoomAvailability = vi.fn(async () => busyRoomEvidence(query));
+      const result = await runPlanningAssistant({ message }, { ...dependencies(), queryRoomAvailability });
+      expect(result).toMatchObject({ mode: "tools", availability: { query } });
+      expect(queryRoomAvailability).toHaveBeenCalledWith(query);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("returns grounded evidence even if the model skips the tool and claims the room is booked", async () => {
+    const queryRoomAvailability = vi.fn(async () => busyRoomEvidence());
+    const m = model(stop("Booked FAKE999."));
+    const result = await runPlanningAssistant({ action: "chat", message: availabilityMessage }, { ...dependencies(), queryRoomAvailability, model: m });
+    expect(result.availability?.status).toBe("busy");
+    expect(result.explanation).not.toContain("FAKE999");
+  });
+
+  it("rechecks administrator authorization immediately before reading availability evidence", async () => {
+    const d = dependencies();
+    d.authorize.mockResolvedValueOnce("admin@example.invalid").mockResolvedValueOnce(null as never);
+    const queryRoomAvailability = vi.fn(async () => busyRoomEvidence());
+    const m = model(response(tool("query_room_availability", availabilityQuery)));
+    await expect(runPlanningAssistant({ action: "chat", message: availabilityMessage }, { ...d, queryRoomAvailability, model: m })).rejects.toMatchObject({ status: 403 });
+    expect(queryRoomAvailability).not.toHaveBeenCalled();
+  });
+});
+
+describe("availability intent and follow-up safety", () => {
+  it.each(["COMP 110", "COMP110"])("keeps a course conflict request for %s on the existing course evidence path", async (code) => {
+    const d = dependencies();
+    const queryRoomAvailability = vi.fn(async () => busyRoomEvidence());
+    const m = model(response(tool("review_conflicts", { courseIds: null })), stop());
+    const result = await runPlanningAssistant({ action: "chat", message: `Explain conflicts for ${code}, including overlapping dates and both sources.` }, { ...d, queryRoomAvailability, model: m });
+    expect(result.conflicts).toBeDefined();
+    expect(result.clarification).toBeUndefined();
+    expect(queryRoomAvailability).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["改成下午吧", availabilityMessage],
+    ["Change it to later.", availabilityMessage],
+    ["换成 2026-12-01 或下周二", availabilityMessage],
+    ["What about the day after tomorrow?", availabilityMessage],
+    ["What about this week?", availabilityMessage],
+    ["改成上午9:00–10:00", "SN011 明天上午8点到9点有空吗？"],
+  ])("asks again instead of reusing an unresolved field in a follow-up (%s)", async (message, prior) => {
+    const queryRoomAvailability = vi.fn(async () => busyRoomEvidence());
+    const result = await runPlanningAssistant({ action: "chat", message, history: [{ role: "user", content: prior }] }, { ...dependencies(), queryRoomAvailability });
+    expect(result.clarification?.reason).toBe("room_schedule");
+    expect(queryRoomAvailability).not.toHaveBeenCalled();
+  });
+
+  it("keeps the original room and time when the user's follow-up supplies only an explicit date", async () => {
+    const query = { ...availabilityQuery, date: "2026-12-01" };
+    const queryRoomAvailability = vi.fn(async () => busyRoomEvidence(query));
+    const result = await runPlanningAssistant({
+      action: "chat", message: "On December 1, 2026.",
+      history: [{ role: "user", content: availabilityMessage }],
+    }, { ...dependencies(), queryRoomAvailability });
+    expect(result.availability?.query).toEqual(query);
+    expect(queryRoomAvailability).toHaveBeenCalledWith(query);
+  });
+
+  it("clarifies a general room availability opener without offering terms or requiring a model", async () => {
+    const queryRoomAvailability = vi.fn(async () => busyRoomEvidence());
+    const result = await runPlanningAssistant({
+      action: "chat", message: "Check a room's availability. Ask me for the room, date and time.",
+    }, { ...dependencies(), queryRoomAvailability });
+    expect(result).toMatchObject({ mode: "tools", clarification: { reason: "room_schedule", choices: [] } });
+    expect(queryRoomAvailability).not.toHaveBeenCalled();
+  });
+});
+
+describe("availability review regressions", () => {
+  it.each([
+    "Is SN011 free Tuesday, 2026-11-30, 09:00–10:00?",
+    "Is SN011 free on Dec 1–3, 2026 from 09:00–10:00?",
+    "Is SN011 free on Dec 1, 3 at 09:00–10:00?",
+    "Is SN011 free on 2026-11-30 from 09:00–10:00+0200?",
+    "Is SN011 free on 2026-11-30 from 09:00–10:00 −0500?",
+    "Is SN011 free on 2026-11-30 from 09:00–10:00 (+02:00)?",
+    "Is SN011 free on 2026-11-30 from 09:00–10:00 California time?",
+    "SN011 2026年12月1日至3日 09:00–10:00 有空吗？",
+    "Is SN011 free on 2026-11-30 from 09:00–10:00 (Berlin time)?",
+    "Check availability on 2026-11-30 at 09:00–10:00.",
+  ])("clarifies unresolved scope instead of reading a guessed room or interval: %s", async (message) => {
+    const queryRoomAvailability = vi.fn(async () => busyRoomEvidence());
+    const result = await runPlanningAssistant({ action: "chat", message }, { ...dependencies(), queryRoomAvailability });
+    expect(result).toMatchObject({ clarification: { reason: "room_schedule" } });
+    expect(queryRoomAvailability).not.toHaveBeenCalled();
+  });
+
+  it("reads a single interval if its date, weekday and New York time agree", async () => {
+    const query = { room: "SN011", date: "2028-04-20", startMinute: 780, endMinute: 840, requireLive: false };
+    const queryRoomAvailability = vi.fn(async () => busyRoomEvidence(query));
+    const result = await runPlanningAssistant({
+      action: "chat", message: "Is SN011 free Thursday, 2028-04-20, 13:00–14:00 New York time?",
+    }, { ...dependencies(), queryRoomAvailability });
+    expect(result.availability?.query).toEqual(query);
+    expect(queryRoomAvailability).toHaveBeenCalledWith(query);
+  });
+
+  it.each(["No, FB009.", "房间是 FB009。"])("keeps the prior explicit date and interval when correcting the room: %s", async (message) => {
+    const query = { ...availabilityQuery, room: "FB009" };
+    const queryRoomAvailability = vi.fn(async () => busyRoomEvidence(query));
+    const result = await runPlanningAssistant({
+      action: "chat", message, history: [{ role: "user", content: availabilityMessage }],
+    }, { ...dependencies(), queryRoomAvailability });
+    expect(result.availability?.query).toEqual(query);
+    expect(queryRoomAvailability).toHaveBeenCalledWith(query);
+  });
+
+  it("acknowledges cancellation of an ongoing room check without making any source read", async () => {
+    const queryRoomAvailability = vi.fn(async () => busyRoomEvidence());
+    const result = await runPlanningAssistant({
+      action: "chat", message: "Actually, cancel that check.", history: [{ role: "user", content: availabilityMessage }],
+    }, { ...dependencies(), queryRoomAvailability });
+    expect(result).toMatchObject({ mode: "tools", explanation: expect.stringMatching(/cancell?ed/i), activity: [] });
+    expect(result.availability).toBeUndefined();
+    expect(queryRoomAvailability).not.toHaveBeenCalled();
+  });
+
+  it("does not let a model use course-search room and time filters to read availability", async () => {
+    const query = { room: "SN011", date: "2028-04-20", startMinute: 780, endMinute: 840, requireLive: false };
+    const queryRoomAvailability = vi.fn(async () => busyRoomEvidence(query));
+    const m = model(response(tool("query_room_availability", query)), stop());
+    const courseSearch = { action: "chat", message: "Search COMP 110 sections meeting in SN011 on 2028-04-20 13:00–14:00." } as const;
+    await expect(runPlanningAssistant(courseSearch, { ...dependencies(), queryRoomAvailability, model: m })).rejects.toMatchObject({ status: 502 });
+    expect(m.complete.mock.calls[0][1].some((item) => item.function.name === "query_room_availability")).toBe(false);
+    expect(queryRoomAvailability).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "Is SN011 free on 2028-04-20 from 13:00–14:00 as of now? Check 25Live.",
+    "Is SN011 free on 2028-04-20 from 13:00–14:00? Check the current 25Live calendar.",
+    "Check if SN011 is available on 2028-04-20 from 13:00–14:00 in real time.",
+  ])("treats an explicit current-source request as requiring live evidence: %s", async (message) => {
+    const query = { room: "SN011", date: "2028-04-20", startMinute: 780, endMinute: 840, requireLive: true };
+    const queryRoomAvailability = vi.fn(async (input: typeof query) => input.requireLive
+      ? {
+        ...busyRoomEvidence(input),
+        status: "unknown" as const,
+        reason: "live_unavailable" as const,
+        source: { kind: "unavailable" as const, name: "25Live", method: "none" as const, capturedAt: null, sha256: null, url: null },
+        coverage: { status: "unknown" as const, from: null, to: null, startMinute: null, endMinute: null, requestedIncluded: null, reason: "live_unavailable" as const },
+        conflicts: [],
+      }
+      : busyRoomEvidence(input));
+    const result = await runPlanningAssistant({ action: "chat", message }, { ...dependencies(), queryRoomAvailability });
+    expect(result.availability).toMatchObject({ status: "unknown", reason: "live_unavailable" });
+    expect(queryRoomAvailability).toHaveBeenCalledWith(query);
+  });
+
+  it("sends a grounded availability target without forwarding any viewer-entered details to the model", async () => {
+    const queryRoomAvailability = vi.fn(async () => busyRoomEvidence());
+    const m = model(response(tool("query_room_availability", availabilityQuery)), stop());
+    const result = await runPlanningAssistant({
+      action: "chat", message: `${availabilityMessage} I am with fictional-demo-organization.`,
+      history: [{ role: "user", content: "Earlier unrelated fictional-private-agenda." }],
+    }, { ...dependencies(), queryRoomAvailability, model: m });
+    expect(result.availability?.query).toEqual(availabilityQuery);
+    const userMessages = m.complete.mock.calls[0][0].filter((message) => message.role === "user");
+    expect(userMessages.map((message) => JSON.parse(message.content!))).toEqual([{ availabilityTarget: availabilityQuery }]);
+  });
+});
+
+describe("availability explanation for hold-only pieces", () => {
+  it.each([
+    ["Is SN011 free on 2028-04-20 from 00:00–00:30?", /event occurs outside this dated slice/i],
+    ["SN011 2028-04-20 00:00–00:30 有空吗？", /活动本身发生在其他日期/u],
+  ])("describes a dated hold without presenting a zero-duration event: %s", async (message, expected) => {
+    const query = { ...availabilityQuery, startMinute: 0, endMinute: 30 };
+    const base = busyRoomEvidence(query);
+    const queryRoomAvailability = vi.fn(async () => ({
+      ...base,
+      conflicts: [{
+        ...base.conflicts[0],
+        startMinute: 0, endMinute: 12, eventStartMinute: 0, eventEndMinute: 0, label: "Fictional Setup Hold",
+      }],
+    }));
+    const result = await runPlanningAssistant({ action: "chat", message }, { ...dependencies(), queryRoomAvailability });
+    expect(result.availability?.status).toBe("busy");
+    expect(result.explanation).toContain("00:00–00:12");
+    expect(result.explanation).toMatch(expected);
+    expect(result.explanation).not.toContain("00:00–00:00");
   });
 });

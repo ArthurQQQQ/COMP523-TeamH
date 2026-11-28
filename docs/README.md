@@ -12,3 +12,6 @@ Chinese conversation increment: [no-CSV Agent guide](CONVERSATIONAL_AGENT.md), [
 November 25 interface update: [Apple-inspired workflow and verification](APPLE_UI_2026-11-25.md).
 
 Latest presentation: [short interface and feature guide](INTERFACE_GUIDE.md), with a compact English first-use screen and stronger course, room and conflict hierarchy.
+
+- [25Live availability Agent setup and school authorization](25LIVE_AVAILABILITY.md)
+- [November 28 availability verification](VERIFICATION-2026-11-28-AVAILABILITY.md)

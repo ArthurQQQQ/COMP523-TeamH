@@ -11,6 +11,7 @@ import { findPlanningInstructors, listPlanningTerms, previewStoredCourses, query
 import { lookupTeachingHistory } from "@/services/teaching-history";
 import { searchHistoricalEvidence } from "@/services/historical-evidence";
 import { previewHistoricalCourse } from "@/services/historical-preview";
+import { queryRoomAvailability } from "@/services/room-availability";
 
 const headers = { "Cache-Control": "no-store" };
 const forbidden = () => Response.json({ error: "Sign in as an authorized administrator to use the planning assistant." }, { status: 403, headers });
@@ -43,6 +44,7 @@ export async function POST(request: Request) {
       lookupTeachingHistory,
       searchHistoricalEvidence,
       previewHistoricalCourse,
+      queryRoomAvailability,
     });
     return Response.json(result, { headers });
   } catch (error) { return failed(error); }

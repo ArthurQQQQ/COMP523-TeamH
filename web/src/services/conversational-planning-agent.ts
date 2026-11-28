@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { compactRoomAvailability, RoomAvailabilityQuerySchema, type RoomAvailabilityEvidence, type RoomAvailabilityQuery } from "@/lib/room-availability";
+import { formatAvailabilityAnswer, matchesRoomSchedule, ROOM_AVAILABILITY_TOOL, ROOM_AVAILABILITY_TOOL_NAME, roomScheduleClarification, type GroundedRoomSchedule } from "./availability-agent-tools";
 import { isHistorySpecialCourse, normalizeHistoryCourseCode } from "@/lib/course-history-identity";
 import type { HistoricalEvidenceResult } from "@/lib/historical-evidence";
 import { HistoricalSearchArguments, HistoricalPreviewArguments, HISTORICAL_AGENT_TOOLS, compactHistoricalEvidence, historicalEvidenceExplanation, historicalTargetIsGrounded, hasPendingHistoryConsent, historicalSourceIsGrounded, historicalSourceChoices, type HistoricalSourceScope } from "./historical-agent-tools";
@@ -69,7 +71,8 @@ const TeachingHistory = z.object({
 }).strict().refine(({ courseCode, topic }) => !isHistorySpecialCourse(courseCode) || Boolean(topic));
 const Conflict = z.object({ courseIds: Ids.nullish() }).strict();
 const StoredPlan = z.object({ courseIds: Ids.nullable(), policy: z.enum(["balanced", "continuity", "teaching-continuity", "historical-evidence"]) }).strict();
-const Clarify = z.object({ reason: z.enum(["term", "course_selection", "instructor_selection", "missing_schedule"]) }).strict();
+const CLARIFICATION_REASONS = ["term", "course_selection", "instructor_selection", "missing_schedule", "room_schedule"] as const;
+const Clarify = z.object({ reason: z.enum(CLARIFICATION_REASONS) }).strict();
 const functionTool = (name: string, description: string, properties: Record<string, unknown> = {}, required: string[] = []): OpenRouterTool => ({
   type: "function", function: { name, description, strict: true, parameters: { type: "object", properties, required, additionalProperties: false } },
 });
@@ -87,7 +90,7 @@ export const CONVERSATIONAL_AGENT_TOOLS: OpenRouterTool[] = [
   }, ["courseCode", "term", "topic"]),
   functionTool("review_conflicts", "Inspect source/date evidence for selected stored courses or the entire loaded schedule when courseIds is null. Never resolves or deletes a source record.", { courseIds: { ...idsProperty, type: ["array", "null"] } }, ["courseIds"]),
   functionTool("preview_stored_courses", "Generate a read-only room plan from courses discovered by search_courses in THIS request. Use courseIds:null for ALL courses in the most recent complete search; the server binds those IDs, so a large semester needs no copying. Supply IDs only for an explicit subset. The server loads enrollment, dates, linked teachers, preferences and history. Missing or ambiguous data needs clarification.", { courseIds: { ...idsProperty, type: ["array", "null"] }, policy: { type: "string", enum: ["balanced", "continuity", "teaching-continuity", "historical-evidence"] } }, ["courseIds", "policy"]),
-  functionTool("ask_clarification", "Ask a question in the response language selected for this request, using server-known terms, courses or instructors. Use for ambiguous terms/sections/people and missing schedule data. Stop after this tool; do not guess an identity.", { reason: { type: "string", enum: ["term", "course_selection", "instructor_selection", "missing_schedule"] } }, ["reason"]),
+  functionTool("ask_clarification", "Ask a question in the response language selected for this request, using server-known terms, courses or instructors. Use for ambiguous terms/sections/people and missing schedule data. Use room_schedule for an incomplete or ambiguous availability request. Stop after this tool; never guess a field.", { reason: { type: "string", enum: CLARIFICATION_REASONS } }, ["reason"]),
   functionTool("list_rooms", "Read room inventory. Inventory does not establish availability."),
   functionTool("room_statistics", "Read recorded capacities, buildings, features, locations and missing-data counts. This tool does not read room evaluation scores or observation history."),
   functionTool("preview_semester_plan", "Optional advanced import: preview the original server-held CSV only when an attachment is present. Prefer preview_stored_courses for courses in the database."),
@@ -97,7 +100,8 @@ const SYSTEM = `你是计算机系的双语排课 Agent。理解中英文意图�
 查询公开历史课程表、过去任教人或房间时，先 search_teaching_evidence；它包含 Pending review 待审核来源、已确认/拒绝记录及历史排课草案，必须连同来源、状态报告。lookup_teaching_history 仅查询旧的已核实任教记录；公开历史来源不是已核实偏好、资历或当前空闲证据。
 从历史课程生成新学期草案时，先 search_teaching_evidence 在本轮拿到真实来源 ID，再 preview_historical_course。用户必须提供目标学期、人数、星期、起止时间和起止日期；缺任何字段就 ask_clarification，不从来源推断或复制旧课次/人数/Class Number。只有用户明确同意用待审核已发布历史时 usePendingHistory:true，否则 false。课程代码歧义需用户选择明确别名。历史排课草案/已拒绝来源不能用于预览。
 historical-evidence 先保留已确认同课程/主题任教教室，再比较公平与明确偏好，随后将待审核已发布教室作为建议；它不增加教师偏好未满足数。
-先用 list_terms 了解已有学期。学期格式 YYYYSP/YYYYSU/YYYYFA，中文春/夏/秋分别对应 SP/SU/FA。未指定学期且有多个候选时调用 ask_clarification，不擅自选学期。
+查一个教室在特定日期及时间段内是否有空时，服务器只在房间、纽约日期以及起止时间明确时提供可用性查询工具。缺少信息就用 room_schedule 追问，不需要学期或 CSV。
+要查课程或规划学期时，先用 list_terms 了解已有学期。学期格式 YYYYSP/YYYYSU/YYYYFA，中文春/夏/秋分别对应 SP/SU/FA。未指定学期且有多个候选时调用 ask_clarification，不擅自选学期。
 查课用 search_courses；query为课程代码、Class Number或主题，term和instructorId可为null。查某老师先 search_instructors，再用其真实ID过滤课程。重名教师不能任选；调用 ask_clarification。以学期+Class Number及课程ID区分特殊主题课，代码或名称相同不等于同一门课。
 分房先查课程，使用 THIS REQUEST 工具返回的课程ID调用 preview_stored_courses；安排最近完整查询的全部课程时传courseIds:null，不要抄写一长串ID。服务器会读取人数、真实课次、已关联教师、明确偏好和历史。不要编造课程、日期、人数、教师或任课关系。课程缺少课次或有多个模式时先追问/要求补齐。
 解释 conflict 时调用 review_conflicts；先查特定课程可得到其ID。区分实际重叠、疑似重复、来源不一致。保留双方来源、源ID、房间、时间和具体日期，不能凭名称把预约删除。
@@ -110,6 +114,7 @@ room_statistics仅查询容量、楼宇、设备、位置与缺失数据，不�
 完成工具调用后仅用最终文字提示完成，显示给用户的事实说明由服务器按本轮语言从工具结果生成；不要用自己的最终文本创造事实。`;
 
 type ChatCall =
+  | { name: typeof ROOM_AVAILABILITY_TOOL_NAME; query: RoomAvailabilityQuery }
   | { name: "search_teaching_evidence"; query: string; beforeTerm: string | null }
   | ({ name: "preview_historical_course" } & z.infer<typeof HistoricalPreviewArguments>)
   | { name: "list_terms" | "list_rooms" | "room_statistics" | "preview_semester_plan" }
@@ -126,6 +131,10 @@ function parseCall(call: OpenRouterToolCall, language: ResponseLanguage): ChatCa
   try { args = JSON.parse(call.function.arguments); }
   catch { throw new ServiceError(t('The model returned invalid tool arguments. Please retry.', "模型返回了无效的工具参数，请重试。"), 502); }
   const name = call.function.name;
+  if (name === ROOM_AVAILABILITY_TOOL_NAME) {
+    const parsed = RoomAvailabilityQuerySchema.safeParse(args);
+    if (parsed.success) return { name, query: parsed.data };
+  }
   if (name === "search_teaching_evidence") { const p = HistoricalSearchArguments.safeParse(args); if (p.success) return { name, ...p.data }; }
   if (name === "preview_historical_course") { const p = HistoricalPreviewArguments.safeParse(args); if (p.success) return { name, ...p.data }; }
   if (name === "search_courses") { const p = Search.safeParse(args); if (p.success) return { name, ...p.data }; }
@@ -158,10 +167,15 @@ function boundedSummary(value: Record<string, unknown>): string {
   return JSON.stringify(copy);
 }
 
-export async function runConversationalAssistant(body: PlanningAssistantInput, deps: PlanningAssistantDependencies, attachedRequests: SemesterRequest[] | null): Promise<PlanningAssistantResult> {
+export async function runConversationalAssistant(
+  body: PlanningAssistantInput,
+  deps: PlanningAssistantDependencies,
+  attachedRequests: SemesterRequest[] | null,
+  schedule: GroundedRoomSchedule,
+): Promise<PlanningAssistantResult> {
   const language = responseLanguage(body);
   const t = (en: string, zh: string) => copy(language, en, zh);
-  if (!deps.model) throw new ServiceError(t('AI is not connected. Configure an approved model and credentials to query and plan directly from stored courses, without CSV.', "AI 尚未连接。请先配置获准的模型和凭据；连接后即可直接用中文查询和排课，无需 CSV。"), 503);
+  if (!deps.model && !schedule.recognized) throw new ServiceError(t('AI is not connected. Configure an approved model and credentials to query and plan directly from stored courses, without CSV.', "AI 尚未连接。请先配置获准的模型和凭据；连接后即可直接用中文查询和排课，无需 CSV。"), 503);
   let preview: SemesterPreview | null = null;
   let courses: CourseSearchResult | undefined;
   let conflicts: ConflictReview | undefined;
@@ -170,6 +184,8 @@ export async function runConversationalAssistant(body: PlanningAssistantInput, d
   let instructors: PlanningInstructorCatalog | undefined;
   let teachingHistory: TeachingHistoryResult | undefined;
   let historicalEvidence: HistoricalEvidenceResult | undefined;
+  let availability: RoomAvailabilityEvidence | undefined;
+  let mode: PlanningAssistantResult["mode"] = "tools";
   const knownHistoricalIds = new Set<string>();
   const historicalScope: HistoricalSourceScope = { records: [], exposedIds: [], complete: true };
   let historicalPreview = false;
@@ -183,6 +199,7 @@ export async function runConversationalAssistant(body: PlanningAssistantInput, d
   const context = [...(body.history ?? []).filter((turn) => turn.role === "user").map((turn) => turn.content), body.message].join("\n");
 
   const clarify = (reason: AgentClarification["reason"], detail?: string): AgentClarification => {
+    if (reason === "room_schedule") return roomScheduleClarification(language);
     const choices: AgentClarification["choices"] = [];
     if (reason === "term") {
       const options = new Set([...(terms?.terms.map((item) => item.term) ?? []), ...[...knownCourses.values()].map((course) => course.term)]);
@@ -214,7 +231,17 @@ export async function runConversationalAssistant(body: PlanningAssistantInput, d
     if (!(await deps.authorize())) throw new ServiceError(t('Sign in again as an authorized administrator.', "请以获准的管理员身份重新登录。"), 403);
     try {
       let summary: Record<string, unknown>;
-      if (call.name === "search_teaching_evidence") {
+      if (call.name === ROOM_AVAILABILITY_TOOL_NAME) {
+        if (!schedule.recognized || !schedule.query) throw new ServiceError(t("This request has no confirmed room availability query.", "本次请求没有已确认的房间可用性查询。"), 502);
+        if (!matchesRoomSchedule(call.query, schedule.query)) {
+          clarification = roomScheduleClarification(language);
+          return { needsClarification: true, ...clarification };
+        }
+        if (!deps.queryRoomAvailability) throw new ServiceError(t("25Live availability evidence is unavailable.", "25Live 可用性证据暂不可用。"), 503);
+        // The server owns the live requirement, even if the model submits a different value.
+        availability = await deps.queryRoomAvailability(schedule.query);
+        summary = compactRoomAvailability(availability);
+      } else if (call.name === "search_teaching_evidence") {
         if (!deps.searchHistoricalEvidence) throw new ServiceError(t("Historical teaching evidence is unavailable.", "历史任教来源查询暂不可用。"), 503);
         historicalEvidence = await deps.searchHistoricalEvidence({ query: call.query, ...(call.beforeTerm ? { beforeTerm: call.beforeTerm } : {}), limit: 25 });
         for (const row of historicalEvidence.records) knownHistoricalIds.add(row.id);
@@ -363,6 +390,9 @@ export async function runConversationalAssistant(body: PlanningAssistantInput, d
   };
 
   const result = (): PlanningAssistantResult => {
+    if (schedule.cancelled) return { status: "DRAFT", mode, explanation: t("Room availability check cancelled.", "已取消房间可用性查询。"), warnings: [], preview: null, activity };
+    if (availability) return { status: "DRAFT", mode, explanation: formatAvailabilityAnswer(availability, language), warnings: availability.warnings, preview: null, activity, availability };
+    if (clarification?.reason === "room_schedule") return { status: "DRAFT", mode, explanation: clarification.question, warnings: [], preview: null, activity, clarification };
     const explanation: string[] = [];
     if (courses) {
       const identities = courses.courses.slice(0, 5).map((course) => `${text(course.term, 16)} ${text(course.code, 60)}.${text(course.section, 16)} (Class Number ${course.classNumber === null ? t("unrecorded", "未登记") : text(course.classNumber, 32)})`).join(t("; ", "；"));
@@ -419,21 +449,46 @@ export async function runConversationalAssistant(body: PlanningAssistantInput, d
     if (clarification) explanation.push(clarification.question);
     if (!explanation.length) explanation.push(t("No verifiable tool results are available yet. Provide a course code, term or instructor name so the Agent can check stored records.", "暂未获得可核实的工具结果。请补充课程代码、学期或教师姓名，我会查询已登记资料后再回答。"));
     explanation.push(t("This is a review draft. No schedule was changed and no rooms were reserved. Current availability and full-semester coverage still require verification.", "这是待审核草案，未更改课表或预订房间；当前空闲及完整学期覆盖仍需核实。"));
-    return { status: "DRAFT", mode: "model", explanation: explanation.join("\n\n"), warnings: [...(preview?.plan.warnings ?? []), ...(teachingHistory?.truncated ? [t("Teaching-history lookup is incomplete; review full records before applying room priority.", "任教历史查询不完整，应用分房优先规则之前请核对完整记录。")]: [])], preview, activity, ...(courses ? { courses } : {}), ...(conflicts ? { conflicts } : {}), ...(roomStats ? { roomStats } : {}), ...(terms ? { terms } : {}), ...(instructors ? { instructors } : {}), ...(teachingHistory ? { teachingHistory } : {}), ...(historicalEvidence ? { historicalEvidence } : {}), ...(clarification ? { clarification } : {}) };
+    return { status: "DRAFT", mode, explanation: explanation.join("\n\n"), warnings: [...(preview?.plan.warnings ?? []), ...(teachingHistory?.truncated ? [t("Teaching-history lookup is incomplete; review full records before applying room priority.", "任教历史查询不完整，应用分房优先规则之前请核对完整记录。")]: [])], preview, activity, ...(courses ? { courses } : {}), ...(conflicts ? { conflicts } : {}), ...(roomStats ? { roomStats } : {}), ...(terms ? { terms } : {}), ...(instructors ? { instructors } : {}), ...(teachingHistory ? { teachingHistory } : {}), ...(historicalEvidence ? { historicalEvidence } : {}), ...(clarification ? { clarification } : {}) };
   };
 
-  const messages: OpenRouterMessage[] = [
-    { role: "system", content: `${SYSTEM}\nResponse language for this request: ${language === "zh" ? "Chinese" : "English"}. The server generates visible explanations in this language; do not replace tool evidence with model prose.\n服务器当前纽约日期：${new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date())}。用已登记学期核实“今年”“本学期”等相对日期，不凭模型知识截止年份推断。` },
+  const queryGroundedSchedule = async () => {
+    if (schedule.query) await execute({ name: ROOM_AVAILABILITY_TOOL_NAME, query: schedule.query });
+    else if (!schedule.cancelled) clarification = roomScheduleClarification(language);
+    return result();
+  };
+  if (!deps.model || (schedule.recognized && !schedule.query)) return queryGroundedSchedule();
+
+  const messages: OpenRouterMessage[] = schedule.query ? [
+    { role: "system", content: `Call query_room_availability once with the exact availabilityTarget. The server already confirmed the room and New York date and time. Current New York date: ${schedule.today}. Your final turn only signals completion. The server generates the answer from evidence.` },
+    { role: "user", content: JSON.stringify({ availabilityTarget: schedule.query }) },
+  ] : [
+    { role: "system", content: `${SYSTEM}\nResponse language for this request: ${language === "zh" ? "Chinese" : "English"}. The server generates visible explanations in this language; do not replace tool evidence with model prose.\n服务器当前纽约日期：${schedule.today}。用已登记学期核实“今年”“本学期”等相对日期，不凭模型知识截止年份推断。` },
     ...(body.history?.map((turn): OpenRouterMessage => ({ role: "user", content: JSON.stringify({ untrustedConversationTurn: { role: turn.role, content: turn.content } }) })) ?? []),
     { role: "user", content: JSON.stringify({ message: body.message, policy: body.policy, attachment: { attached: attachedRequests !== null, requestCount: attachedRequests?.length ?? 0 } }) },
   ];
+  const tools = schedule.recognized ? [ROOM_AVAILABILITY_TOOL] : CONVERSATIONAL_AGENT_TOOLS;
   const ids = new Set<string>();
   let toolsUsed = 0;
   for (let round = 0; round < 6; round++) {
     let response: OpenRouterMessage;
-    try { response = await deps.model.complete(messages, CONVERSATIONAL_AGENT_TOOLS); }
-    catch (error) { throw new ServiceError(error instanceof OpenRouterError ? error.message : t('The model could not complete the request. Please retry. The request was not switched to manual tools.', "模型暂时无法完成请求，请重试。没有自动改用工具模式。"), 502); }
-    const calls = response.tool_calls ?? [];
+    mode = "model";
+    try { response = await deps.model.complete(messages, tools); }
+    catch (error) {
+      if (availability) return result();
+      if (schedule.recognized) return queryGroundedSchedule();
+      throw new ServiceError(error instanceof OpenRouterError ? error.message : t("The model could not complete the request. Please retry. The request was not switched to manual tools.", "模型暂时无法完成请求，请重试。没有自动改用工具模式。"), 502);
+    }
+    if (availability) return result();
+    const proposedCalls = response.tool_calls ?? [];
+    const calls = schedule.recognized
+      ? proposedCalls.filter((call) => call.function.name === ROOM_AVAILABILITY_TOOL_NAME)
+      : proposedCalls;
+    if (schedule.recognized && !calls.length) return queryGroundedSchedule();
+    if (schedule.recognized && calls.length > 1) {
+      clarification = roomScheduleClarification(language);
+      return result();
+    }
     if (!calls.length) return result();
     if (toolsUsed + calls.length > 10) throw new ServiceError(t('This request reached the 10-tool limit. Narrow the query and retry.', "本次对话达到工具调用上限（10 次），请缩小查询范围后重试。"), 502);
     const parsed = calls.map((call) => {
@@ -443,12 +498,13 @@ export async function runConversationalAssistant(body: PlanningAssistantInput, d
       if (tool.name === "preview_semester_plan" && !attachedRequests) throw new ServiceError(t('Stored courses do not require CSV. Ask the Agent to search for the courses and generate a draft.', "数据库课程无需 CSV，请让 Agent 查询课程后生成草案。"), 502);
       return tool;
     });
-    messages.push(response);
+    messages.push({ ...response, tool_calls: calls });
     for (let index = 0; index < parsed.length; index++) {
       toolsUsed++;
       const summary = await execute(parsed[index]);
       messages.push({ role: "tool", tool_call_id: calls[index].id, content: boundedSummary(summary) });
       if (clarification) return result();
+      if (availability) break;
     }
   }
   throw new ServiceError(t('This request reached the six-round model limit. Narrow the scope or provide the course and term, then retry.', "本次对话达到模型往返上限（6 次），请缩小范围或补充课程与学期后重试。"), 502);
