@@ -77,7 +77,7 @@ export default function DetailDialog({ item, onClose }: { item: CalendarItem | n
   );
 }
 
-/** Edit / cancel / resolve, for admins. Cancelling asks first, inside the dialog. */
+/** Staff schedule actions, or the current account's own local booking actions. */
 function Actions({ item, onClose }: { item: CalendarItem; onClose: () => void }) {
   const actions = useScheduleActions();
   const [confirming, setConfirming] = useState<null | "one" | "series">(null);
@@ -87,7 +87,7 @@ function Actions({ item, onClose }: { item: CalendarItem; onClose: () => void })
     setShownFor(item);
     setConfirming(null);
   }
-  if (!actions?.canEdit) return null;
+  if (!actions || !(actions.canManageItem?.(item) ?? actions.canEdit)) return null;
 
   const isBooking = item.kind === "reservation";
   const local = item.edit.source === "LOCAL";
@@ -102,7 +102,7 @@ function Actions({ item, onClose }: { item: CalendarItem; onClose: () => void })
   return (
     <div className="space-y-2 border-t border-zinc-200 pt-3">
       <div className="flex flex-wrap gap-2">
-        {item.hasProblem && item.details.problems.some((p) => p.startsWith("Overlaps") || p.startsWith("Booked twice")) && (
+        {actions.canEdit && item.hasProblem && item.details.problems.some((p) => p.startsWith("Overlaps") || p.startsWith("Booked twice")) && (
           <button
             type="button"
             onClick={() => {

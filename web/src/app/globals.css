@@ -538,6 +538,7 @@ input, textarea, select { accent-color: var(--accent); }
 .workspace-more-menu > p { padding: 0 15px 12px; font-size: 12px; line-height: 1.6; color: var(--secondary); }
 .workspace-more-menu .data-mode { margin: 0 15px 8px; border: 0; padding: 0; }
 .workspace-source-menu { padding: 0 15px 8px; }
+.demo-account-menu .workspace-more-menu > a, .demo-account-menu .workspace-more-menu > button { display: flex; width: 100%; justify-content: flex-start; min-height: 44px; }
 .workspace-source-menu .source-details > div { right: -15px; }
 .workspace-body:not(.active-assistant) .assistant-dock { display: none; }
 .active-assistant { padding: 64px 28px 36px; }
@@ -571,7 +572,7 @@ input, textarea, select { accent-color: var(--accent); }
   .desktop-navigation { display: none; }
   .workspace-topbar { padding: 14px 20px; }
   .mobile-navigation { display: block; position: fixed; inset: auto 0 0; z-index: 50; padding-bottom: env(safe-area-inset-bottom); border-top: 1px solid var(--rule); background: var(--toolbar-glass); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); }
-  .mobile-navigation .workspace-navigation { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 0; margin: 0; padding: 5px 12px; }
+  .mobile-navigation .workspace-navigation { display: grid; grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr); gap: 0; margin: 0; padding: 5px 12px; }
   .mobile-navigation .workspace-navigation a, .mobile-navigation .workspace-more > summary { flex-direction: column; gap: 3px; min-height: 56px; padding: 6px 4px; font-size: 11px; }
   .mobile-navigation .workspace-navigation a > svg, .mobile-navigation .workspace-more > summary > svg { display: block; width: 20px; height: 20px; color: inherit; }
   .mobile-navigation .workspace-more-menu { top: auto; bottom: calc(100% + 12px); }

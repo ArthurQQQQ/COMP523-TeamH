@@ -28,3 +28,17 @@ npx playwright test --config=playwright.free-agent.config.ts
 ```
 
 Do not disable the normal suite's model-off global guard or point the provider suite at a production-backed server. The real-provider scenario checks 4 Chinese workflows without CSV/interception; it does not approve institutional policy, authenticate a university end user, or establish persistent 25Live access.
+
+## Faculty and administrator sessions
+
+The ordinary suite expects the legacy fixed-admin mock launcher (`COMP523_DEMO_ACCOUNTS=false`). For the separate account acceptance, start the same guarded mock launcher with `COMP523_DEMO_ACCOUNTS=true` and a disposable database. It exposes only the explicitly fictional local chooser at `/demo`; no ONYEN password or real university identity is used.
+
+```sh
+COMP523_E2E_BASE_URL=http://127.0.0.1:3024 \
+COMP523_E2E_ROLE_ACCOUNTS=1 COMP523_E2E_WEBKIT=true \
+npx playwright test --config=playwright.roles.config.ts --reporter=json
+```
+
+This suite opens independent Faculty/Admin browser contexts. It checks Calendar-first navigation, own preferences, public Agent queries, staff API denial, own booking create/edit/cancel, foreign/mixed-batch rejection, signed-cookie tampering, same-origin session changes and logout isolation. Fixtures use unique fictional markers; cleanup touches only reservations created by that test.
+
+For the actual free-model suite while the two-account chooser is enabled, add `COMP523_E2E_DEMO_ACCOUNTS=1` to its existing explicit opt-in command. It signs into the demo administrator for four Chinese staff workflows, and separately signs into Faculty for a real public course query plus planning denial. Keep the free-only guard and zero budget; neither suite establishes UNC SSO approval.

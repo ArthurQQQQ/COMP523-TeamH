@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { agentToolAllowed } from "@/lib/agent-capabilities";
 import { compactRoomAvailability, RoomAvailabilityQuerySchema, type RoomAvailabilityEvidence, type RoomAvailabilityQuery } from "@/lib/room-availability";
 import { formatAvailabilityAnswer, matchesRoomSchedule, ROOM_AVAILABILITY_TOOL, ROOM_AVAILABILITY_TOOL_NAME, roomScheduleClarification, type GroundedRoomSchedule } from "./availability-agent-tools";
 import { isHistorySpecialCourse, normalizeHistoryCourseCode } from "@/lib/course-history-identity";
@@ -229,6 +230,7 @@ export async function runConversationalAssistant(
   };
   const execute = async (call: ChatCall): Promise<Record<string, unknown>> => {
     if (!(await deps.authorize())) throw new ServiceError(t('Sign in again as an authorized administrator.', "请以获准的管理员身份重新登录。"), 403);
+    if (!agentToolAllowed(deps.capability, call.name)) throw new ServiceError(t("This Agent tool requires scheduling staff permission.", "此 Agent 工具需要排课管理权限。"), 403);
     try {
       let summary: Record<string, unknown>;
       if (call.name === ROOM_AVAILABILITY_TOOL_NAME) {
@@ -467,7 +469,8 @@ export async function runConversationalAssistant(
     ...(body.history?.map((turn): OpenRouterMessage => ({ role: "user", content: JSON.stringify({ untrustedConversationTurn: { role: turn.role, content: turn.content } }) })) ?? []),
     { role: "user", content: JSON.stringify({ message: body.message, policy: body.policy, attachment: { attached: attachedRequests !== null, requestCount: attachedRequests?.length ?? 0 } }) },
   ];
-  const tools = schedule.recognized ? [ROOM_AVAILABILITY_TOOL] : CONVERSATIONAL_AGENT_TOOLS;
+  if (deps.capability === "faculty-read") messages[0].content += "\nThis authenticated account has public-read permission only. Query courses, rooms, conflicts and published historical schedules. Instructor profiles, verified private teaching records and all allocation previews require scheduling staff; do not request those tools.";
+  const tools = (schedule.recognized ? [ROOM_AVAILABILITY_TOOL] : CONVERSATIONAL_AGENT_TOOLS).filter((tool) => agentToolAllowed(deps.capability, tool.function.name));
   const ids = new Set<string>();
   let toolsUsed = 0;
   for (let round = 0; round < 6; round++) {
@@ -481,6 +484,7 @@ export async function runConversationalAssistant(
     mode = "model";
     if (availability) return result();
     const proposedCalls = response.tool_calls ?? [];
+    if (proposedCalls.some((call) => !agentToolAllowed(deps.capability, call.function.name))) throw new ServiceError(t("This Agent tool requires scheduling staff permission.", "此 Agent 工具需要排课管理权限。"), 403);
     const calls = schedule.recognized
       ? proposedCalls.filter((call) => call.function.name === ROOM_AVAILABILITY_TOOL_NAME)
       : proposedCalls;
@@ -494,6 +498,7 @@ export async function runConversationalAssistant(
     const parsed = calls.map((call) => {
       if (ids.has(call.id)) throw new ServiceError(t('The model reused a tool-call identifier. Please retry.', "模型重复使用了工具调用标识，请重试。"), 502);
       ids.add(call.id);
+      if (!agentToolAllowed(deps.capability, call.function.name)) throw new ServiceError(t("This Agent tool requires scheduling staff permission.", "此 Agent 工具需要排课管理权限。"), 403);
       const tool = parseCall(call, language);
       if (tool.name === "preview_semester_plan" && !attachedRequests) throw new ServiceError(t('Stored courses do not require CSV. Ask the Agent to search for the courses and generate a draft.', "数据库课程无需 CSV，请让 Agent 查询课程后生成草案。"), 502);
       return tool;

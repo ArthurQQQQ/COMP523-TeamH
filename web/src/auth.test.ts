@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceIdentity } from "@/lib/workspace-identity";
-const d = vi.hoisted(() => ({ auth: vi.fn(), authorize: vi.fn(), access: vi.fn(), config: null as unknown }));
+const d = vi.hoisted(() => ({ auth: vi.fn(), authorize: vi.fn(), access: vi.fn(), demo: vi.fn(), config: null as unknown }));
 vi.mock("next-auth", () => ({ default: (config: unknown) => { d.config = config; return { auth: d.auth, handlers: {}, signIn: vi.fn(), signOut: vi.fn() }; } }));
 vi.mock("@/services/workspace-access", () => ({ authorizeWorkspaceSignIn: d.authorize, workspaceAccessForIdentity: d.access }));
+vi.mock("@/lib/demo-accounts", () => ({ readDemoAccess: d.demo }));
 import { devAdmin, requireAdmin, requireWorkspaceAccess, requireWorkspaceAdministrator, workspaceSignInProviders } from "./auth";
 const identity: WorkspaceIdentity = { provider: "google", subject: "verified-provider-subject", tenantId: null, email: "faculty@unc.edu" };
 type Callbacks = {
@@ -43,6 +44,14 @@ describe("workspace authorization boundaries", () => {
   it("keeps the already authorized local-only demo identity explicit", async () => {
     vi.stubEnv("AUTH_DEV_ADMIN", "demo@localhost.invalid");
     expect(await requireWorkspaceAccess()).toMatchObject({ email: "demo@localhost.invalid", role: "ADMIN", source: "development" });
+    expect(d.auth).not.toHaveBeenCalled();
+  });
+  it("never falls back to the fixed development administrator in account-switching mode", async () => {
+    vi.stubEnv("AUTH_DEV_ADMIN", "demo@localhost.invalid"); vi.stubEnv("COMP523_DEMO_ACCOUNTS", "true");
+    const faculty = { email: "faculty@localhost.invalid", role: "FACULTY", source: "development" };
+    d.demo.mockResolvedValue(faculty);
+    expect(devAdmin()).toBeNull(); expect(await requireWorkspaceAccess()).toBe(faculty); expect(await requireAdmin()).toBeNull();
+    d.demo.mockResolvedValue(null); expect(await requireWorkspaceAccess()).toBeNull();
     expect(d.auth).not.toHaveBeenCalled();
   });
 });

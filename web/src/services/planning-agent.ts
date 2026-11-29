@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { agentToolAllowed, type AgentCapability } from "@/lib/agent-capabilities";
 import { normalizeHistoryCourseCode } from "@/lib/course-history-identity";
 import type { HistoricalEvidenceQuery, HistoricalEvidenceResult } from "@/lib/historical-evidence";
 import type { HistoricalPreviewInput } from "@/lib/historical-preview";
@@ -32,6 +33,7 @@ export const PLANNING_AGENT_TOOLS: OpenRouterTool[] = [
 ];
 
 export interface PlanningAssistantDependencies {
+  capability?: AgentCapability;
   authorize: () => Promise<unknown>;
   listRooms: () => Promise<PlannerRoom[]>;
   preview: (requests: SemesterRequest[], policy?: "balanced" | "continuity" | "teaching-continuity" | "historical-evidence") => Promise<SemesterPreview>;
@@ -116,6 +118,7 @@ export async function runPlanningAssistant(input: PlanningAssistantInput, deps: 
   const parsed = PlanningAssistantBody.safeParse(input);
   if (!parsed.success) throw new ServiceError("Invalid assistant request. Provide a message up to 4,000 characters and an optional CSV up to 100 KB.", 400);
   const body = parsed.data;
+  if (deps.capability === "faculty-read" && (body.csv || body.action === "plan")) throw new ServiceError("Semester planning requires scheduling staff permission. Faculty accounts can query public records.", 403);
   if (body.action === "history" && !HistoricalSearchArguments.safeParse({ query: body.message, beforeTerm: body.term ?? null }).success) throw new ServiceError("Enter a teaching-history query up to 200 characters.", 400);
   if (body.action === "search" && !SearchArguments.safeParse({ query: body.message, term: body.term }).success) {
     throw new ServiceError("Enter a search query up to 200 characters.", 400);
@@ -144,6 +147,7 @@ export async function runPlanningAssistant(input: PlanningAssistantInput, deps: 
   });
   const execute = async (tool: ReturnType<typeof parseTool>) => {
     await authorize(deps);
+    if (!agentToolAllowed(deps.capability, tool.name)) throw new ServiceError("This Agent tool requires scheduling staff permission.", 403);
     try {
       let summary: unknown;
       if (tool.name === "search_teaching_evidence") {
@@ -254,7 +258,7 @@ export async function runPlanningAssistant(input: PlanningAssistantInput, deps: 
   const ids = new Set<string>();
   for (let round = 0; round < 4; round++) {
     let response: OpenRouterMessage;
-    try { response = await deps.model.complete(messages, PLANNING_AGENT_TOOLS); }
+    try { response = await deps.model.complete(messages, PLANNING_AGENT_TOOLS.filter((tool) => agentToolAllowed(deps.capability, tool.function.name))); }
     catch (error) {
       throw new ServiceError(error instanceof OpenRouterError ? error.message : "The model provider could not complete the request. No tools fallback was run.", 502);
     }
@@ -267,6 +271,7 @@ export async function runPlanningAssistant(input: PlanningAssistantInput, deps: 
     const tools = calls.map((call) => {
       if (ids.has(call.id)) throw new ServiceError("The model repeated a tool call identifier.", 502);
       ids.add(call.id);
+      if (!agentToolAllowed(deps.capability, call.function.name)) throw new ServiceError("This Agent tool requires scheduling staff permission.", 403);
       const tool = parseTool(call);
       if (tool.name === "preview_semester_plan" && !attachedRequests) {
         throw new ServiceError("A preview tool requires an attached CSV. Attach the CSV draft and try again.", 502);

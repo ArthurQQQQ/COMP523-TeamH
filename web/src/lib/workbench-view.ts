@@ -8,7 +8,7 @@ export function shouldHandleWorkspaceClick(event: {
 
 /** Preserve links shared from the original all-in-one page. */
 export function workbenchView(hash: string): WorkbenchView {
-  if (!hash) return "assistant";
+  if (!hash) return "calendar";
   if (hash === "#semester-planning") return "semester";
   if (hash === "#courses") return "courses";
   if (hash === "#assistant") return "assistant";

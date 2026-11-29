@@ -55,6 +55,7 @@ const child = spawn(process.execPath, [fileURLToPath(new URL("../node_modules/ne
     COMP523_DEMO_SERVER: "true",
     AUTH_SECRET: randomBytes(32).toString("hex"),
     AUTH_DEV_ADMIN: "demo@localhost.invalid",
+    COMP523_DEMO_ACCOUNTS: process.env.COMP523_DEMO_ACCOUNTS === "true" ? "true" : "false",
     GOOGLE_CALENDAR_MODE: "mock",
     TWENTYFIVE_LIVE_MODE: "mock",
     TWENTYFIVE_LIVE_FIXTURE: "demo",

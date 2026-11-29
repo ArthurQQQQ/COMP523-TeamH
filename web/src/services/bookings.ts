@@ -39,6 +39,8 @@ export interface BookingResult {
 
 interface Options {
   actor: string;
+  /** Faculty may change only LOCAL reservations created by this authenticated actor. */
+  ownerOnly?: boolean;
   /** Only check for conflicts. */
   dryRun?: boolean;
   /** Bookings to leave out of the conflict check (e.g. the one being edited, or ones about to be cancelled). */
@@ -107,6 +109,7 @@ export async function createBooking(input: BookingInput, options: Options): Prom
 export async function updateBooking(id: string, input: BookingInput, options: Options): Promise<BookingResult> {
   const current = await prisma.roomReservation.findUnique({ where: { id }, include: { room: true } });
   if (!current) throw new ServiceError("Booking not found.", 404);
+  assertBookingOwnership(current, options);
   if (current.source !== "LOCAL") throw new ServiceError("This booking comes from Google Calendar. Change it there, or cancel it here.");
   if (current.status === "CANCELLED") throw new ServiceError("This booking is cancelled.");
 
@@ -138,7 +141,14 @@ export async function updateBooking(id: string, input: BookingInput, options: Op
 
 /** Cancels one or more bookings (e.g. every clashing date of a repeating booking). */
 export async function cancelBookings(ids: string[], options: Options): Promise<{ cancelled: number; calendarSync: { ok: boolean; message: string }; sheetSync?: SheetSyncResult }> {
-  const rows = await prisma.roomReservation.findMany({ where: { id: { in: ids }, status: "ACTIVE" }, include: { room: true } });
+  const requested = [...new Set(ids)];
+  const found = await prisma.roomReservation.findMany({ where: { id: { in: requested }, ...(options.ownerOnly ? {} : { status: "ACTIVE" }) }, include: { room: true } });
+  if (options.ownerOnly) {
+    // Validate the entire request, including cancelled rows, before changing any booking.
+    for (const row of found) assertBookingOwnership(row, options);
+    if (found.length !== requested.length) throw new ServiceError("One or more bookings no longer exist. Reload your bookings.", 404);
+  }
+  const rows = found.filter((row) => row.status === "ACTIVE");
   if (!rows.length) throw new ServiceError("Nothing to cancel: those bookings are already cancelled or gone.", 404);
 
   await prisma.$transaction(
@@ -160,6 +170,12 @@ export async function cancelBookings(ids: string[], options: Options): Promise<{
   if (fromGoogle) messages.push(`${fromGoogle} Google Calendar booking(s) cancelled in this app only; the event in Google Calendar belongs to someone else and was not changed.`);
   const result = { cancelled: rows.length, calendarSync: { ok: messages.length === 0, message: messages.join(" ") || "Done." } };
   return options.syncSheet !== false ? { ...result, sheetSync: await syncSheet() } : result;
+}
+
+function assertBookingOwnership(booking: Pick<RoomReservation, "source" | "createdBy">, options: Options) {
+  if (options.ownerOnly && (booking.source !== "LOCAL" || booking.createdBy !== options.actor)) {
+    throw new ServiceError("You can change only your own local bookings.", 403);
+  }
 }
 
 /**

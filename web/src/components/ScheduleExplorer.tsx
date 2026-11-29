@@ -63,12 +63,14 @@ export default function ScheduleExplorer({
   items,
   range,
   canEdit,
+  canBook = canEdit,
   conflictGroups,
   capacityIssues,
 }: {
   rooms: ExplorerRoom[];
   items: CalendarItem[];
   canEdit: boolean;
+  canBook?: boolean;
   conflictGroups: ConflictGroup[];
   capacityIssues: CapacityProblem[];
   /** Dates checked for "every week" searches (inclusive, YYYY-MM-DD). */
@@ -150,8 +152,10 @@ export default function ScheduleExplorer({
     setMessages(lines);
     router.refresh();
   };
+  const canManageItem = (item: CalendarItem) => canEdit || (canBook && item.kind === "reservation" && item.edit.source === "LOCAL" && item.edit.canManage === true);
   const actions: ScheduleActions = {
     canEdit,
+    canManageItem,
     editBooking: (item) =>
       setBookingDialog({
         editingId: item.id,
@@ -181,7 +185,7 @@ export default function ScheduleExplorer({
       if (group) setResolving(group);
       return Boolean(group);
     },
-    seriesIds: (item) => items.filter((i) => i.kind === "reservation" && i.edit.seriesKey === item.edit.seriesKey).map((i) => i.id),
+    seriesIds: (item) => items.filter((i) => i.kind === "reservation" && i.edit.seriesKey === item.edit.seriesKey && canManageItem(i)).map((i) => i.id),
   };
   const newBooking = () => {
     setOpen(false);
@@ -286,7 +290,7 @@ export default function ScheduleExplorer({
             className="ui-field"
             aria-controls="room-search-panel"
           />
-          {canEdit && (
+          {canBook && (
             <button type="button" onClick={newBooking} className="ui-button ui-button-primary">
               Reserve a room
             </button>

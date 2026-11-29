@@ -41,6 +41,8 @@ export interface CalendarItem {
     /** Same for every date of one repeating calendar booking. */
     seriesKey: string;
     enrollment: number | null;
+    /** Computed by the server for the signed-in account; HTTP routes recheck ownership. */
+    canManage?: boolean;
   };
 }
 

@@ -6,6 +6,8 @@ import type { CalendarItem } from "./ScheduleCalendar";
 /** Edit actions the detail dialog can offer, provided by the explorer. */
 export interface ScheduleActions {
   canEdit: boolean;
+  /** Staff may manage the schedule; faculty may manage only their server-marked local bookings. */
+  canManageItem?: (item: CalendarItem) => boolean;
   editBooking: (item: CalendarItem) => void;
   cancelBookings: (ids: string[], what: string) => Promise<boolean>;
   /** Opens the resolve dialog for a conflict that involves this item, if there is one. */

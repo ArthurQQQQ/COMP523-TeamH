@@ -47,10 +47,16 @@ function queryMatches(row: HistoricalEvidenceRecord, query: string): boolean {
 }
 
 /** Approved scheduling staff may inspect pending sources without promoting them to preferences. */
-export async function searchHistoricalEvidence(input: HistoricalEvidenceQuery): Promise<HistoricalEvidenceResult> {
+async function searchEvidence(input: HistoricalEvidenceQuery, publishedOnly: boolean): Promise<HistoricalEvidenceResult> {
   const parsed = Query.safeParse(input);
   if (!parsed.success) throw new ServiceError("Use a valid course code, exact topic, historical term and a page limit from 1 to 100. Unsupported lookup fields are not accepted.", 400);
-  const query = parsed.data, rows = await readCompleteEvidence();
+  const query = parsed.data;
+  const allRows = await readCompleteEvidence();
+  const rows = publishedOnly ? allRows.filter((row) => row.evidenceKind === "published_course_schedule" && row.reviewStatus !== "REJECTED").map((row) => {
+    const { reviewedBy, reviewNote, ...publicRecord } = row;
+    void reviewedBy; void reviewNote;
+    return publicRecord;
+  }) : allRows;
   const courseCode = query.courseCode ? normalizeHistoryCourseCode(query.courseCode)! : null;
   const filtered = rows.filter((row) => (!query.query || queryMatches(row, query.query))
     && (!courseCode || courseMatches(row, courseCode))
@@ -65,6 +71,11 @@ export async function searchHistoricalEvidence(input: HistoricalEvidenceQuery): 
     hasMore: query.offset + query.limit < filtered.length, note,
   };
 }
+/** Scheduling staff may inspect the complete archive. */
+export async function searchHistoricalEvidence(input: HistoricalEvidenceQuery): Promise<HistoricalEvidenceResult> { return searchEvidence(input, false); }
+/** Faculty see published source observations, not internal drafts or reviewer metadata. */
+export async function searchPublishedHistoricalEvidence(input: HistoricalEvidenceQuery): Promise<HistoricalEvidenceResult> { return searchEvidence(input, true); }
+
 export async function getHistoricalEvidence(id: string): Promise<HistoricalEvidenceRecord> {
   if (!z.string().trim().min(1).max(160).safeParse(id).success) throw new ServiceError("Choose a valid historical record.", 400);
   const row = await prisma.historicalCourseEvidence.findUnique({ where: { id } });

@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-const d = vi.hoisted(() => ({ admin: vi.fn(), preview: vi.fn(), rooms: vi.fn(), terms: vi.fn(), storedCourses: vi.fn(), instructors: vi.fn(), storedPreview: vi.fn(), conflicts: vi.fn() }));
-vi.mock("@/auth", () => ({ requireAdmin: d.admin }));
+const d = vi.hoisted(() => ({ access: vi.fn(), preview: vi.fn(), rooms: vi.fn(), terms: vi.fn(), storedCourses: vi.fn(), instructors: vi.fn(), storedPreview: vi.fn(), conflicts: vi.fn() }));
+vi.mock("@/auth", () => ({ requireWorkspaceAccess: d.access }));
 vi.mock("@/services/semester-planning", () => ({ previewSemesterPlan: d.preview }));
 vi.mock("@/lib/prisma", () => ({ prisma: { room: { findMany: d.rooms } } }));
 vi.mock("@/services/agent-catalog", () => ({ listPlanningTerms: d.terms, queryStoredCourses: d.storedCourses, findPlanningInstructors: d.instructors, previewStoredCourses: d.storedPreview, reviewCourseConflicts: d.conflicts }));
 import { GET, POST } from "./route";
 const csv = "id,title,enrollment,days,start,end,startDate,endDate\nnew-1,Example course,30,MWF,09:00,09:50,2027-01-11,2027-04-30";
 const req = (body: unknown) => new Request("http://localhost/api/planning/assistant", { method: "POST", body: JSON.stringify(body) });
-beforeEach(() => { vi.clearAllMocks(); vi.stubEnv("OPENROUTER_ENABLED", "false"); d.admin.mockResolvedValue("admin@unc.edu"); });
+beforeEach(() => { vi.clearAllMocks(); vi.stubEnv("OPENROUTER_ENABLED", "false"); d.access.mockResolvedValue({ email: "admin@unc.edu", role: "ADMIN" }); });
 
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
@@ -59,7 +59,7 @@ describe("assistant API", () => {
     expect(JSON.stringify(sent)).not.toContain("csv");
   });
   it("protects configuration and preview endpoints with admin authorization", async () => {
-    d.admin.mockResolvedValue(null);
+    d.access.mockResolvedValue(null);
     expect((await GET()).status).toBe(403);
     expect((await POST(req({ message: "Plan", csv }))).status).toBe(403);
     expect(d.preview).not.toHaveBeenCalled(); expect(d.rooms).not.toHaveBeenCalled();
@@ -86,10 +86,10 @@ describe("assistant API", () => {
     const response = await POST(req({ message: "Plan", csv }));
     expect(response.status).toBe(200); expect(response.headers.get("Cache-Control")).toBe("no-store");
     expect(await response.json()).toMatchObject({ status: "DRAFT", mode: "tools", preview: { plan: { warnings: ["Unknown coverage"] } } });
-    expect(d.admin).toHaveBeenCalledTimes(3);
+    expect(d.access).toHaveBeenCalledTimes(3);
   });
   it("rejects an expired session before tool reads", async () => {
-    d.admin.mockResolvedValueOnce("admin@unc.edu").mockResolvedValueOnce("admin@unc.edu").mockResolvedValueOnce(null);
+    d.access.mockResolvedValueOnce({ email: "admin@unc.edu", role: "ADMIN" }).mockResolvedValueOnce({ email: "admin@unc.edu", role: "ADMIN" }).mockResolvedValueOnce(null);
     expect((await POST(req({ message: "Plan", csv }))).status).toBe(403);
     expect(d.preview).not.toHaveBeenCalled();
   });
@@ -97,7 +97,7 @@ describe("assistant API", () => {
     d.preview.mockRejectedValue(new Error("postgres private detail"));
     const response = await POST(req({ message: "Plan", csv }));
     expect(response.status).toBe(500); expect(await response.text()).not.toContain("postgres");
-    d.admin.mockRejectedValue(new Error("secret auth failure"));
+    d.access.mockRejectedValue(new Error("secret auth failure"));
     const status = await GET(); expect(status.status).toBe(500); expect(await status.text()).not.toContain("secret");
   });
   it("stops oversized multichunk bodies before buffering the remaining stream", async () => {
@@ -141,7 +141,7 @@ describe("assistant availability route", () => {
       expect(await response.json()).toMatchObject({
         mode: "tools", availability: { status: "busy", source: { method: "browser_observation", capturedAt }, conflicts: [{ label: "Fictional Design Workshop" }] },
       });
-      expect(d.admin).toHaveBeenCalledTimes(3);
+      expect(d.access).toHaveBeenCalledTimes(3);
       expect(d.storedCourses).not.toHaveBeenCalled();
       expect(d.rooms).not.toHaveBeenCalled();
     } finally {
@@ -150,11 +150,11 @@ describe("assistant availability route", () => {
   });
 
   it("returns no-store forbidden when authorization expires before the room source read", async () => {
-    d.admin.mockResolvedValueOnce("admin@unc.edu").mockResolvedValueOnce("admin@unc.edu").mockResolvedValueOnce(null);
+    d.access.mockResolvedValueOnce({ email: "admin@unc.edu", role: "ADMIN" }).mockResolvedValueOnce({ email: "admin@unc.edu", role: "ADMIN" }).mockResolvedValueOnce(null);
     const response = await POST(req(body));
     expect(response.status).toBe(403);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
     expect(await response.json()).not.toHaveProperty("availability");
-    expect(d.admin).toHaveBeenCalledTimes(3);
+    expect(d.access).toHaveBeenCalledTimes(3);
   });
 });

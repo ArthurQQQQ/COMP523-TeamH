@@ -4,8 +4,8 @@ import { useEffect, useRef, useSyncExternalStore, type MouseEvent, type ReactNod
 import { shouldHandleWorkspaceClick, workbenchView, type WorkbenchView } from "@/lib/workbench-view";
 
 const destinations: { view: WorkbenchView; label: string; hash: string; description: string }[] = [
-  { view: "assistant", label: "Assistant", hash: "#assistant", description: "Scheduling assistant" },
   { view: "calendar", label: "Calendar", hash: "#schedule", description: "Room calendar" },
+  { view: "assistant", label: "Assistant", hash: "#assistant", description: "Scheduling assistant" },
   { view: "semester", label: "Plan", hash: "#semester-planning", description: "Semester planning" },
   { view: "courses", label: "Courses", hash: "#courses", description: "Courses & data" },
 ];
@@ -15,7 +15,7 @@ function subscribe(onChange: () => void) {
   return () => { window.removeEventListener("hashchange", onChange); window.removeEventListener("popstate", onChange); };
 }
 const currentView = () => workbenchView(window.location.hash);
-const serverView = () => "assistant" as const;
+const serverView = () => "calendar" as const;
 function closeMenus(workspace: HTMLElement | null) {
   workspace?.querySelectorAll<HTMLDetailsElement>(".workspace-more[open]").forEach(menu => { menu.open = false; });
 }
@@ -29,11 +29,16 @@ function WorkspaceIcon({ kind }: { kind: WorkbenchView | "brand" | "more" }) {
   </svg>;
 }
 
-export default function WorkspaceShell({ calendar, semester, courses, assistant, account, sources, roomCount, courseCount, demo }: {
+export default function WorkspaceShell({ calendar, semester, courses, assistant, account, sources, roomCount, courseCount, demo, canPlan = true, canUseAgent = true, role }: {
   calendar: ReactNode; semester: ReactNode; courses: ReactNode; assistant: ReactNode; account: ReactNode; sources: ReactNode;
   roomCount: number; courseCount: number; unassignedCount: number; demo: boolean;
+  canPlan?: boolean; canUseAgent?: boolean; role?: string;
 }) {
-  const view = useSyncExternalStore(subscribe, currentView, serverView);
+  const requestedView = useSyncExternalStore(subscribe, currentView, serverView);
+  const canUseAccount = role !== "VIEWER";
+  const restricted = (requestedView === "semester" && !canPlan) || (requestedView === "assistant" && !canUseAgent) || (requestedView === "courses" && !canUseAccount);
+  const view = restricted ? "calendar" : requestedView;
+  const accountTitle = role === "FACULTY" ? "My account" : role ? "Administration" : "Courses & data";
   const workspace = useRef<HTMLElement>(null);
   useEffect(() => { closeMenus(workspace.current); }, [view]);
   const selected = destinations.find((item) => item.view === view)!;
@@ -49,18 +54,18 @@ export default function WorkspaceShell({ calendar, semester, courses, assistant,
     navigate(hash);
   };
   const navigation = <nav aria-label="Workspace navigation" className="workspace-navigation">
-    {destinations.filter(item => item.view !== "courses").map(item => <a key={item.view} href={item.hash} aria-label={item.label} aria-current={view === item.view ? "page" : undefined} onClick={event => follow(event, item.hash)}><WorkspaceIcon kind={item.view}/><span>{item.label}</span></a>)}
-    <details className="workspace-more" onKeyDown={event => {
+    {destinations.filter(item => item.view !== "courses" && (item.view !== "semester" || canPlan) && (item.view !== "assistant" || canUseAgent)).map(item => <a key={item.view} href={item.hash} aria-label={item.label} aria-current={view === item.view ? "page" : undefined} onClick={event => follow(event, item.hash)}><WorkspaceIcon kind={item.view}/><span>{item.label}</span></a>)}
+    {canUseAccount && <details className="workspace-more" onKeyDown={event => {
       if (event.key === "Escape") { event.currentTarget.open = false; event.currentTarget.querySelector("summary")?.focus(); }
     }}>
       <summary aria-current={view === "courses" ? "page" : undefined}><WorkspaceIcon kind="more"/><span>More</span></summary>
       <div className="workspace-more-menu">
-        <a href="#courses" aria-label="Courses" onClick={event => follow(event, "#courses")}>Courses &amp; data</a>
-        <p>Annual CSV, preferences, history &amp; access</p>
+        <a href="#courses" aria-label="Courses" onClick={event => follow(event, "#courses")}>{accountTitle}</a>
+        <p>{canPlan ? "Annual CSV, preferences, history & access" : "Your preferences and room observations"}</p>
         <span className="data-mode">{demo ? "Demo data" : "Review source coverage"}</span>
         {view === "assistant" && <div className="workspace-source-menu">{sources}</div>}
       </div>
-    </details>
+    </details>}
   </nav>;
   return <main ref={workspace} className="planner-app">
     <a href="#task-content" className="skip-link" onClick={event => {
@@ -71,22 +76,23 @@ export default function WorkspaceShell({ calendar, semester, courses, assistant,
     }}>Skip to workspace</a>
     <div className="workspace-main">
       <header className="workspace-topbar">
-        <a className="workspace-brand" href="#assistant" onClick={event => follow(event, "#assistant")}><span className="brand-mark"><WorkspaceIcon kind="brand"/></span><strong>ScheduleSync</strong></a>
+        <a className="workspace-brand" href="#schedule" onClick={event => follow(event, "#schedule")}><span className="brand-mark"><WorkspaceIcon kind="brand"/></span><strong>ScheduleSync</strong></a>
         <div className="desktop-navigation">{navigation}</div>
         <div className="workspace-account">{account}</div>
       </header>
       <div className="mobile-navigation">{navigation}</div>
       {view !== "assistant" && <>
-        <div className="workspace-heading"><div><h1 aria-label={selected.description}>{selected.description}</h1><p>{view === "calendar" ? `${roomCount} rooms across Brooks and Sitterson` : view === "semester" ? "Compare room proposals." : `${courseCount} course meetings`}</p></div><span className={`data-mode ${demo ? "is-demo" : ""}`}>{demo ? "Demo data" : "Review source coverage"}</span></div>
+        <div className="workspace-heading"><div><h1 aria-label={selected.description}>{view === "courses" ? accountTitle : selected.description}</h1><p>{view === "calendar" ? `${roomCount} rooms across Brooks and Sitterson` : view === "semester" ? "Compare room proposals." : canPlan ? `${courseCount} course meetings` : "Your teaching preferences and room feedback."}</p></div><span className={`data-mode ${demo ? "is-demo" : ""}`}>{demo ? "Demo data" : "Review source coverage"}</span></div>
         <section aria-label="Data sources" className="source-strip"><span className="source-summary">Full-semester coverage unverified</span>{sources}</section>
       </>}
+      {restricted && <p role="status" className="notice notice-warning">This page is restricted to a different workspace role. Your calendar remains available.</p>}
       <div className={`workspace-body active-${view}`} id="task-content" tabIndex={-1}>
         <div className="task-surface">
           <div hidden={view !== "calendar"} id="schedule">{calendar}</div>
-          <div hidden={view !== "semester"} id="semester-planning">{semester}</div>
-          <div hidden={view !== "courses"} id="courses">{courses}</div>
+          {canPlan && <div hidden={view !== "semester"} id="semester-planning">{semester}</div>}
+          {canUseAccount && <div hidden={view !== "courses"} id="courses">{courses}</div>}
         </div>
-        <aside aria-label="Agent workspace" id="assistant" className="assistant-dock">{assistant}</aside>
+        {canUseAgent && <aside aria-label="Agent workspace" id="assistant" className="assistant-dock">{assistant}</aside>}
       </div>
     </div>
   </main>;

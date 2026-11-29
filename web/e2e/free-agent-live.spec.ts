@@ -1,4 +1,12 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
+
+async function demoLogin(page: Page, account: "faculty" | "administrator") {
+  await page.goto("/demo");
+  const signedIn = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/demo/session" && response.request().method() === "POST");
+  await page.getByRole("button", { name: `Continue as demo ${account}`, exact: true }).click();
+  expect((await signedIn).ok()).toBe(true);
+  await expect(page.getByRole("heading", { name: "Room calendar", exact: true })).toBeVisible();
+}
 
 // Explicit opt-in only. Ordinary CI/browser checks never consume a model quota.
 // Start the loopback free-only demo launcher with the imported 336-source bundle.
@@ -9,6 +17,7 @@ test.describe("real zero-cost Agent acceptance", () => {
 
   test("Chinese course, conflict and historical room workflows call a real free model without CSV", async ({ page }, testInfo) => {
     test.setTimeout(300_000);
+    if (process.env.COMP523_E2E_DEMO_ACCOUNTS === "1") await demoLogin(page, "administrator");
     const connection = await page.request.get("/api/planning/assistant");
     expect(connection.ok()).toBe(true);
     const status = await connection.json();
@@ -54,5 +63,26 @@ test.describe("real zero-cost Agent acceptance", () => {
       await page.screenshot({ path: testInfo.outputPath(`workflow-${index + 1}.png`) });
     }
     await expect(panel).toContainText("Draft only. No rooms reserved.");
+  });
+
+  test("faculty uses a real free query Agent without receiving planning authority", async ({ page }, testInfo) => {
+    test.skip(process.env.COMP523_E2E_DEMO_ACCOUNTS !== "1", "Requires the explicitly enabled local two-account preview.");
+    test.setTimeout(150_000);
+    await demoLogin(page, "faculty");
+    expect((await page.request.get("/api/admin/access")).status()).toBe(403);
+    await page.getByRole("link", { name: "Assistant", exact: true }).click();
+    const panel = page.getByLabel("Agent workspace", { exact: true });
+    await expect(panel.getByRole("button", { name: "Plan rooms", exact: true })).toBeHidden();
+    await panel.getByLabel("Your request", { exact: true }).fill("查询2026FA的COMP211，列出时间、教室、人数和来源。");
+    const pending = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/planning/assistant" && response.request().method() === "POST", { timeout: 120_000 });
+    await panel.getByRole("button", { name: "Send", exact: true }).click();
+    const response = await pending; expect(response.ok()).toBe(true);
+    const result = await response.json();
+    expect(result.mode).toBe("model"); expect(result.courses.total).toBe(1);
+    expect(result.activity.some((activity: { status: string }) => activity.status === "complete")).toBe(true);
+    expect(JSON.stringify(result.activity)).not.toMatch(/preview_.*plan|preview_historical_course|find_instructors|lookup_teaching_history/);
+    const denied = await page.request.post("/api/planning/assistant", { data: { action: "plan", message: "Generate a semester room plan", csv: "id,title,enrollment,days,start,end,startDate,endDate\nx,Fictional,10,M,09:00,09:50,2031-04-07,2031-04-07" } });
+    expect(denied.status()).toBe(403);
+    await page.screenshot({ path: testInfo.outputPath("faculty-real-agent.png") });
   });
 });

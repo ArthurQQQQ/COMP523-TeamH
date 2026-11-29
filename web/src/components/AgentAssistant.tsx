@@ -114,7 +114,7 @@ export function AssistantAnswer({ result }: { result: PlanningAssistantResult })
     {!result.availability && (hasStructuredResult || warnings.length > 0 || result.activity.length > 0) && <details className="assistant-evidence assistant-result-details"><summary className={focusStyle}>Details</summary>{supportingDetails}</details>}
   </div>;
 }
-export default function AgentAssistant({ canEdit }: { canEdit: boolean }) {
+export default function AgentAssistant({ canEdit, canUseAgent = canEdit, canPlan = canEdit }: { canEdit: boolean; canUseAgent?: boolean; canPlan?: boolean }) {
   const [message, setMessage] = useState("");
   const [csv, setCsv] = useState("");
   const [action, setAction] = useState<Task>("chat");
@@ -143,7 +143,7 @@ export default function AgentAssistant({ canEdit }: { canEdit: boolean }) {
   const messageLimit = (action === "search" || action === "history") ? 200 : MAX_MESSAGE_LENGTH;
 
   useEffect(() => {
-    if (!canEdit) return;
+    if (!canUseAgent) return;
     const request = new AbortController();
     const load = async () => {
       try {
@@ -160,9 +160,9 @@ export default function AgentAssistant({ canEdit }: { canEdit: boolean }) {
     };
     void load();
     return () => request.abort();
-  }, [canEdit, connectionRevision]);
+  }, [canUseAgent, connectionRevision]);
 
-  useEffect(() => () => { revision.current += 1; controller.current?.abort(); }, [canEdit]);
+  useEffect(() => () => { revision.current += 1; controller.current?.abort(); }, [canUseAgent]);
 
   useEffect(() => {
     const log = conversationLog.current;
@@ -176,12 +176,13 @@ export default function AgentAssistant({ canEdit }: { canEdit: boolean }) {
     setResult(null); setError(null); setLoading(false); setPendingMessage(null);
   };
   const updateMessage = (next: string) => { invalidate(); setMessage(next); };
-  const chooseTask = (next: Task) => { invalidate(); setAction(next); setToolsOpen(next !== "chat"); };
+  const chooseTask = (next: Task) => { if (next === "plan" && !canPlan) return; invalidate(); setAction(next); setToolsOpen(next !== "chat"); };
   const focusCsv = () => {
     if (csvDisclosure.current) csvDisclosure.current.open = true;
     csvField.current?.focus();
   };
   const attachCourses = () => {
+    if (!canPlan) return;
     chooseTask("plan");
     requestAnimationFrame(focusCsv);
   };
@@ -191,7 +192,7 @@ export default function AgentAssistant({ canEdit }: { canEdit: boolean }) {
   };
 
   async function send(override?: string) {
-    if (!canEdit || !connection || loading) return;
+    if (!canUseAgent || !connection || loading) return;
     const requestText = (override ?? message).trim();
     invalidate();
     if (action === "chat" && connection.mode !== "model" && !isAvailabilityMessage(requestText, turns)) {
@@ -245,14 +246,14 @@ export default function AgentAssistant({ canEdit }: { canEdit: boolean }) {
   }
   const submit = (event: FormEvent<HTMLFormElement>) => { event.preventDefault(); void send(); };
   const confirmedModel = turns.some((turn) => turn.result.mode === "model");
-  const modeLabel = !canEdit ? "Admin access required" : connection ? connection.mode === "model" ? confirmedModel ? "AI responded" : "AI configured" : "Tools mode" : connectionError ? "Unavailable" : "Checking connection";
+  const modeLabel = !canUseAgent ? "Account access required" : connection ? connection.mode === "model" ? confirmedModel ? "AI responded" : "AI configured" : "Tools mode" : connectionError ? "Unavailable" : "Checking connection";
 
   return <section aria-labelledby="agent-assistant-heading" className="assistant-panel view-panel min-w-0">
     <header className="assistant-header">
-      <div className="assistant-title"><h1 id="agent-assistant-heading" aria-label="Scheduling assistant">{turns.length || pendingMessage || action !== "chat" ? "Assistant" : "How can I help?"}</h1>{!turns.length && !pendingMessage && action === "chat" && <p className="assistant-intro">Find courses, check conflicts, or plan rooms.</p>}</div>
-      <div className="assistant-toolbar"><span className="assistant-connection-label" data-state={connectionError ? "error" : connection?.mode ?? "pending"}>{modeLabel}</span>{canEdit && (turns.length > 0 || pendingMessage) && <button type="button" onClick={resetConversation} disabled={!turns.length && !pendingMessage} className="ui-button ui-button-subtle assistant-new-conversation">New conversation</button>}</div>
+      <div className="assistant-title"><h1 id="agent-assistant-heading" aria-label="Scheduling assistant">{turns.length || pendingMessage || action !== "chat" ? "Assistant" : "How can I help?"}</h1>{!turns.length && !pendingMessage && action === "chat" && <p className="assistant-intro">{canPlan ? "Find courses, check conflicts, or plan rooms." : "Find courses, rooms and conflicts."}</p>}</div>
+      <div className="assistant-toolbar"><span className="assistant-connection-label" data-state={connectionError ? "error" : connection?.mode ?? "pending"}>{modeLabel}</span>{canUseAgent && (turns.length > 0 || pendingMessage) && <button type="button" onClick={resetConversation} disabled={!turns.length && !pendingMessage} className="ui-button ui-button-subtle assistant-new-conversation">New conversation</button>}</div>
     </header>
-    {!canEdit ? <p className="assistant-access-message">Sign in with an authorized administrator account to use the scheduling assistant.</p> : <div className="assistant-body">
+    {!canUseAgent ? <p className="assistant-access-message">Sign in with an authorized Faculty or scheduling staff account to use the assistant.</p> : <div className="assistant-body">
       {(!connection || connection.mode === "tools") && <div aria-live="polite" className="assistant-status">
         {connectionError ? <div className="notice notice-warning"><p>{connectionError}</p><button type="button" aria-label="Retry connection status" onClick={() => { setConnectionError(null); setConnectionRevision((n) => n + 1); }} className={`mt-2 rounded font-medium underline underline-offset-4 ${focusStyle}`}>Retry connection</button></div>
           : connection ? <><p>AI is not configured. Room availability can still check a connected snapshot. Use More tools for other tasks.</p><button type="button" onClick={() => setConnectionRevision((n) => n + 1)} className={`rounded underline underline-offset-4 ${focusStyle}`}>Check connection</button></>
@@ -269,7 +270,7 @@ export default function AgentAssistant({ canEdit }: { canEdit: boolean }) {
           {pendingMessage && <div className="assistant-user-message"><span>You</span><p className="whitespace-pre-wrap break-words">{pendingMessage}</p></div>}
         </div>
       </>}
-      {action !== "chat" && !result && <p className="assistant-tool-description">{action === "plan" ? "Import a CSV of new course requests to create a read-only draft. Use chat to find and plan stored courses directly." : action === "search" ? "Search by course code, topic or Class Number. Add a term to narrow the results." : action === "history" ? "Search published historical schedules by course, topic or instructor. Pending review sources stay labeled. Preview a new term under Courses → Teaching history." : action === "conflicts" ? "Compare meeting dates, source records and room occupancy." : "Review recorded room capacities, features and locations."}</p>}
+      {action !== "chat" && !result && <p className="assistant-tool-description">{action === "plan" ? "Import a CSV of new course requests to create a read-only draft. Use chat to find and plan stored courses directly." : action === "search" ? "Search by course code, topic or Class Number. Add a term to narrow the results." : action === "history" ? "Search published historical schedules by course, topic or instructor. Pending review sources stay labeled." : action === "conflicts" ? "Compare meeting dates, source records and room occupancy." : "Review recorded room capacities, features and locations."}</p>}
       {action !== "chat" && result && <AssistantAnswer result={result}/>}
       <form onSubmit={submit} className={`assistant-composer ${action === "chat" ? "is-chat" : "is-tool"}`}>
         <div aria-live="polite" aria-atomic="false">{loading && <p role="status" className="assistant-loading"><span aria-hidden="true"/>Reading course records and checking scheduling tools…</p>}{error && <p id="agent-request-error" role="alert" className="notice notice-error">{error}</p>}</div>
@@ -282,14 +283,14 @@ export default function AgentAssistant({ canEdit }: { canEdit: boolean }) {
         {action === "plan" && <details ref={csvDisclosure} className="assistant-csv"><summary className={focusStyle}>Attach course CSV <span>({csv.trim() ? "attached" : "required for batch planning"})</span></summary><div className="assistant-csv-body"><label htmlFor="agent-csv" className="block text-sm font-medium">Course requests CSV</label><p id="agent-csv-help" className="text-xs leading-5 text-[var(--secondary)]">Required: id, title, enrollment, days, start, end, startDate and endDate. Optional term, classNumber, instructorId, preferredBuilding, preferredRoomIds, requiredFeatures and excludedDates use the records under Courses. Separate multiple room IDs, features or excluded dates with |. Maximum 100 KB.</p><textarea ref={csvField} id="agent-csv" name="courseCsv" autoComplete="off" value={csv} onChange={(event) => { invalidate(); setCsv(event.target.value); }} aria-describedby="agent-csv-help" rows={6} spellCheck={false} placeholder="id,title,enrollment,days,start,end,startDate,endDate…" className="ui-field font-mono text-xs"/>{csv && <button type="button" aria-label="Remove attached CSV" onClick={() => { invalidate(); setCsv(""); }} className={`rounded text-xs text-[var(--secondary)] underline underline-offset-4 ${focusStyle}`}>Remove CSV</button>}</div></details>}
         <p id="agent-input-help" className={action === "chat" ? "sr-only" : "assistant-composer-help"}>{action === "chat" ? connection?.mode === "model" ? "Uses stored courses. Keeps the latest 6 turns. Room proposals need review." : "AI is not configured. More tools can still search and plan rooms." : action === "plan" && !csv.trim() ? "Attach a course CSV to continue." : "Read-only results. Editing clears the previous result."}</p>
       </form>
-      {action === "chat" && !turns.length && !pendingMessage && <div className="assistant-prompts">{chatPrompts.map((prompt) => <button key={prompt.label} type="button" aria-label={prompt.label} data-kind={prompt.kind} onClick={() => {
+      {action === "chat" && !turns.length && !pendingMessage && <div className="assistant-prompts">{chatPrompts.filter((prompt) => canPlan || prompt.kind !== "plan").map((prompt) => <button key={prompt.label} type="button" aria-label={prompt.label} data-kind={prompt.kind} onClick={() => {
         if (connection?.mode === "tools" && prompt.kind === "conflicts") { chooseTask("conflicts"); return; }
         if (connection?.mode === "tools" && prompt.kind === "plan") { attachCourses(); return; }
         updateMessage(prompt.message); messageField.current?.focus();
       }} className="assistant-prompt"><span className="prompt-icon"><PromptIcon kind={prompt.kind}/></span><strong>{prompt.label}</strong></button>)}</div>}
       <details open={toolsOpen} onToggle={(event) => setToolsOpen(event.currentTarget.open)} className="assistant-tools">
         <summary className={focusStyle}><span>More tools</span></summary>
-        <div className="assistant-tools-body"><label className="block text-sm font-medium">Task<select aria-label="Assistant task" name="assistantTask" value={action} onChange={(event) => chooseTask(event.target.value as Task)} className="ui-field mt-2"><option value="chat">Chat</option><option value="search">Search courses</option><option value="history">Search teaching history</option><option value="conflicts">Review conflict sources</option><option value="rooms">Room statistics</option><option value="plan">Plan courses from CSV</option></select></label><button type="button" aria-label="Add course requests" onClick={attachCourses} className="ui-button ui-button-subtle">Import new courses from CSV</button></div>
+        <div className="assistant-tools-body"><label className="block text-sm font-medium">Task<select aria-label="Assistant task" name="assistantTask" value={action} onChange={(event) => chooseTask(event.target.value as Task)} className="ui-field mt-2"><option value="chat">Chat</option><option value="search">Search courses</option><option value="history">Search teaching history</option><option value="conflicts">Review conflict sources</option><option value="rooms">Room statistics</option>{canPlan && <option value="plan">Plan courses from CSV</option>}</select></label>{canPlan && <button type="button" aria-label="Add course requests" onClick={attachCourses} className="ui-button ui-button-subtle">Import new courses from CSV</button>}</div>
         <details className="assistant-connection-details"><summary>Connection &amp; data</summary><p>{connection?.model ?? "No AI model configured"}. Uses imported course records. Current availability and term coverage need verification.</p><p>Keeps the latest 6 turns. New conversation clears this context.</p></details>
       </details>
     </div>}

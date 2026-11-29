@@ -17,9 +17,15 @@ async function controlledAssistant(page: Page, model = true) {
       } } }));
 }
 
-test('the primary home presents three jobs and keeps data under More', async ({ page }) => {
+test('the primary home shows Calendar first and retains Assistant jobs under the second tab', async ({ page }) => {
   await controlledAssistant(page);
   await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Room calendar', level: 1 })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Room schedule', exact: true })).toBeVisible();
+  const navigation = page.getByRole('navigation', { name: 'Workspace navigation', exact: true });
+  await expect(navigation.getByRole('link')).toHaveText(['Calendar', 'Assistant', 'Plan']);
+  await expect(navigation.getByRole('link', { name: 'Calendar', exact: true })).toHaveAttribute('aria-current', 'page');
+  await navigation.getByRole('link', { name: 'Assistant', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Scheduling assistant', level: 1 })).toHaveText('How can I help?');
   const panel = page.getByLabel('Agent workspace', { exact: true });
   await expect(panel.locator('.assistant-prompts > button')).toHaveCount(3);
@@ -31,6 +37,17 @@ test('the primary home presents three jobs and keeps data under More', async ({ 
   await expect(page).toHaveURL(/#courses$/);
   await page.getByRole('link', { name: 'Assistant', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Scheduling assistant', level: 1 })).toBeVisible();
+});
+
+test('the server-rendered home is Calendar before JavaScript hydration', async ({ browser, baseURL }) => {
+  const context = await browser.newContext({ baseURL, javaScriptEnabled: false });
+  try {
+    const page = await context.newPage();
+    await page.goto('/');
+    await expect(page.getByRole('heading', { name: 'Room calendar', level: 1 })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Room schedule', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Scheduling assistant', level: 1 })).toBeHidden();
+  } finally { await context.close(); }
 });
 
 test('one Details disclosure preserves provenance without repeating it in the answer', async ({ page }) => {
@@ -60,6 +77,8 @@ test('mobile primary actions and More stay reachable without horizontal scrollin
   await page.setViewportSize({ width: 375, height: 812 });
   await controlledAssistant(page, false);
   await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Room calendar', level: 1 })).toBeVisible();
+  await page.getByRole('link', { name: 'Assistant', exact: true }).click();
   const panel = page.getByLabel('Agent workspace', { exact: true });
   await expect(panel.getByRole('button', { name: 'Find a room', exact: true })).toBeVisible();
   await panel.getByRole('button', { name: 'Find a room', exact: true }).click();
@@ -80,6 +99,8 @@ test('tablet width exposes one navigation and keeps the composer within the view
   await controlledAssistant(page);
   await page.goto('/');
   await expect(page.getByRole('navigation', { name: 'Workspace navigation', exact: true })).toHaveCount(1);
+  await expect(page.getByRole('heading', { name: 'Room calendar', level: 1 })).toBeVisible();
+  await page.getByRole('link', { name: 'Assistant', exact: true }).click();
   await expect(page.getByLabel('Your request', { exact: true })).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);
 });
@@ -87,7 +108,7 @@ test('tablet width exposes one navigation and keeps the composer within the view
 test('desktop source evidence paints above the composer', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await controlledAssistant(page);
-  await page.goto('/');
+  await page.goto('/#assistant');
   const navigation = page.getByRole('navigation', { name: 'Workspace navigation', exact: true });
   await navigation.getByText('More', { exact: true }).click();
   await navigation.getByText('Data sources', { exact: true }).click();
@@ -122,11 +143,15 @@ test('mobile navigation and browser history dismiss More', async ({ page }) => {
   await navigation.getByText('More', { exact: true }).click();
   await page.getByRole('link', { name: 'ScheduleSync', exact: true }).click();
   await expect(page.locator('.workspace-more[open]')).toHaveCount(0);
+  await expect(page).toHaveURL(/#schedule$/);
+  await expect(page.getByRole('heading', { name: 'Room calendar', level: 1 })).toBeVisible();
 });
 
 test('tools-mode starters open the usable conflict and CSV planning workflows', async ({ page }) => {
   await controlledAssistant(page, false);
   await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Room calendar', level: 1 })).toBeVisible();
+  await page.getByRole('link', { name: 'Assistant', exact: true }).click();
   const panel = page.getByLabel('Agent workspace', { exact: true });
   await expect(panel.getByRole('button', { name: 'Check connection', exact: true })).toBeVisible();
   await panel.getByRole('button', { name: 'Explain a conflict', exact: true }).click();

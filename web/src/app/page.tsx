@@ -13,6 +13,8 @@ import AdminAccessPanel from "@/components/AdminAccessPanel";
 import RoomEvaluationPanel from "@/components/RoomEvaluationPanel";
 import FacultyAccountPanel from "@/components/FacultyAccountPanel";
 import HistoryWorkspace from "@/components/HistoryWorkspace";
+import { DemoAccountMenu, DemoAccountPicker } from "@/components/DemoAccounts";
+import { demoAccountsEnabled } from "@/lib/demo-accounts";
 import { getTwentyFiveLiveClient, twentyFiveLiveMode } from "@/integrations/twentyfive-live";
 import type { OtherBuildingCourse } from "@/integrations/twentyfive-live/export-file";
 import { getSchedule } from "@/lib/schedule-data";
@@ -43,6 +45,7 @@ async function otherBuildingCourses(): Promise<OtherBuildingCourse[]> {
 export default async function Home() {
   const access = await requireWorkspaceAccess();
   if (!access) {
+    if (demoAccountsEnabled()) return <DemoAccountPicker/>;
     const providers = workspaceSignInProviders();
     return <main className="workspace-sign-in"><section className="view-panel"><p className="sign-in-brand">ScheduleSync</p><h1>University sign-in</h1><p>Use your approved UNC account. A workspace administrator assigns your department and permissions.</p>{providers.length ? <div className="sign-in-actions">{providers.map((provider) => <form key={provider.id} action={async () => { "use server"; await signIn(provider.id); }}><button className="ui-button ui-button-primary">{provider.label}</button></form>)}</div> : <p className="notice notice-warning">University sign-in is not configured on this host. Ask the workspace administrator to configure an approved provider.</p>}<p className="evidence-note">An email domain alone does not grant access. If you already signed in, ask an administrator to check your permission record.</p><form action={async () => { "use server"; await signOut(); }}><button className="ui-button ui-button-subtle">Use another account</button></form></section></main>;
   }
@@ -50,6 +53,8 @@ export default async function Home() {
   const { rooms, meetings, reservations, conflicts, conflictGroups, capacityIssues, lastSyncs } = schedule;
   const dev = devAdmin();
   const canEdit = access.role === "ADMIN" || access.role === "SCHEDULER";
+  const canUseAgent = canEdit || access.role === "FACULTY";
+  const canBook = canEdit || access.role === "FACULTY";
   const canManageAccess = access.role === "ADMIN";
   const elsewhere = canEdit ? await otherBuildingCourses() : [];
 
@@ -113,6 +118,7 @@ export default async function Home() {
         source: m.source,
         seriesKey: m.id,
         enrollment: m.course.expectedEnrollment,
+        canManage: canEdit,
       },
     })),
     ...reservations.map((r) => {
@@ -151,12 +157,13 @@ export default async function Home() {
           source: r.source,
           seriesKey: `${r.roomId}|${seriesId(r.externalId)}`,
           enrollment: null,
+          canManage: canEdit || (access.role === "FACULTY" && r.source === "LOCAL" && r.createdBy?.trim().toLowerCase() === access.email.trim().toLowerCase()),
         },
       };
     }),
   ];
 
-  const account = dev ? (
+  const account = demoAccountsEnabled() ? <DemoAccountMenu role={access.role} email={access.email}/> : dev ? (
     <span className="account-pill"><span className="account-avatar" aria-hidden="true">D</span><span>Demo administrator</span></span>
   ) : access ? (
     <form className="account-form" action={async () => { "use server"; await signOut(); }}>
@@ -219,6 +226,9 @@ export default async function Home() {
       courseCount={meetings.length}
       unassignedCount={meetings.filter((meeting) => !meeting.roomId).length}
       demo={liveMode === "mock" && googleMode === "mock"}
+      canPlan={canEdit}
+      canUseAgent={canUseAgent}
+      role={access.role}
       sources={<details className="source-details"><summary>Data sources</summary><div>
         <p><strong>25Live:</strong> {liveMode === "file" ? "ITS export snapshot" : liveMode === "live" ? "Live adapter unavailable" : liveMode}.</p>
         <p><strong>Google Calendar:</strong> {googleMode}.</p>
@@ -228,6 +238,7 @@ export default async function Home() {
       calendar={<section className="calendar-panel" aria-label="Room schedule">
         <ScheduleExplorer
           canEdit={canEdit}
+          canBook={canBook}
           conflictGroups={conflictGroups}
           capacityIssues={capacityIssues.map((c) => ({ meetingId: c.meetingId, label: c.label, roomName: c.roomName, capacity: c.capacity, expectedEnrollment: c.expectedEnrollment }))}
           rooms={rooms.map((r) => ({ id: r.id, name: r.name, capacity: r.capacity, category: r.category }))}
@@ -235,9 +246,9 @@ export default async function Home() {
           range={searchRange(items)}
         />
       </section>}
-      semester={<SemesterPlanner canEdit={canEdit} />}
-      assistant={<AgentAssistant canEdit={canEdit} />}
-      courses={<>{canEdit && <HistoryWorkspace canEdit={canEdit}/>}{canEdit && <AnnualCsvImportPanel initialYear={Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", year: "numeric" }).format(new Date()))}/>}{canManageAccess && <AdminAccessPanel/>}{(access.role === "FACULTY" || (canEdit && access.instructorId)) && <FacultyAccountPanel/>}{canEdit && <SchedulingRecords/>}{(canEdit || (access.role === "FACULTY" && access.instructorId)) && <RoomEvaluationPanel canConfirm={canEdit}/>}<TableTabs tabs={[
+      semester={canEdit ? <SemesterPlanner canEdit={canEdit} /> : null}
+      assistant={canUseAgent ? <AgentAssistant canEdit={canEdit} canUseAgent={canUseAgent} canPlan={canEdit}/> : null}
+      courses={access.role === "VIEWER" ? null : <>{canEdit && <HistoryWorkspace canEdit={canEdit}/>}{canEdit && <AnnualCsvImportPanel initialYear={Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", year: "numeric" }).format(new Date()))}/>}{canManageAccess && <AdminAccessPanel/>}{(access.role === "FACULTY" || (canEdit && access.instructorId)) && <FacultyAccountPanel/>}{canEdit && <SchedulingRecords/>}{(canEdit || (access.role === "FACULTY" && access.instructorId)) && <RoomEvaluationPanel canConfirm={canEdit}/>} {canEdit && <TableTabs tabs={[
         { id: "cs-rooms", label: `CS rooms (${meetings.length})`, content: <section className="course-panel view-panel"><div className="panel-heading"><h2>Loaded course meetings</h2><p>Review room assignments, enrollment and source data.</p></div>
         {meetings.length ? <div className="course-table-scroll"><table className="course-table">
           <thead><tr><th scope="col">Course</th><th scope="col">Title</th><th scope="col">Days</th><th scope="col">Time</th><th scope="col">Room</th><th scope="col">Enrollment / seats</th><th scope="col">Source</th></tr></thead>
@@ -253,7 +264,7 @@ export default async function Home() {
             <OtherBuildings courses={elsewhere} items={elsewhereItems} initialDate={elsewhereStart} />
           </section>,
         }] : []),
-      ]} /></>}
+      ]} />}</>}
     />
   );
 }

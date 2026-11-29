@@ -3,6 +3,7 @@ import Google from "next-auth/providers/google";
 import MicrosoftEntraID from "next-auth/providers/microsoft-entra-id";
 import { bootstrapAdministrator, configuredEntraTenant, parseWorkspaceIdentity } from "@/lib/workspace-identity";
 import { authorizeWorkspaceSignIn, workspaceAccessForIdentity, type WorkspaceAccess } from "@/services/workspace-access";
+import { readDemoAccess } from "@/lib/demo-accounts";
 
 /** A university-controlled Entra registration is optional, and never defaults to a common/public tenant. */
 const entraConfigured = () => Boolean(configuredEntraTenant() && process.env.AUTH_MICROSOFT_ENTRA_ID_ID && process.env.AUTH_MICROSOFT_ENTRA_ID_SECRET);
@@ -56,10 +57,11 @@ export function isAdmin(email: string | null | undefined): boolean {
  * until Google sign-in is set up. Ignored in production builds.
  */
 export function devAdmin(): string | null {
-  return process.env.NODE_ENV !== "production" && process.env.AUTH_DEV_ADMIN ? process.env.AUTH_DEV_ADMIN : null;
+  return process.env.NODE_ENV !== "production" && process.env.COMP523_DEMO_ACCOUNTS !== "true" && process.env.AUTH_DEV_ADMIN ? process.env.AUTH_DEV_ADMIN : null;
 }
 
 export async function requireWorkspaceAccess(): Promise<WorkspaceAccess | null> {
+  if (process.env.COMP523_DEMO_ACCOUNTS === "true") return readDemoAccess();
   const dev = devAdmin();
   if (dev) return { email: dev, role: "ADMIN", unitId: null, instructorId: null, unit: null, source: "development" };
   const session = await auth();
