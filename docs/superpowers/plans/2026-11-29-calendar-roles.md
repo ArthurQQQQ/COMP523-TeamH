@@ -32,4 +32,4 @@
 - [x] Isolated two-session Playwright for login roles, own create/edit/cancel, foreign denial, staff access and role UI.
 - [x] Full relevant browser regression plus unit/lint/types/build; source frozen during browser run.
 - [x] Record official SSO request/checklist and data→Agent→solver→calendar architecture.
-- [ ] Restore free-model demo, visibly demonstrate Calendar first and both identities, preserve screenshots/receipt.
+- [x] Restore free-model demo, visibly demonstrate Calendar first and both identities, preserve screenshots/receipt.
