@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-const m = vi.hoisted(() => ({ find: vi.fn(), list: vi.fn(), create: vi.fn(), update: vi.fn(), room: vi.fn(), transaction: vi.fn(), occupants: vi.fn(), calendar: vi.fn(), sheet: vi.fn() }));
-vi.mock("@/lib/prisma", () => ({ prisma: { roomReservation: { findUnique: m.find, findMany: m.list, create: m.create, update: m.update }, room: { findUnique: m.room }, $transaction: m.transaction } }));
+const m = vi.hoisted(() => ({ find: vi.fn(), list: vi.fn(), create: vi.fn(), update: vi.fn(), room: vi.fn(), transaction: vi.fn(), lock: vi.fn(), occupants: vi.fn(), calendar: vi.fn(), sheet: vi.fn() }));
+vi.mock("@/lib/prisma", () => ({ prisma: { roomReservation: { findUnique: m.find, findMany: m.list, create: m.create, update: m.update }, room: { findUnique: m.room }, $transaction: m.transaction, $executeRaw: m.lock } }));
 vi.mock("./occupancy", () => ({ loadOccupants: m.occupants }));
 vi.mock("@/integrations/google-calendar", () => ({ getCalendarClient: m.calendar }));
 vi.mock("./sheet-sync", () => ({ syncSheet: m.sheet }));
 import { cancelBookings, createBooking, updateBooking } from "./bookings";
+import { prisma } from "@/lib/prisma";
 const actor = "faculty@unc.edu";
 const room = { id: "room", name: "SN011", googleCalendarId: null };
 const input = { roomId: room.id, title: "Own seminar", startDate: "2027-01-11", startMinute: 540, endMinute: 600 };
@@ -15,7 +16,41 @@ beforeEach(() => {
   m.room.mockResolvedValue(room); m.occupants.mockResolvedValue([]); m.find.mockResolvedValue(own); m.list.mockResolvedValue([own]);
   m.create.mockImplementation(({ data }) => Promise.resolve({ ...own, ...data }));
   m.update.mockImplementation(({ data }) => Promise.resolve({ ...own, ...data }));
-  m.transaction.mockImplementation((operations) => Promise.all(operations)); m.calendar.mockReturnValue({ canWrite: false });
+  m.transaction.mockImplementation((operations) => typeof operations === "function" ? operations(prisma) : Promise.all(operations));
+  m.lock.mockResolvedValue(1); m.calendar.mockReturnValue({ canWrite: false });
+});
+
+describe("atomic local occupancy decisions", () => {
+  it("locks, rechecks and creates before committing, then syncs outside the transaction", async () => {
+    const events: string[] = [];
+    m.transaction.mockImplementation(async (run) => { events.push("begin"); const result = await run(prisma); events.push("commit"); return result; });
+    m.lock.mockImplementation(async () => { events.push("lock"); return 1; });
+    m.occupants.mockImplementation(async () => { events.push("read occupancy"); return []; });
+    m.create.mockImplementation(async ({ data }) => { events.push("create"); return { ...own, ...data }; });
+    m.calendar.mockImplementation(() => { events.push("external calendar"); return { canWrite: false }; });
+    await createBooking(input, ownerOptions);
+    expect(events).toEqual(["begin", "lock", "read occupancy", "create", "commit", "external calendar"]);
+    expect(m.occupants).toHaveBeenCalledWith(expect.objectContaining({ roomId: room.id }), prisma);
+  });
+  it("a conflict found after locking never writes or invokes external integrations", async () => {
+    m.occupants.mockResolvedValue([{ id: "other", label: "Concurrent booking", roomId: room.id, days: ["MON"], startMinute: 540, endMinute: 600, startDate: own.startDate, endDate: own.endDate }]);
+    await expect(createBooking(input, ownerOptions)).rejects.toMatchObject({ status: 409 });
+    expect(m.lock).toHaveBeenCalledTimes(1); expect(m.create).not.toHaveBeenCalled(); expect(m.calendar).not.toHaveBeenCalled();
+  });
+  it("re-reads booking ownership and cancellation state after obtaining the room locks", async () => {
+    m.find.mockResolvedValueOnce(own).mockResolvedValueOnce({ ...own, status: "CANCELLED" });
+    await expect(updateBooking(own.id, input, ownerOptions)).rejects.toThrow("This booking is cancelled.");
+    expect(m.lock).toHaveBeenCalled(); expect(m.occupants).not.toHaveBeenCalled(); expect(m.update).not.toHaveBeenCalled();
+  });
+  it("rejects an intervening move outside the rooms it locked instead of using a stale snapshot", async () => {
+    m.find.mockResolvedValueOnce(own).mockResolvedValueOnce({ ...own, roomId: "unexpected-room" });
+    await expect(updateBooking(own.id, input, ownerOptions)).rejects.toMatchObject({ status: 409 });
+    expect(m.occupants).not.toHaveBeenCalled(); expect(m.update).not.toHaveBeenCalled();
+  });
+  it("a create dry run does not lock or persist and the subsequent write must check again", async () => {
+    expect(await createBooking(input, { ...ownerOptions, dryRun: true })).toEqual({ booking: null, conflicts: [] });
+    expect(m.transaction).not.toHaveBeenCalled(); expect(m.lock).not.toHaveBeenCalled(); expect(m.create).not.toHaveBeenCalled();
+  });
 });
 describe("faculty booking ownership", () => {
   it("creates a local reservation owned and audited by the authenticated actor", async () => {

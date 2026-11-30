@@ -58,6 +58,8 @@ For Balanced, the minimized score is `[-assigned, worstInstructorMisses, totalPr
 
 Faculty creation records the server identity as createdBy. Edit/cancel requires a LOCAL reservation owned by that identity; all IDs in a cancellation batch are validated before any write. Faculty cannot edit courses, imported reservations, another person's bookings or global permissions. Staff retain their existing scheduling authority; only Admin grants access. UI controls are server-derived convenience, backed by API/service authorization.
 
+Local create/update/assignment decisions acquire PostgreSQL transaction-scoped advisory locks, reread occupancy and save within the same READ COMMITTED transaction. Edits lock their stable meeting/reservation identity first, then old/target room keys in sorted order; this also serializes an unassigned course's time edit against its assignment. An intervening move outside the locked room set returns 409 for reload. Calendar/Sheets synchronization follows the local commit. External imports and multi-step conflict replacement remain separate operations; this is not a distributed guarantee across school systems.
+
 Two fixed fictional demo identities use signed expiring HTTP-only sessions in an explicitly enabled, loopback/mock/disposable-database mode. The chooser is unavailable in production. These are role demonstrations, not UNC credentials. Production remains university identity plus active app grants; see [ONYEN onboarding](ONYEN_SSO_ONBOARDING.md).
 
 ## Demonstration sequence

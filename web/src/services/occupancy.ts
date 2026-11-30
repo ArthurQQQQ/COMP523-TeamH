@@ -1,4 +1,4 @@
-import type { Course, Meeting, Room, RoomReservation } from "@prisma/client";
+import type { Course, Meeting, Prisma, Room, RoomReservation } from "@prisma/client";
 import { isCourseMirror, type CourseSlot } from "@/lib/course-match";
 import { prisma } from "@/lib/prisma";
 import { seriesId } from "@/lib/sheet-rows";
@@ -40,10 +40,11 @@ export function standaloneReservations<R extends ReservationRow>(reservations: R
 /** Everything that takes up room time: course meetings and standalone room bookings. */
 export async function loadOccupants(
   where: { roomId?: string; excludeMeetingId?: string; excludeMeetingIds?: string[]; excludeReservationIds?: string[] } = {},
+  database: Pick<Prisma.TransactionClient, "meeting" | "roomReservation"> = prisma,
 ): Promise<Occupant[]> {
   const [meetings, reservations] = await Promise.all([
-    prisma.meeting.findMany({ where: { roomId: where.roomId ?? { not: null } }, include: { course: true, room: true } }),
-    prisma.roomReservation.findMany({ where: where.roomId ? { roomId: where.roomId } : undefined, include: { room: true } }),
+    database.meeting.findMany({ where: { roomId: where.roomId ?? { not: null } }, include: { course: true, room: true } }),
+    database.roomReservation.findMany({ where: where.roomId ? { roomId: where.roomId } : undefined, include: { room: true } }),
   ]);
   const excluded = new Set(where.excludeReservationIds ?? []);
   const excludedMeetings = new Set([...(where.excludeMeetingIds ?? []), ...(where.excludeMeetingId ? [where.excludeMeetingId] : [])]);

@@ -42,3 +42,15 @@ npx playwright test --config=playwright.roles.config.ts --reporter=json
 This suite opens independent Faculty/Admin browser contexts. It checks Calendar-first navigation, own preferences, public Agent queries, staff API denial, own booking create/edit/cancel, foreign/mixed-batch rejection, signed-cookie tampering, same-origin session changes and logout isolation. Fixtures use unique fictional markers; cleanup touches only reservations created by that test.
 
 For the actual free-model suite while the two-account chooser is enabled, add `COMP523_E2E_DEMO_ACCOUNTS=1` to its existing explicit opt-in command. It signs into the demo administrator for four Chinese staff workflows, and separately signs into Faculty for a real public course query plus planning denial. Keep the free-only guard and zero budget; neither suite establishes UNC SSO approval.
+
+## Concurrent local writes
+
+Use the fictional-account mock server and its matching explicit disposable database. This separate HTTP acceptance suite creates uniquely named rooms/courses/bookings, verifies the server sees them, races two authenticated requests and reads the persisted schedule. It checks create/create, update/create, assignment/create, an unassigned course time edit versus assignment, adjacent slots and different rooms. Conflicting decisions must produce one 200 and one 409 with no owned conflict; distinct slots must both succeed. Cleanup is restricted to its UUID fixtures and asserts no owned rows remain.
+
+```sh
+COMP523_E2E_BASE_URL=http://127.0.0.1:3024 RUN_BOOKING_CONCURRENCY=1 \
+COMP523_CONCURRENCY_DATABASE_URL=postgresql://arthur@127.0.0.1:55429/comp523_fullcore_roles_20261129_demo \
+npx playwright test --config=playwright.concurrency.config.ts --reporter=json
+```
+
+This verifies local database decisions. Imports, multi-step conflict replacement, and synchronization with an external calendar have separate consistency boundaries.
