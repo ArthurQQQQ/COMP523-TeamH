@@ -47,7 +47,7 @@ function queryMatches(row: HistoricalEvidenceRecord, query: string): boolean {
 }
 
 /** Approved scheduling staff may inspect pending sources without promoting them to preferences. */
-async function searchEvidence(input: HistoricalEvidenceQuery, publishedOnly: boolean): Promise<HistoricalEvidenceResult> {
+async function searchEvidence(input: HistoricalEvidenceQuery, publishedOnly: boolean, excludeRejected = false): Promise<HistoricalEvidenceResult> {
   const parsed = Query.safeParse(input);
   if (!parsed.success) throw new ServiceError("Use a valid course code, exact topic, historical term and a page limit from 1 to 100. Unsupported lookup fields are not accepted.", 400);
   const query = parsed.data;
@@ -56,7 +56,7 @@ async function searchEvidence(input: HistoricalEvidenceQuery, publishedOnly: boo
     const { reviewedBy, reviewNote, ...publicRecord } = row;
     void reviewedBy; void reviewNote;
     return publicRecord;
-  }) : allRows;
+  }) : excludeRejected ? allRows.filter((row) => row.reviewStatus !== "REJECTED") : allRows;
   const courseCode = query.courseCode ? normalizeHistoryCourseCode(query.courseCode)! : null;
   const filtered = rows.filter((row) => (!query.query || queryMatches(row, query.query))
     && (!courseCode || courseMatches(row, courseCode))
@@ -73,6 +73,8 @@ async function searchEvidence(input: HistoricalEvidenceQuery, publishedOnly: boo
 }
 /** Scheduling staff may inspect the complete archive. */
 export async function searchHistoricalEvidence(input: HistoricalEvidenceQuery): Promise<HistoricalEvidenceResult> { return searchEvidence(input, false); }
+/** Agent tools may describe draft context, but rejected source observations are never supplied. */
+export async function searchAgentHistoricalEvidence(input: HistoricalEvidenceQuery): Promise<HistoricalEvidenceResult> { return searchEvidence(input, false, true); }
 /** Faculty see published source observations, not internal drafts or reviewer metadata. */
 export async function searchPublishedHistoricalEvidence(input: HistoricalEvidenceQuery): Promise<HistoricalEvidenceResult> { return searchEvidence(input, true); }
 

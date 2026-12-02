@@ -36,4 +36,14 @@ describe("reviewScheduleConflicts", () => {
     database.reservations.mockResolvedValue([{ ...original[0], startMinute: 600, endMinute: 650 }]);
     expect((await reviewScheduleConflicts()).items[0].classification).toBe("source_disagreement");
   });
+
+  it("keeps a department snapshot distinguishable from a conflicting calendar source", async () => {
+    const rows = await database.meetings();
+    const sourceImport = { kind: "department_table", filename: "fictional-department.csv", digest: "a".repeat(64), sourceRowNumbers: [2], importedAt: "2026-12-02T18:00:00.000Z" };
+    database.meetings.mockResolvedValue([{ ...rows[0], source: "DEPARTMENT_TABLE", sourceImport: { ...sourceImport, rawRows: ["not public"] } }]);
+    const result = await reviewScheduleConflicts();
+    expect(result.items[0].sides[0]).toMatchObject({ source: "DEPARTMENT_TABLE", sourceImport });
+    expect(result.items[0].sides[1].source).toBe("GOOGLE_CALENDAR");
+    expect(JSON.stringify(result)).not.toContain("not public");
+  });
 });

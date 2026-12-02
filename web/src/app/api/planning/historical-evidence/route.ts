@@ -2,6 +2,7 @@ import { requireAdmin } from "@/auth";
 import { searchHistoricalEvidence } from "@/services/historical-evidence";
 import type { HistoricalEvidenceQuery } from "@/lib/historical-evidence";
 import { ServiceError } from "@/services/errors";
+import { reviewHistoricalEvidence } from "@/services/historical-review";
 
 const headers = { "Cache-Control": "no-store" };
 export async function GET(request: Request) {
@@ -20,5 +21,16 @@ export async function GET(request: Request) {
     return Response.json(await searchHistoricalEvidence(input as HistoricalEvidenceQuery), { headers });
   } catch (cause) {
     return Response.json({ error: cause instanceof ServiceError ? cause.message : "Historical evidence could not be loaded." }, { status: cause instanceof ServiceError ? cause.status : 500, headers });
+  }
+}
+
+export async function PATCH(request: Request) {
+  try {
+    const actor = await requireAdmin();
+    if (!actor) return Response.json({ error: "Sign in with administrator or scheduling access to review historical evidence." }, { status: 403, headers });
+    const body: unknown = await request.json().catch(() => null);
+    return Response.json(await reviewHistoricalEvidence(body, actor), { headers });
+  } catch (cause) {
+    return Response.json({ error: cause instanceof ServiceError ? cause.message : "The historical review could not be saved. Reload history before trying again." }, { status: cause instanceof ServiceError ? cause.status : 500, headers });
   }
 }

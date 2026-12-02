@@ -15,6 +15,13 @@ const preview: SemesterPreview = {
 };
 
 describe("planning review exports", () => {
+  it("exports the department upload timestamp separately from the 25Live sync", () => {
+    const snapshot = { ...preview, sources: { ...preview.sources, lastDepartmentTableImport: "2026-12-02T18:00:00.000Z" } };
+    const csv = exportSemesterCsv(snapshot);
+    expect(csv).toContain("last_department_table_import");
+    expect(csv).toContain("2026-12-02T18:00:00.000Z");
+    expect(JSON.parse(exportSemesterJson(snapshot)).sources).toMatchObject({ lastDepartmentTableImport: "2026-12-02T18:00:00.000Z", lastTwentyFiveLiveSync: null });
+  });
   it("includes assigned and unassigned request IDs with provenance and explanations", () => {
     const csv = exportSemesterCsv(preview);
     expect(csv).toContain("REQ-1");

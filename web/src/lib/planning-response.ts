@@ -120,6 +120,7 @@ export function isSemesterPreview(value: unknown): value is SemesterPreview {
     ["mock", "live", "off", "file"].includes(sources.twentyFiveLiveMode as string) &&
     (sources.lastGoogleSync === null || timestamp(sources.lastGoogleSync)) &&
     (sources.lastTwentyFiveLiveSync === null || timestamp(sources.lastTwentyFiveLiveSync)) &&
+    (sources.lastDepartmentTableImport === undefined || timestamp(sources.lastDepartmentTableImport)) &&
     Array.isArray(value.coverage) && value.coverage.every((item) =>
       record(item) && text(item.requestId) && text(item.roomId) && text(item.roomName) &&
       date(item.from) && date(item.to) && item.from <= item.to && item.status === "unknown" && text(item.reason));

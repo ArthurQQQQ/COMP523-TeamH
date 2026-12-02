@@ -54,3 +54,44 @@ npx playwright test --config=playwright.concurrency.config.ts --reporter=json
 ```
 
 This verifies local database decisions. Imports, multi-step conflict replacement, and synchronization with an external calendar have separate consistency boundaries.
+
+## Department table import
+
+The normalized table acceptance is opt-in and uses the same model-off, loopback-only server guard as the ordinary mutating suite. It additionally requires the explicit local `comp523_fullcore_*_demo` database and verifies server binding using a UUID room before importing anything. It previews/imports a fictional file through the UI, checks Calendar details and the Agent's deterministic search evidence, then checks re-upload idempotency and preservation of a local edit. Cleanup deletes only its unique course/file audit/binding-room fixtures; ordinary source sync-status history is retained.
+
+```sh
+COMP523_E2E_BASE_URL=http://127.0.0.1:3024 \
+COMP523_E2E_DATABASE_URL=postgresql://arthur@127.0.0.1:55429/comp523_fullcore_roles_20261129_demo \
+RUN_DEPARTMENT_CSV_E2E=1 npx playwright test e2e/department-csv.spec.ts --project=chromium --reporter=json
+```
+
+This fictional acceptance proves the input/data path; it does not claim that the actual approved department source file has been provided or that a live school connection exists.
+
+## Historical source review
+
+`historical-review.spec.ts` uses controlled browser fixtures for filter preservation, stale-review handling and narrow-screen draft labels. Actual database rollback/concurrency and a separate real UI persistence path are tested explicitly:
+
+```sh
+RUN_HISTORICAL_REVIEW_DB_TESTS=1 \
+DATABASE_URL=postgresql://arthur@127.0.0.1:55429/comp523_fullcore_roles_20261129_demo \
+npm test -- src/services/historical-review.database.test.ts
+
+COMP523_E2E_BASE_URL=http://127.0.0.1:3024 RUN_HISTORICAL_REVIEW_E2E=1 \
+COMP523_HISTORICAL_REVIEW_DATABASE_URL=postgresql://arthur@127.0.0.1:55429/comp523_fullcore_roles_20261129_demo \
+npx playwright test e2e/historical-review-persistence.spec.ts --project=chromium --reporter=json
+```
+
+The persistence case creates a UUID-owned fictional record, binds the database to the mock HTTP server, confirms/rejects/returns it to pending through the real UI, reads audits and immutable source fields back, and checks that rejected sources leave Agent history. Cleanup asserts no owned record/audit remains. It never confirms the 336 imported source records.
+
+## SAML preparation
+
+The actual signature/ACS/session tests generate ephemeral fictional certificates and use the real pinned SAML library; they do not contact UNC. The shared cache also has a separate guarded local PostgreSQL check:
+
+```sh
+RUN_UNC_SAML_DATABASE_CHECK=1 \
+COMP523_SAML_TEST_DATABASE_URL=postgresql://arthur@127.0.0.1:55429/comp523_fullcore_roles_20261129_demo \
+DATABASE_URL=postgresql://arthur@127.0.0.1:55429/comp523_fullcore_roles_20261129_demo \
+npx tsx scripts/verify-unc-saml-store.ts
+```
+
+Run it with explicit connection time-zone settings when checking UTC conversion behavior. It verifies atomic request consumption, assertion replay insertion, expiry and exact owned-state cleanup. Real ONYEN acceptance additionally requires the institutional setup documented in `docs/ONYEN_SSO_ONBOARDING.md`.

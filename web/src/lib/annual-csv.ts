@@ -4,11 +4,13 @@ import { readExport, type ExportData } from "@/integrations/twentyfive-live/expo
 import { configuredRooms } from "./rooms";
 import { normalizeRoomName } from "./scheduling";
 import { ServiceError } from "@/services/errors";
+import { isDepartmentCsvHeader, prepareDepartmentRows } from "./department-csv";
 
 export const MAX_ANNUAL_CSV_BYTES = 10_000_000;
 export const MAX_ANNUAL_CSV_ROWS = 50_000;
 export const MAX_ANNUAL_JSON_BYTES = 22_000_000;
 export interface AnnualCsvSummary {
+  sourceKind?: "its_export" | "department_table";
   year: number; filename: string; rows: number; courses: number; bookings: number; rooms: number;
   terms: string[]; from: string; to: string; omittedRows: number; notes: string[];
 }
@@ -71,7 +73,7 @@ function minute(value: string, row: number): number {
 }
 
 /** Parses and validates the whole file before any database access or mutation. */
-export function prepareAnnualCsv(input: unknown): { digest: string; summary: AnnualCsvSummary; data: ExportData } {
+export function prepareAnnualCsv(input: unknown): { digest: string; summary: AnnualCsvSummary; data: ExportData; sourceRows?: Record<string, number[]> } {
   const parsed = CsvInput.safeParse(input);
   if (!parsed.success) return fail("Choose a calendar year (1900–2200), a CSV filename and nonempty CSV contents. Extra fields are not accepted.");
   const { year, filename, csv } = parsed.data;
@@ -81,7 +83,10 @@ export function prepareAnnualCsv(input: unknown): { digest: string; summary: Ann
   if (!rawHeader || !rows.length) return fail("Choose a CSV with a header and at least one data row.");
   const header = rawHeader.map((name) => name.trim());
   if (header.some((name) => name.length > 160) || header.length > 100 || new Set(header.map((name) => name.toLowerCase())).size !== header.length) return fail("The CSV has duplicate headers or too many columns.");
+  const digest = createHash("sha256").update(JSON.stringify([year, filename, csv])).digest("hex");
   const missing = columns.filter((name) => name !== "Formal Name" && !header.includes(name));
+  // Preserve complete ITS exports even when they include optional department-like columns.
+  if (missing.length && isDepartmentCsvHeader(header)) return { digest, ...prepareDepartmentRows({ header, rows, year, filename }) };
   if (missing.length) return fail(`The CSV is missing required columns: ${missing.join(", ")}.`);
   const get = (row: string[], name: string) => (row[header.indexOf(name)] ?? "").trim();
   const knownRooms = new Set(configuredRooms().keys());
@@ -133,6 +138,5 @@ export function prepareAnnualCsv(input: unknown): { digest: string; summary: Ann
     ...data.notes,
     ...(data.notes.some((note) => note.length > 500) ? ["Long omission notes were shortened. The omitted-row total above includes all omitted rows."] : []),
   ].slice(0, 20).map((note) => note.length > 500 ? `${note.slice(0, 499)}…` : note);
-  const digest = createHash("sha256").update(JSON.stringify([year, filename, csv])).digest("hex");
-  return { digest, data, summary: { year, filename, rows: rows.length, courses: new Set(data.reservations.map((row) => `${row.term_code}|${row.class_number ?? row.event_name}`)).size, bookings: data.events.length, rooms: data.spaces.length, terms, from: sortedDates[0], to: sortedDates.at(-1)!, omittedRows, notes } };
+  return { digest, data, summary: { sourceKind: "its_export", year, filename, rows: rows.length, courses: new Set(data.reservations.map((row) => `${row.term_code}|${row.class_number ?? row.event_name}`)).size, bookings: data.events.length, rooms: data.spaces.length, terms, from: sortedDates[0], to: sortedDates.at(-1)!, omittedRows, notes } };
 }

@@ -5,7 +5,7 @@ import { importTwentyFiveLiveClient } from "./twentyfive-live-import";
 import { ServiceError } from "./errors";
 
 const count = z.number().int().nonnegative();
-const Summary = z.object({ year:z.number().int().min(1900).max(2200), filename:z.string().min(1).max(255), rows:count, courses:count, bookings:count, rooms:count, terms:z.array(z.string().max(32)).max(100), from:z.string().regex(/^\d{4}-\d{2}-\d{2}$/), to:z.string().regex(/^\d{4}-\d{2}-\d{2}$/), omittedRows:count, notes:z.array(z.string().max(500)).max(20) }).strict();
+const Summary = z.object({ sourceKind:z.enum(["its_export","department_table"]).optional(), year:z.number().int().min(1900).max(2200), filename:z.string().min(1).max(255), rows:count, courses:count, bookings:count, rooms:count, terms:z.array(z.string().max(32)).max(100), from:z.string().regex(/^\d{4}-\d{2}-\d{2}$/), to:z.string().regex(/^\d{4}-\d{2}-\d{2}$/), omittedRows:count, notes:z.array(z.string().max(500)).max(20) }).strict();
 const AuditDetails = z.object({year:z.number().int(),filename:z.string(),digest:z.string().regex(/^[a-f0-9]{64}$/),summary:Summary}).passthrough();
 
 export async function previewAnnualCsv(input: unknown): Promise<AnnualCsvPreview> {
@@ -22,7 +22,7 @@ export async function importAnnualCsv(input: unknown, actorEmail: string): Promi
   const parsed=AnnualCsvAction.safeParse(input);
   if(!parsed.success || parsed.data.action!=="import") throw new ServiceError("Review a valid CSV before confirming its import. Extra fields are not accepted.",400);
   const {year,filename,csv,previewDigest}=parsed.data;
-  const {digest,summary,data}=prepareAnnualCsv({year,filename,csv});
+  const {digest,summary,data,sourceRows}=prepareAnnualCsv({year,filename,csv});
   if(digest!==previewDigest) throw new ServiceError("The file, filename or year changed after preview. Preview the current file again before importing.",400);
   const client={
     mode:"file" as const,
@@ -37,8 +37,8 @@ export async function importAnnualCsv(input: unknown, actorEmail: string): Promi
     notes:value.notes.slice(0,20).map((note)=>note.length>500?`${note.slice(0,499)}…`:note),
   });
   try{
-    const imported=await importTwentyFiveLiveClient(client,{overwrite:false,prune:false},{calendarYear:year,onImported:async(db,result)=>{
-      await db.accessAudit.create({data:{actorEmail,action:"ANNUAL_CSV_IMPORTED",details:{year,filename:summary.filename,digest,summary:{...summary},result:{...summarize(result)}}}});
+    const imported=await importTwentyFiveLiveClient(client,{overwrite:false,prune:false},{calendarYear:year,...(summary.sourceKind==="department_table"?{sourceSystem:"DEPARTMENT_TABLE" as const,sourceSnapshot:{kind:"department_table" as const,filename:summary.filename,digest,importedAt:new Date().toISOString(),rowsByExternalId:sourceRows!}}:{}),onImported:async(db,result)=>{
+      await db.accessAudit.create({data:{actorEmail,action:"ANNUAL_CSV_IMPORTED",details:{year,filename:summary.filename,digest,sourceKind:summary.sourceKind??"its_export",summary:{...summary},result:{...summarize(result)}}}});
     }});
     return {kind:"imported",digest,summary,result:summarize(imported)};
   }catch{

@@ -160,6 +160,10 @@ spaces (`SN011`), and lookups ignore spaces, hyphens and case.
 
 Use **Courses → Yearly CSV import** with an administrator or scheduler account. Select a calendar year, upload the approved ITS **Reservations by Date** CSV, review the preview, then choose **Import reviewed CSV**. Repeat for each year or for a revised snapshot of the same year. Earlier years and local edits are retained; absent rows are not automatically deleted. The import does not call a source API, Google Calendar or Sheets. [Format and delivery guide](docs/ANNUAL_CSV.md).
 
+The same upload recognizes the optional department course-table format and shows which format was detected. Department rows retain filename, hash, source row numbers and import time, and are labeled **Department table snapshot** in Calendar and Agent results. Existing approved ITS files remain directly usable. The outbound Google Sheets writer is not a source-table connector.
+
+For university identity, see [ONYEN registration and setup](docs/ONYEN_SSO_ONBOARDING.md). Application-side SAML support is implemented; runtime sign-in remains disabled until IAM registration, HTTPS hosting, certificates and released attributes are approved and configured. CSV access, ONYEN authentication and school booking authority are separate permissions.
+
 ### Existing file-path workflow
 
 The original CLI/file configuration remains available for operators. Keep approved source files out of git (`*Reservations*.csv` is ignored), then in `web/.env`:
@@ -179,8 +183,7 @@ npm run cli -- import           # preserve older records and local edits
 - Rows with no location (mostly COMP 991 independent study) and rows in rooms outside
   `config/rooms.json` are left out; `import` prints how many.
 - Running `import` again with the same file changes nothing. A booking cancelled in the app stays cancelled.
-- Known gap: a course's weekly pattern runs from its first to last date, so holidays (Labor Day, fall
-  break) still count as class days.
+- CSV imports retain the exact exported occurrences. Missing dates or rows do not establish complete coverage or current availability; cancellations and exceptions must be represented by the source and reviewed when refreshing a snapshot.
 
 ## Connecting Google Calendar
 

@@ -247,6 +247,13 @@ afterEach(() => { vi.unstubAllEnvs(); });
 const course = { id: "new-1", title: "Planning example", enrollment: 40, days: ["MON" as const], startMinute: 540, endMinute: 600, startDate: "2027-01-11", endDate: "2027-04-30" };
 
 describe("previewSemesterPlan", () => {
+  it("retains the department table import separately without certifying coverage", async () => {
+    deps.syncs.mockResolvedValue([{ system: "DEPARTMENT_TABLE", finishedAt: new Date("2026-12-02T18:00:00.000Z") }]);
+    const result = await previewSemesterPlan([course]);
+    expect(result.sources).toMatchObject({ lastDepartmentTableImport: "2026-12-02T18:00:00.000Z", lastTwentyFiveLiveSync: null });
+    expect(result.plan.warnings.join(" ")).toContain("not a live availability check");
+    expect(result.coverage.every((item) => item.status === "unknown")).toBe(true);
+  });
   it("preserves the ITS export snapshot as file mode", async () => {
     vi.stubEnv("TWENTYFIVE_LIVE_MODE", "file");
     const result = await previewSemesterPlan([course]);

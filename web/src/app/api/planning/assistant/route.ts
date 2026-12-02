@@ -10,7 +10,7 @@ import { searchCourses, roomStatistics } from "@/services/scheduling-records";
 import { reviewScheduleConflicts } from "@/services/conflict-review";
 import { findPlanningInstructors, listPlanningTerms, previewStoredCourses, queryStoredCourses, reviewCourseConflicts } from "@/services/agent-catalog";
 import { lookupTeachingHistory } from "@/services/teaching-history";
-import { searchHistoricalEvidence, searchPublishedHistoricalEvidence } from "@/services/historical-evidence";
+import { searchAgentHistoricalEvidence, searchPublishedHistoricalEvidence } from "@/services/historical-evidence";
 import { previewHistoricalCourse } from "@/services/historical-preview";
 import { queryRoomAvailability } from "@/services/room-availability";
 
@@ -56,7 +56,7 @@ export async function POST(request: Request) {
       previewStoredCourses: staff ? previewStoredCourses : undefined,
       reviewCourseConflicts,
       lookupTeachingHistory: staff ? lookupTeachingHistory : undefined,
-      searchHistoricalEvidence: staff ? searchHistoricalEvidence : searchPublishedHistoricalEvidence,
+      searchHistoricalEvidence: staff ? searchAgentHistoricalEvidence : searchPublishedHistoricalEvidence,
       previewHistoricalCourse: staff ? previewHistoricalCourse : undefined,
       queryRoomAvailability,
     });

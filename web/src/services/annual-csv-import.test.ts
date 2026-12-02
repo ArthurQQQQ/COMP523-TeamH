@@ -30,6 +30,17 @@ describe('annual CSV persistence boundary',()=>{
     for(const bad of [{action:'import',...input,previewDigest:'0'.repeat(64)},{action:'import',...input,previewDigest:prepareAnnualCsv(input).digest,prune:true},{action:'import',...input,previewDigest:prepareAnnualCsv(input).digest,actorEmail:'forged@unc.edu'}]) await expect(importAnnualCsv(bad,'staff@unc.edu')).rejects.toMatchObject({status:400});
     expect(mocks.importer).not.toHaveBeenCalled();
   });
+  it('routes an autodetected department table through its own source namespace and exact row provenance',async()=>{
+    const file={year:2026,filename:'department.csv',csv:'Term,Class Number,Course Code,Section,Title,Date,Start,End,Room,Enrollment\n2026FA,00123,COMP 790,901,Fictional robotics,2026-11-02,09:00,09:50,FB009,20'};
+    const prepared=prepareAnnualCsv(file);
+    await importAnnualCsv({action:'import',...file,previewDigest:prepared.digest},'scheduler@unc.edu');
+    const [client,,context]=mocks.importer.mock.calls[0];
+    expect((await client.listReservations())[0]).toMatchObject({class_number:'00123',title:'Fictional robotics'});
+    expect(context.sourceSystem).toBe('DEPARTMENT_TABLE');
+    expect(context.sourceSnapshot).toMatchObject({kind:'department_table',filename:'department.csv',digest:prepared.digest,rowsByExternalId:{[prepared.data.reservations[0].reservation_id]:[2]}});
+    expect(context.sourceSnapshot.importedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/u);
+    expect(mocks.audit.mock.calls[0][0].data.details).toMatchObject({sourceKind:'department_table',summary:{sourceKind:'department_table'}});
+  });
   it('propagates an atomic provenance failure without exposing database details',async()=>{
     mocks.audit.mockRejectedValue(new Error('secret database location'));
     await expect(importAnnualCsv({action:'import',...input,previewDigest:prepareAnnualCsv(input).digest},'staff@unc.edu')).rejects.toMatchObject({status:409});

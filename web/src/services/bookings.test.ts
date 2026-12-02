@@ -61,7 +61,7 @@ describe("faculty booking ownership", () => {
     expect((await updateBooking("own", { ...input, title: "Revised own seminar" }, ownerOptions)).booking).toMatchObject({ title: "Revised own seminar" });
     expect(m.update).toHaveBeenCalledWith({ where: { id: "own" }, data: expect.objectContaining({ title: "Revised own seminar", changes: { create: expect.objectContaining({ changedBy: actor }) } }) });
   });
-  it.each([{ createdBy: "other@unc.edu" }, { createdBy: null }, { source: "GOOGLE_CALENDAR" }, { source: "TWENTYFIVE_LIVE" }])("rejects foreign or imported edits even for a dry run (%j)", async (change) => {
+  it.each([{ createdBy: "other@unc.edu" }, { createdBy: null }, { source: "GOOGLE_CALENDAR" }, { source: "TWENTYFIVE_LIVE" }, { source: "DEPARTMENT_TABLE" }])("rejects foreign or imported edits even for a dry run (%j)", async (change) => {
     m.find.mockResolvedValue({ ...own, ...change });
     await expect(updateBooking("own", input, { ...ownerOptions, dryRun: true })).rejects.toMatchObject({ status: 403 });
     expect(m.occupants).not.toHaveBeenCalled(); expect(m.update).not.toHaveBeenCalled(); expect(m.calendar).not.toHaveBeenCalled(); expect(m.sheet).not.toHaveBeenCalled();
@@ -93,5 +93,12 @@ describe("faculty booking ownership", () => {
     m.list.mockResolvedValue([{ ...own, source: "GOOGLE_CALENDAR", createdBy: "other@unc.edu" }]);
     expect(await cancelBookings(["own"], { actor: "scheduler@unc.edu", syncSheet: false })).toMatchObject({ cancelled: 1, calendarSync: { ok: false, message: expect.stringContaining("cancelled in this app only") } });
     expect(m.update).toHaveBeenCalled(); expect(m.calendar).not.toHaveBeenCalled();
+  });
+  it("describes department-table cancellation without calling it a Google event or writing its source", async () => {
+    m.list.mockResolvedValue([{ ...own, source: "DEPARTMENT_TABLE", createdBy: null }]);
+    const result = await cancelBookings(["own"], { actor: "scheduler@unc.edu", syncSheet: false });
+    expect(result.calendarSync?.message).toContain("department table booking(s) cancelled in this app only");
+    expect(result.calendarSync?.message).not.toContain("Google Calendar booking");
+    expect(m.calendar).not.toHaveBeenCalled();
   });
 });

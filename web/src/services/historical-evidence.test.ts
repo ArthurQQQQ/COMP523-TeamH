@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const db = vi.hoisted(() => ({ findMany: vi.fn(), findUnique: vi.fn() }));
 vi.mock("@/lib/prisma", () => ({ prisma: { historicalCourseEvidence: db } }));
 import bundle from "../../fixtures/history/unc-cs-2026-11-26.json";
-import { findHistoricalRoomEvidence, getHistoricalEvidence, searchHistoricalEvidence, searchPublishedHistoricalEvidence } from "./historical-evidence";
+import { findHistoricalRoomEvidence, getHistoricalEvidence, searchAgentHistoricalEvidence, searchHistoricalEvidence, searchPublishedHistoricalEvidence } from "./historical-evidence";
 const row = (change = {}) => ({ id: "source-a", term: "2026SP", courseCode: "COMP 541", courseCodeRaw: "COMP 541", courseAliases: ["COMP 541"], section: "001", classNumber: "00123", title: "Digital Logic", instructorName: "SINGH, MONTEK", instructorNameNormalized: "montek singh", roomRaw: "FB-F007 (50 seats)", roomName: "FB007", scheduleRaw: "T/Th", notes: null, evidenceKind: "published_course_schedule", reviewStatus: "PENDING", sourceName: "spring2026", sourceUrl: "https://example.invalid/history.csv", sourceHash: "a".repeat(64), sourceRow: 2, retrievedAt: new Date("2026-11-26T12:00:00Z"), rawEvidence: {}, reviewedAt: null, reviewedBy: null, reviewNote: null, ...change });
 beforeEach(() => { vi.resetAllMocks(); db.findMany.mockResolvedValue([row()]); db.findUnique.mockResolvedValue(row()); });
 
@@ -91,5 +91,16 @@ describe("Faculty published-history projection", () => {
     expect(result.records[0].reviewStatus).toBe("PENDING");
     expect(JSON.stringify(result)).not.toMatch(/private-draft|private-reviewer|Private review note|reviewedBy|reviewNote/);
     expect((await searchPublishedHistoricalEvidence({ limit: 1, offset: 1 })).records.map((record) => record.id)).toEqual(["public-second"]);
+  });
+});
+
+describe("staff Agent historical evidence projection", () => {
+  it("excludes rejected sources before counts and paging while retaining explicit draft labels for reference", async () => {
+    db.findMany.mockResolvedValue([row({ id: "rejected", reviewStatus: "REJECTED" }), row({ id: "draft", evidenceKind: "historical_planning_draft", reviewStatus: "CONFIRMED" }), row({ id: "published" })]);
+    const result = await searchAgentHistoricalEvidence({ limit: 1 });
+    expect(result).toMatchObject({ total: 2, matchedTotal: 2, hasMore: true, counts: { pending: 1, confirmed: 1, rejected: 0, planningDrafts: 1 } });
+    expect(result.records[0]).toMatchObject({ id: "draft", evidenceKind: "historical_planning_draft", reviewStatus: "CONFIRMED" });
+    expect((await searchAgentHistoricalEvidence({ reviewStatus: "REJECTED" })).records).toEqual([]);
+    expect((await searchHistoricalEvidence({ reviewStatus: "REJECTED" })).records.map((record) => record.id)).toEqual(["rejected"]);
   });
 });

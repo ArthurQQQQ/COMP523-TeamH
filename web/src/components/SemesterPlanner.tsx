@@ -301,6 +301,7 @@ export default function SemesterPlanner({ canEdit }: { canEdit: boolean }) {
                   <div className="mt-2 space-y-1">
                     <p>Last recorded Google Calendar sync: {showTimestamp(result.sources.lastGoogleSync)}.</p>
                     <p>Last recorded 25Live sync: {showTimestamp(result.sources.lastTwentyFiveLiveSync)}.</p>
+                    {result.sources.lastDepartmentTableImport ? <p>Last department table import: {showTimestamp(result.sources.lastDepartmentTableImport)} · snapshot only.</p> : null}
                     <p className="max-w-2xl">These checks use loaded data and do not refresh Google Calendar or 25Live. Configured modes and sync times do not establish current live access or complete semester coverage.</p>
                   </div>
                 </details>

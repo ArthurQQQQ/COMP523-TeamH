@@ -7,6 +7,15 @@ import type { ConflictReview } from "@/lib/conflict-evidence";
 import type { SemesterPreview } from "@/services/semester-planning";
 import type { TeachingHistoryResult } from "@/services/teaching-history";
 import { formatTimeRange } from "@/lib/scheduling";
+import { storedSourceLabel, type DepartmentTableProvenance } from "@/lib/source-provenance";
+
+function SourceImportDetails({ value }: { value: DepartmentTableProvenance | null | undefined }) {
+  if (!value) return null;
+  return <p className="mt-2 break-words text-xs text-[var(--secondary)]">Imported file: {value.filename}<br/>
+    Source rows: {value.sourceRowNumbers.slice(0, 20).join(", ")}{value.sourceRowNumbers.length > 20 ? ` · ${value.sourceRowNumbers.length} rows total` : ""}<br/>
+    Uploaded {new Date(value.importedAt).toLocaleString()}<br/><span className="break-all">SHA-256: {value.digest}</span><br/>
+    This snapshot does not establish current availability or complete term coverage.</p>;
+}
 
 export function CourseResults({ result }: { result: CourseSearchResult }) {
   return <section aria-label="Course search results" className="evidence-courses evidence-section">
@@ -20,7 +29,7 @@ export function CourseResults({ result }: { result: CourseSearchResult }) {
         <strong className="course-room">{meeting.room ?? "Unassigned"}</strong>
         <div><p className="course-time">{meeting.days.join("/")} {formatTimeRange(meeting.startMinute, meeting.endMinute)}</p><p className="course-meta">{meeting.from} to {meeting.to}</p></div>
       </div>)}</div>
-      <details className="evidence-details"><summary>Identity and source aliases</summary><div className="evidence-details-body"><p className="break-all">Record ID {course.id}</p><ul>{course.meetings.map((meeting, index) => <li key={`meeting-${index}`}>{meeting.room ?? "Unassigned room"} · {meeting.days.join("/")} {formatTimeRange(meeting.startMinute, meeting.endMinute)} · {meeting.from} to {meeting.to} · {meeting.source} · {meeting.exactDates ? `${meeting.exactDates} recorded dates` : "weekly pattern"}</li>)}</ul><ul>{course.aliases.map((alias, index) => <li key={index}>{alias.source} · {alias.term} · {alias.code}.{alias.section} · {alias.classNumber ?? "Class Number unrecorded"}</li>)}</ul></div></details>
+      <details className="evidence-details"><summary>Identity and source aliases</summary><div className="evidence-details-body"><p className="break-all">Record ID {course.id}</p><ul>{course.meetings.map((meeting, index) => <li key={`meeting-${index}`}>{meeting.room ?? "Unassigned room"} · {meeting.days.join("/")} {formatTimeRange(meeting.startMinute, meeting.endMinute)} · {meeting.from} to {meeting.to} · {storedSourceLabel(meeting.source)} · {meeting.exactDates ? `${meeting.exactDates} recorded dates` : "weekly pattern"}<SourceImportDetails value={meeting.sourceImport}/></li>)}</ul><ul>{course.aliases.map((alias, index) => <li key={index}>{storedSourceLabel(alias.source)} · {alias.term} · {alias.code}.{alias.section} · {alias.classNumber ?? "Class Number unrecorded"}</li>)}</ul></div></details>
     </article>)}
     {result.truncated && <p className="evidence-note">More results exist. Refine the search or choose a term.</p>}
   </section>;
@@ -37,10 +46,11 @@ export function ConflictResults({ result }: { result: ConflictReview }) {
     {result.items.length === 0 && <p className="evidence-note">No flagged pairs in the loaded schedule.</p>}
     {result.omittedItems > 0 && <p className="evidence-note">{result.omittedItems} more pairs need review. Showing the first 500.</p>}
     {result.items.map((item) => <details key={item.id} className="conflict-row">
-      <summary><span className="conflict-kind">{item.classification.replaceAll("_", " ")}</span><span className="conflict-pair">{item.sides.map((side) => side.label).join(" / ")}</span><span className="conflict-sources">{item.sides.map((side) => side.source).join(" / ")}</span></summary>
+      <summary><span className="conflict-kind">{item.classification.replaceAll("_", " ")}</span><span className="conflict-pair">{item.sides.map((side) => side.label).join(" / ")}</span><span className="conflict-sources">{item.sides.map((side) => storedSourceLabel(side.source)).join(" / ")}</span></summary>
       <div className="evidence-details-body"><p>{item.explanation}</p>
       {item.sides.map((side) => <div key={`${side.source}-${side.id}`} className="conflict-side">
-        <p>{side.label} · {side.source}<br/>{side.roomName ?? "Room unrecorded"} · {formatTimeRange(side.startMinute, side.endMinute)}<br/>{side.term ?? "Term unrecorded"} · Class Number {side.classNumber ?? "unrecorded"}<br/>Source ID {side.externalId ?? side.id}</p>
+        <p>{side.label} · {storedSourceLabel(side.source)}<br/>{side.roomName ?? "Room unrecorded"} · {formatTimeRange(side.startMinute, side.endMinute)}<br/>{side.term ?? "Term unrecorded"} · Class Number {side.classNumber ?? "unrecorded"}<br/>Source ID {side.externalId ?? side.id}</p>
+        <SourceImportDetails value={side.sourceImport}/>
         {side.recordedDates && <p>Source dates ({side.recordedDateCount ?? side.recordedDates.length}) · {side.recordedDates.join(", ") || "No effective meeting dates"}{(side.recordedDateCount ?? 0) > side.recordedDates.length ? ` · Showing the first ${side.recordedDates.length} dates` : ""}</p>}
       </div>)}
       <p className="conflict-dates">Overlapping dates ({item.overlappingDateCount}) · {item.overlappingDates.join(", ") || "Compare the source records"}</p>

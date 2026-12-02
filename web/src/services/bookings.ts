@@ -113,7 +113,9 @@ export async function updateBooking(id: string, input: BookingInput, options: Op
     const current = await database.roomReservation.findUnique({ where: { id }, include: { room: true } });
     if (!current) throw new ServiceError("Booking not found.", 404);
     assertBookingOwnership(current, options);
-    if (current.source !== "LOCAL") throw new ServiceError("This booking comes from Google Calendar. Change it there, or cancel it here.");
+    if (current.source !== "LOCAL") throw new ServiceError(current.source === "DEPARTMENT_TABLE"
+      ? "This booking comes from the department table snapshot. Update its source table and re-import it, or cancel it in this app only."
+      : "This booking comes from Google Calendar. Change it there, or cancel it here.");
     if (current.status === "CANCELLED") throw new ServiceError("This booking is cancelled.");
     return current;
   };
@@ -173,13 +175,15 @@ export async function cancelBookings(ids: string[], options: Options): Promise<{
   );
 
   const local = rows.filter((r) => r.source === "LOCAL");
-  const fromGoogle = rows.length - local.length;
+  const fromTable = rows.filter((r) => r.source === "DEPARTMENT_TABLE").length;
+  const fromGoogle = rows.length - local.length - fromTable;
   const messages: string[] = [];
   for (const r of local) {
     const sync = await writeToCalendar(r.id);
     if (!sync.ok) messages.push(sync.message);
   }
   if (fromGoogle) messages.push(`${fromGoogle} Google Calendar booking(s) cancelled in this app only; the event in Google Calendar belongs to someone else and was not changed.`);
+  if (fromTable) messages.push(`${fromTable} department table booking(s) cancelled in this app only; the source table was not changed. Update the approved source before the next import.`);
   const result = { cancelled: rows.length, calendarSync: { ok: messages.length === 0, message: messages.join(" ") || "Done." } };
   return options.syncSheet !== false ? { ...result, sheetSync: await syncSheet() } : result;
 }

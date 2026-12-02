@@ -5,6 +5,15 @@ generator client {
   provider = "prisma-client-js"
 }
 
+// Short-lived SAML request, replay and browser-binding records. No assertions or credentials.
+model SamlTransientState {
+  key       String   @id @db.VarChar(200)
+  value     String
+  expiresAt DateTime
+
+  @@index([expiresAt])
+}
+
 datasource db {
   provider = "postgresql"
   url      = env("DATABASE_URL")
@@ -25,11 +34,13 @@ enum DataSource {
   LOCAL
   TWENTYFIVE_LIVE
   GOOGLE_CALENDAR
+  DEPARTMENT_TABLE
 }
 
 enum ExternalSystem {
   TWENTYFIVE_LIVE
   GOOGLE_CALENDAR
+  DEPARTMENT_TABLE
 }
 
 enum ReservationStatus {
@@ -239,6 +250,8 @@ model Meeting {
   meetingDates  String[]    @default([])
   excludedDates String[]    @default([])
   source        DataSource  @default(LOCAL)
+  /// Approved department CSV snapshot metadata; raw file contents are not stored here.
+  sourceImport  Json?
   externalId    String?     @unique // reservation ID in 25Live, if imported
   googleEventId String? // recurring event ID on the department Google Calendar
   lastSyncedAt  DateTime?
@@ -266,6 +279,8 @@ model RoomReservation {
   startDate     DateTime          @db.Date
   endDate       DateTime          @db.Date
   source        DataSource        @default(GOOGLE_CALENDAR)
+  /// Approved department CSV snapshot metadata; raw file contents are not stored here.
+  sourceImport  Json?
   externalId    String // Google Calendar event ID (one event can book several rooms), or local-<id> for bookings made here
   status        ReservationStatus @default(ACTIVE)
   createdBy     String? // who booked it in this app

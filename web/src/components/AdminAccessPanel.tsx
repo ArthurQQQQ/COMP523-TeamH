@@ -41,7 +41,7 @@ function SignInIdentityFields({ grant }: { grant: Grant | undefined }) {
   return <details className="evidence-details sm:col-span-2">
     <summary>Sign-in identity</summary>
     <div className="mt-3 grid gap-3 sm:grid-cols-2">
-      <label className="sm:col-span-2">Provider<select aria-label="Account sign-in provider" value={provider} onChange={(event) => setProvider(event.target.value)} disabled={bound} className="ui-field"><option value="">Google — bind after verified sign-in</option><option value="google" disabled={!bound}>Google — linked identity</option><option value="microsoft-entra-id">Microsoft Entra — approved directory identity</option></select></label>
+      <label className="sm:col-span-2">Provider<select aria-label="Account sign-in provider" value={provider} onChange={(event) => setProvider(event.target.value)} disabled={bound} className="ui-field"><option value="">UNC ONYEN / Google — bind after verified sign-in</option><option value="google" disabled={!bound}>Google — linked identity</option><option value="unc-saml" disabled={!bound}>UNC ONYEN — linked SAML identity</option><option value="microsoft-entra-id">Microsoft Entra — approved directory identity</option></select></label>
       <input type="hidden" name="provider" value={provider}/>
       {provider === "microsoft-entra-id" ? <>
         <label>Directory object ID<input name="providerSubject" required readOnly={bound} defaultValue={grant?.providerSubject ?? ""} pattern="[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}" autoComplete="off" className="ui-field"/></label>

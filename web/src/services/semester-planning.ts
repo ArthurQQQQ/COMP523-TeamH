@@ -20,6 +20,7 @@ export interface SemesterPreview {
     twentyFiveLiveMode: IntegrationMode | "file";
     lastGoogleSync: string | null;
     lastTwentyFiveLiveSync: string | null;
+    lastDepartmentTableImport?: string;
   };
   teachingEvidence?: { requestId: string; instructorId: string; instructorName: string; courseCode: string; courseTopic: string; priorRoomNames: string[]; experience: TeachingExperience }[];
   historicalEvidence?: { requestId: string; records: HistoricalEvidenceRecord[]; confirmedRoomNames: string[]; pendingRoomNames: string[] }[];
@@ -255,16 +256,21 @@ export async function previewSemesterPlan(requests: SemesterRequest[], policy: A
     publishedTeachingRooms,
   });
   const last = (system: string) => syncs.find((sync) => sync.system === system)?.finishedAt?.toISOString() ?? null;
+  const lastDepartmentTableImport = last("DEPARTMENT_TABLE");
   const sources = {
     googleCalendarMode: integrationMode("GOOGLE_CALENDAR_MODE"),
     twentyFiveLiveMode: twentyFiveLiveMode(),
     lastGoogleSync: last("GOOGLE_CALENDAR"),
     lastTwentyFiveLiveSync: last("TWENTYFIVE_LIVE"),
+    ...(lastDepartmentTableImport ? { lastDepartmentTableImport } : {}),
   };
 
   plan.warnings.push("These proposals use the loaded schedule. They do not confirm current availability or reserve any room.");
   plan.warnings.push(...identityWarnings);
   plan.warnings.push("A recorded sync time does not establish coverage of every date in this semester. Check the full target window before booking.");
+  if (sources.lastDepartmentTableImport) {
+    plan.warnings.push(`Department table data was last imported at ${sources.lastDepartmentTableImport}. This is an upload timestamp, not a live availability check or proof of complete source coverage.`);
+  }
   if (sources.googleCalendarMode !== "live") {
     plan.warnings.push(`Google Calendar is configured in ${sources.googleCalendarMode} mode; these proposals are not verified against live room calendars.`);
   } else if (!sources.lastGoogleSync) {

@@ -23,6 +23,11 @@ function result() {
 }
 
 describe("isSemesterPreview", () => {
+  it("accepts a separate department upload timestamp and rejects a malformed one", () => {
+    const value = preview();
+    expect(isSemesterPreview({ ...value, sources: { ...value.sources, lastDepartmentTableImport: "2026-12-02T18:00:00.000Z" } })).toBe(true);
+    expect(isSemesterPreview({ ...value, sources: { ...value.sources, lastDepartmentTableImport: "not-a-date" } })).toBe(false);
+  });
   it("accepts an ITS file snapshot without treating it as a Google mode", () => {
     expect(isSemesterPreview(preview())).toBe(true);
     const invalid = preview();

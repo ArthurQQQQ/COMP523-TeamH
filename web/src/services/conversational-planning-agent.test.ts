@@ -9,6 +9,7 @@ import type { PlanningAssistantDependencies } from "./planning-agent";
 import type { SemesterPreview } from "./semester-planning";
 import { runPlanningAssistant } from "./planning-agent";
 import { ServiceError } from "./errors";
+import { CONVERSATIONAL_AGENT_TOOLS } from "./conversational-planning-agent";
 
 import { queryRoomAvailability as readRoomAvailability } from "./room-availability";
 
@@ -41,6 +42,158 @@ function model(...responses: OpenRouterMessage[]) {
 }
 
 describe("Chinese conversational scheduling Agent", () => {
+  it("advertises only public query/term filters to Faculty and executes that course search", async () => {
+    const d = dependencies();
+    const m = model(response(tool("search_courses", { query: "COMP790", term: "2027SP" })), stop());
+    const result = await runPlanningAssistant({ action: "chat", message: "查2027春季COMP790课程" }, { ...d, capability: "faculty-read", model: m });
+    const tools = m.complete.mock.calls[0][1];
+    const definition = tools.find((item) => item.function.name === "search_courses")!.function.parameters;
+    expect(definition).toMatchObject({ required: ["query", "term"], additionalProperties: false });
+    expect(definition).toHaveProperty("properties.query"); expect(definition).toHaveProperty("properties.term");
+    expect(definition).not.toHaveProperty("properties.instructorId");
+    expect(m.complete.mock.calls.every(([, roundTools]) => !Object.prototype.hasOwnProperty.call(roundTools.find((item) => item.function.name === "search_courses")!.function.parameters.properties, "instructorId"))).toBe(true);
+    expect(tools.map((item) => item.function.name)).not.toContain("search_instructors");
+    expect(d.queryStoredCourses).toHaveBeenCalledExactlyOnceWith({ query: "COMP790", term: "2027SP", instructorId: undefined });
+    expect(result.courses?.courses[0].id).toBe("course-1"); expect(d.findPlanningInstructors).not.toHaveBeenCalled();
+  });
+  it("advertises the Staff instructor filter only after a current-request instructor lookup returns IDs", async () => {
+    const faculty = model(stop());
+    await runPlanningAssistant({ action: "chat", message: "查课程" }, { ...dependencies(), capability: "faculty-read", model: faculty });
+    const d = dependencies(), staff = model(response(tool("search_instructors", { query: "Recorded instructor" }, "lookup")), response(tool("search_courses", { query: null, term: "2027SP", instructorId: "teacher-1" }, "searched")), stop());
+    await runPlanningAssistant({ action: "chat", message: "查Recorded instructor的课程" }, { ...d, capability: "staff", model: staff });
+    const initial = staff.complete.mock.calls[0][1].find((item) => item.function.name === "search_courses")!.function.parameters;
+    expect(initial).not.toHaveProperty("properties.instructorId"); expect(initial.required).toEqual(["query", "term"]);
+    const definition = staff.complete.mock.calls[1][1].find((item) => item.function.name === "search_courses")!.function.parameters;
+    expect(definition).toHaveProperty("properties.instructorId");
+    expect(definition.required).toEqual(["query", "term", "instructorId"]);
+    expect(d.queryStoredCourses).toHaveBeenCalledExactlyOnceWith({ query: null, term: "2027SP", instructorId: "teacher-1" });
+    expect(CONVERSATIONAL_AGENT_TOOLS.find((item) => item.function.name === "search_courses")!.function.parameters.required).toEqual(["query", "term", "instructorId"]);
+    const nextRequest = model(stop());
+    await runPlanningAssistant({ action: "chat", message: "查课程" }, { ...dependencies(), capability: "staff", model: nextRequest });
+    expect(nextRequest.complete.mock.calls[0][1].find((item) => item.function.name === "search_courses")!.function.parameters).not.toHaveProperty("properties.instructorId");
+  });
+  it("does not advertise an instructor filter after an empty lookup or a public course result", async () => {
+    for (const lookup of [true, false]) {
+      const d = dependencies(); d.findPlanningInstructors.mockResolvedValue({ instructors: [] });
+      const first = lookup ? tool("search_instructors", { query: "Missing teacher" }, "lookup") : tool("search_courses", { query: "COMP790", term: "2027SP" }, "public-search");
+      const m = model(response(first), stop());
+      await runPlanningAssistant({ action: "chat", message: "查课程" }, { ...d, capability: "staff", model: m });
+      for (const [, roundTools] of m.complete.mock.calls) expect(roundTools.find((item) => item.function.name === "search_courses")!.function.parameters).not.toHaveProperty("properties.instructorId");
+    }
+  });
+  it("still rejects a model-injected private instructor ID before a Faculty course read", async () => {
+    const d = dependencies();
+    const m = model(response(tool("search_courses", { query: "COMP790", term: "2027SP", instructorId: "teacher-1" })));
+    await expect(runPlanningAssistant({ action: "chat", message: "查2027春季COMP790课程" }, { ...d, capability: "faculty-read", model: m })).rejects.toMatchObject({ status: 502 });
+    expect(d.queryStoredCourses).not.toHaveBeenCalled(); expect(d.findPlanningInstructors).not.toHaveBeenCalled();
+    expect(m.complete).toHaveBeenCalledOnce();
+  });
+  it("lets Staff correct one unresolved instructor argument without ever querying the invented ID", async () => {
+    const d = dependencies();
+    const m = model(response(tool("search_courses", { query: "COMP790", term: "2027SP", instructorId: "invented-private-id" }, "bad")), response(tool("search_courses", { query: "COMP790", term: "2027SP", instructorId: null }, "corrected")), stop());
+    const result = await runPlanningAssistant({ action: "chat", message: "查2027春季COMP790课程" }, { ...d, model: m });
+    expect(d.queryStoredCourses).toHaveBeenCalledExactlyOnceWith({ query: "COMP790", term: "2027SP", instructorId: null });
+    expect(result.activity).toEqual([{ tool: "search_courses", status: "failed" }, { tool: "search_courses", status: "complete" }]);
+    expect(result.courses?.courses[0].id).toBe("course-1");
+    const feedback = m.complete.mock.calls[1][0].find((message) => message.role === "tool")!;
+    expect(feedback.tool_call_id).toBe("bad");
+    expect(JSON.parse(feedback.content!)).toMatchObject({ error: { code: "unresolved_instructor_reference" } });
+    expect(feedback.content).not.toContain("invented-private-id");
+    expect(m.complete).toHaveBeenCalledTimes(3);
+  });
+  it("can resolve a real Staff instructor before making the corrected course search", async () => {
+    const d = dependencies();
+    const m = model(response(tool("search_courses", { query: null, term: "2027SP", instructorId: "invented" }, "bad")), response(tool("search_instructors", { query: "Recorded instructor" }, "lookup")), response(tool("search_courses", { query: null, term: "2027SP", instructorId: "teacher-1" }, "corrected")), stop());
+    await runPlanningAssistant({ action: "chat", message: "查Recorded instructor的2027春季课程" }, { ...d, model: m });
+    expect(d.queryStoredCourses).toHaveBeenCalledExactlyOnceWith({ query: null, term: "2027SP", instructorId: "teacher-1" });
+  });
+  it("does not repeat a bad instructor argument or reset the one-repair budget after a valid search", async () => {
+    for (const corrected of [false, true]) {
+      const d = dependencies();
+      const calls = [response(tool("search_courses", { query: "COMP790", term: "2027SP", instructorId: "invented" }, "bad"))];
+      if (corrected) calls.push(response(tool("search_courses", { query: "COMP790", term: "2027SP", instructorId: null }, "corrected")));
+      calls.push(response(tool("search_courses", { query: "COMP790", term: "2027SP", instructorId: "invented-again" }, "bad-again")));
+      const m = model(...calls);
+      await expect(runPlanningAssistant({ action: "chat", message: "查课程" }, { ...d, model: m })).rejects.toMatchObject({ status: 502, message: "请先查询并确认教师记录。" });
+      expect(d.queryStoredCourses).toHaveBeenCalledTimes(corrected ? 1 : 0);
+      expect(m.complete).toHaveBeenCalledTimes(corrected ? 3 : 2);
+    }
+  });
+  it("never returns earlier course evidence as success when the unresolved model stops", async () => {
+    const d = dependencies();
+    const m = model(response(tool("search_courses", { query: "COMP790", term: "2027SP", instructorId: null }, "prior")), response(tool("search_courses", { query: "COMP790", term: "2027SP", instructorId: "invented" }, "bad")), stop("Done."));
+    await expect(runPlanningAssistant({ action: "chat", message: "查课程" }, { ...d, model: m })).rejects.toMatchObject({ status: 502, message: "请先查询并确认教师记录。" });
+    expect(d.queryStoredCourses).toHaveBeenCalledOnce();
+  });
+  it("discards a prior course A proposal when correction succeeds with course B", async () => {
+    const d = dependencies();
+    d.queryStoredCourses.mockResolvedValueOnce(search([course("course-1")])).mockResolvedValueOnce(search([course("course-2")]));
+    const m = model(response(tool("search_courses", { query: "00123", term: "2027SP", instructorId: null }, "search-a")), response(tool("preview_stored_courses", { courseIds: ["course-1"], policy: "balanced" }, "plan-a")),
+      response(tool("search_courses", { query: "00124", term: "2027SP", instructorId: "invented" }, "bad-b")), response(tool("search_courses", { query: "00124", term: "2027SP", instructorId: null }, "search-b")), stop());
+    const result = await runPlanningAssistant({ action: "chat", message: "查询课程并生成教室草案" }, { ...d, model: m });
+    expect(d.previewStoredCourses).toHaveBeenCalledExactlyOnceWith(["course-1"], "balanced");
+    expect(d.queryStoredCourses).toHaveBeenCalledTimes(2);
+    expect(d.queryStoredCourses).toHaveBeenLastCalledWith({ query: "00124", term: "2027SP", instructorId: null });
+    expect(result.courses?.courses.map((course) => course.id)).toEqual(["course-2"]);
+    expect(result.preview).toBeNull(); expect(result.explanation).not.toContain("00123");
+  });
+  it("preserves the original failure on malformed correction, provider failure and round exhaustion", async () => {
+    for (const ending of ["malformed", "provider", "exhausted"] as const) {
+      const d = dependencies();
+      const m = model(response(tool("search_courses", { query: "COMP790", term: "2027SP", instructorId: "invented" }, "bad")),
+        ...(ending === "exhausted" ? Array.from({ length: 5 }, (_, index) => response(tool("list_terms", {}, `terms-${index}`))) : [response(tool("search_courses", { query: 42 }, "malformed"))]));
+      if (ending === "provider") m.complete.mockResolvedValueOnce(response(tool("search_courses", { query: "COMP790", term: "2027SP", instructorId: "invented" }, "bad"))).mockRejectedValueOnce(new Error("private provider failure"));
+      await expect(runPlanningAssistant({ action: "chat", message: "查课程" }, { ...d, model: m })).rejects.toMatchObject({ status: 502, message: "请先查询并确认教师记录。" });
+      expect(d.queryStoredCourses).not.toHaveBeenCalled();
+      expect(m.complete).toHaveBeenCalledTimes(ending === "exhausted" ? 6 : 2);
+    }
+  });
+  it("does not repair an unresolved instructor within a multi-tool batch", async () => {
+    const d = dependencies();
+    const m = model(response(tool("search_courses", { query: "COMP790", term: "2027SP", instructorId: "invented" }, "bad"), tool("list_terms", {}, "terms")));
+    await expect(runPlanningAssistant({ action: "chat", message: "查课程" }, { ...d, model: m })).rejects.toMatchObject({ status: 502 });
+    expect(m.complete).toHaveBeenCalledOnce(); expect(d.listPlanningTerms).not.toHaveBeenCalled(); expect(d.queryStoredCourses).not.toHaveBeenCalled();
+  });
+  it.each([
+    ["preview_stored_courses", { courseIds: ["course-1"], policy: "balanced" }],
+    ["preview_semester_plan", {}],
+    ["preview_historical_course", { recordId: "history-1", targetTerm: "2027SP", courseCode: "COMP 541", enrollment: 24, days: ["MON"], startMinute: 540, endMinute: 590, startDate: "2027-01-11", endDate: "2027-04-30", usePendingHistory: false }],
+  ])("blocks %s while an instructor reference is unresolved", async (name, args) => {
+    const d = dependencies(), previewHistoricalCourse = vi.fn();
+    const m = model(response(tool("search_courses", { query: "COMP790", term: "2027SP", instructorId: null }, "prior")), response(tool("search_courses", { query: "COMP790", term: "2027SP", instructorId: "invented" }, "bad")), response(tool(name as string, args, "preview")));
+    const csv = "id,title,enrollment,days,start,end,startDate,endDate\nfixture,Fictional,20,M,09:00,09:50,2027-01-11,2027-04-30";
+    await expect(runPlanningAssistant({ action: "chat", message: "查课程并预览", csv }, { ...d, previewHistoricalCourse, model: m })).rejects.toMatchObject({ status: 502, message: "请先查询并确认教师记录。" });
+    expect(d.previewStoredCourses).not.toHaveBeenCalled(); expect(d.preview).not.toHaveBeenCalled(); expect(previewHistoricalCourse).not.toHaveBeenCalled();
+  });
+  it("propagates revoked authorization and unrelated service errors without model repair", async () => {
+    const d = dependencies(); d.authorize.mockResolvedValueOnce("admin@example.invalid").mockResolvedValueOnce("admin@example.invalid").mockResolvedValueOnce(null as never);
+    const m = model(response(tool("search_courses", { query: "COMP790", term: "2027SP", instructorId: "invented" }, "bad")), response(tool("search_courses", { query: "COMP790", term: "2027SP", instructorId: null }, "corrected")), stop());
+    await expect(runPlanningAssistant({ action: "chat", message: "查课程" }, { ...d, model: m })).rejects.toMatchObject({ status: 403 });
+    expect(d.queryStoredCourses).not.toHaveBeenCalled(); expect(m.complete).toHaveBeenCalledTimes(2);
+    const failed = dependencies(); failed.queryStoredCourses.mockRejectedValue(new ServiceError("请先查询并确认教师记录。", 502));
+    const unrelated = model(response(tool("search_courses", { query: "COMP790", term: "2027SP", instructorId: null }, "valid")), stop());
+    await expect(runPlanningAssistant({ action: "chat", message: "查课程" }, { ...failed, model: unrelated })).rejects.toMatchObject({ status: 502 });
+    expect(unrelated.complete).toHaveBeenCalledOnce();
+  });
+  it("does not retry a Faculty request for a private instructor tool", async () => {
+    const d = dependencies(), m = model(response(tool("search_instructors", { query: "Recorded instructor" }, "private")), stop());
+    await expect(runPlanningAssistant({ action: "chat", message: "查老师资料" }, { ...d, capability: "faculty-read", model: m })).rejects.toMatchObject({ status: 403 });
+    expect(m.complete).toHaveBeenCalledOnce(); expect(d.findPlanningInstructors).not.toHaveBeenCalled(); expect(d.queryStoredCourses).not.toHaveBeenCalled();
+  });
+  it("grounds a Chinese department-table query in source metadata without claiming live 25Live", async () => {
+    const d = dependencies();
+    const recorded = course();
+    const sourceImport = { kind: "department_table" as const, filename: "fictional-department.csv", digest: "a".repeat(64), sourceRowNumbers: [2, 3], importedAt: "2026-12-02T18:00:00.000Z" };
+    d.queryStoredCourses.mockResolvedValue(search([{ ...recorded, meetings: [{ ...recorded.meetings[0], source: "DEPARTMENT_TABLE", sourceImport }] }]));
+    const m = model(response(tool("search_courses", { query: "00123", term: "2027SP", instructorId: null })), stop("Already verified live."));
+    const result = await runPlanningAssistant({ action: "chat", message: "查2027春季00123这门课的院系表格来源" }, { ...d, model: m });
+    expect(result.courses?.courses[0].meetings[0]).toMatchObject({ source: "DEPARTMENT_TABLE", sourceImport });
+    expect(result.explanation).toContain("并非实时 25Live 查询");
+    expect(result.explanation).not.toContain("Already verified live");
+    const evidence = JSON.parse(m.complete.mock.calls[1][0].find((message) => message.role === "tool")!.content!);
+    expect(evidence.courses[0].meetings[0]).toMatchObject({ source: "DEPARTMENT_TABLE", sourceImport: { filename: sourceImport.filename, sourceRows: [2, 3], sourceRowCount: 2 } });
+  });
+
   it("returns English evidence-based room plans without accepting fabricated final prose", async () => {
     const d = dependencies();
     const m = model(response(tool("search_courses", { query: "COMP790", term: "2027SP", instructorId: null })), response(tool("preview_stored_courses", { courseIds: null, policy: "balanced" })), stop("FAKE999 has been booked."));

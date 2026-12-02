@@ -13,6 +13,14 @@ function shiftedEvent() {
 }
 
 describe("assistant conflict evidence validation", () => {
+  it("accepts bounded department snapshot provenance and rejects malformed rows", () => {
+    const conflicts = shiftedEvent();
+    const sourceImport = { kind: "department_table", filename: "fictional-department.csv", digest: "a".repeat(64), sourceRowNumbers: [2], importedAt: "2026-12-02T18:00:00.000Z" };
+    Object.assign(conflicts.items[0].sides[0], { source: "DEPARTMENT_TABLE", sourceImport });
+    expect(validAssistantEvidence({ conflicts })).toBe(true);
+    Object.assign(conflicts.items[0].sides[0], { sourceImport: { ...sourceImport, sourceRowNumbers: [-1] } });
+    expect(validAssistantEvidence({ conflicts })).toBe(false);
+  });
   it("accepts a linked source date change with zero overlapping dates and both source date lists", () => {
     const conflicts = shiftedEvent();
     expect(conflicts.items[0].overlappingDateCount).toBe(0);

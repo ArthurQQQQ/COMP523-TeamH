@@ -1,5 +1,5 @@
 /** Identity facts come only from an Auth.js-validated provider response, never a request body. */
-export type WorkspaceIdentity = { provider: "google" | "microsoft-entra-id"; subject: string; tenantId: string | null; email: string };
+export type WorkspaceIdentity = { provider: "google" | "microsoft-entra-id" | "unc-saml"; subject: string; tenantId: string | null; email: string };
 export const DIRECTORY_GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function normalizedEmail(value: unknown): string | null {
@@ -54,6 +54,10 @@ export function parseWorkspaceIdentity(value: unknown): WorkspaceIdentity | null
   if (identity.provider === "google" && identity.tenantId === null) return { provider: identity.provider, subject: identity.subject, tenantId: null, email };
   if (identity.provider === "microsoft-entra-id" && typeof identity.tenantId === "string" && DIRECTORY_GUID.test(identity.tenantId) && DIRECTORY_GUID.test(identity.subject)) {
     return { provider: identity.provider, subject: identity.subject.toLowerCase(), tenantId: identity.tenantId.toLowerCase(), email };
+  }
+  if (identity.provider === "unc-saml" && typeof identity.tenantId === "string" && identity.tenantId.length <= 200 &&
+      (/^https:\/\/[^\s<>]+$/.test(identity.tenantId) || /^urn:[^\s<>]+$/.test(identity.tenantId))) {
+    return { provider: identity.provider, subject: identity.subject, tenantId: identity.tenantId, email };
   }
   return null;
 }

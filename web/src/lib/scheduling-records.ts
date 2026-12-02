@@ -1,3 +1,5 @@
+import type { DepartmentTableProvenance } from "./source-provenance";
+
 export interface InstructorRecord {
   id: string;
   name: string;
@@ -39,6 +41,6 @@ export interface CourseSearchResult {
     id: string; term: string; classNumber: string | null; code: string; section: string; title: string;
     instructor: string | null; instructorId: string | null; enrollment: number;
     aliases: { term: string; classNumber: string | null; code: string; section: string; source: string }[];
-    meetings: { room: string | null; days: string[]; startMinute: number; endMinute: number; from: string; to: string; source: string; exactDates: number }[];
+    meetings: { room: string | null; days: string[]; startMinute: number; endMinute: number; from: string; to: string; source: string; exactDates: number; sourceImport?: DepartmentTableProvenance | null }[];
   }[];
 }

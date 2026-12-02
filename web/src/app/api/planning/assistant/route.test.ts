@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-const d = vi.hoisted(() => ({ access: vi.fn(), preview: vi.fn(), rooms: vi.fn(), terms: vi.fn(), storedCourses: vi.fn(), instructors: vi.fn(), storedPreview: vi.fn(), conflicts: vi.fn() }));
+const d = vi.hoisted(() => ({ access: vi.fn(), preview: vi.fn(), rooms: vi.fn(), terms: vi.fn(), storedCourses: vi.fn(), instructors: vi.fn(), storedPreview: vi.fn(), conflicts: vi.fn(), staffHistory: vi.fn(), publicHistory: vi.fn() }));
 vi.mock("@/auth", () => ({ requireWorkspaceAccess: d.access }));
 vi.mock("@/services/semester-planning", () => ({ previewSemesterPlan: d.preview }));
 vi.mock("@/lib/prisma", () => ({ prisma: { room: { findMany: d.rooms } } }));
 vi.mock("@/services/agent-catalog", () => ({ listPlanningTerms: d.terms, queryStoredCourses: d.storedCourses, findPlanningInstructors: d.instructors, previewStoredCourses: d.storedPreview, reviewCourseConflicts: d.conflicts }));
+vi.mock("@/services/historical-evidence", () => ({ searchAgentHistoricalEvidence: d.staffHistory, searchPublishedHistoricalEvidence: d.publicHistory }));
 import { GET, POST } from "./route";
 const csv = "id,title,enrollment,days,start,end,startDate,endDate\nnew-1,Example course,30,MWF,09:00,09:50,2027-01-11,2027-04-30";
 const req = (body: unknown) => new Request("http://localhost/api/planning/assistant", { method: "POST", body: JSON.stringify(body) });
@@ -27,6 +28,15 @@ function oversizedStreamRequest() {
 }
 
 describe("assistant API", () => {
+  it("uses the non-rejected staff projection for Agent history and the published projection for Faculty", async () => {
+    const evidence = { total: 0, matchedTotal: 0, counts: { pending: 0, confirmed: 0, rejected: 0, planningDrafts: 0 }, records: [], offset: 0, limit: 25, hasMore: false, note: "No non-rejected sources." };
+    d.staffHistory.mockResolvedValue(evidence); d.publicHistory.mockResolvedValue(evidence);
+    expect((await POST(req({ action: "history", message: "COMP 790" }))).status).toBe(200);
+    expect(d.staffHistory).toHaveBeenCalledWith({ query: "COMP 790", limit: 25 }); expect(d.publicHistory).not.toHaveBeenCalled();
+    d.access.mockResolvedValue({ email: "faculty@unc.edu", role: "FACULTY" });
+    expect((await POST(req({ action: "history", message: "COMP 790" }))).status).toBe(200);
+    expect(d.publicHistory).toHaveBeenCalledWith({ query: "COMP 790", limit: 25 });
+  });
   it("does not pretend chat is AI when no model is configured", async () => {
     const response = await POST(req({ action: "chat", message: "查一下 COMP 211" }));
     expect(response.status).toBe(503);

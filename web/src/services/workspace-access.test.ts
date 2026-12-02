@@ -120,6 +120,18 @@ describe("administrator permission changes", () => {
     expect(db.emailAccessGrant.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ provider: "microsoft-entra-id", providerSubject: oid, providerTenantId: tenant, createdBy: "owner@unc.edu" }) }));
     expect(db.accessAudit.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ actorEmail: "owner@unc.edu", action: "ACCESS_CREATED", targetEmail: identity.email }) }));
   });
+  it("preserves a linked SAML issuer exactly when changing role or revoking access", async () => {
+    const binding = { provider: "unc-saml", providerSubject: "stable-subject", providerTenantId: "https://idp.fictional.invalid/CaseSensitiveIssuer" };
+    db.emailAccessGrant.findUnique.mockResolvedValue({ ...baseGrant(), ...binding });
+    await changeWorkspaceAccess(change({ ...binding, role: "VIEWER", active: false }), "owner@unc.edu");
+    expect(db.emailAccessGrant.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ ...binding, role: "VIEWER", active: false }) }));
+    await expect(changeWorkspaceAccess(change({ ...binding, providerSubject: "different-subject" }), "owner@unc.edu")).rejects.toMatchObject({ status: 409 });
+  });
+  it("does not let an operator prebind an unverified SAML subject", async () => {
+    db.emailAccessGrant.findUnique.mockResolvedValue(null);
+    await expect(changeWorkspaceAccess(change({ provider: "unc-saml", providerSubject: "guessed", providerTenantId: "https://idp.fictional.invalid" }), "owner@unc.edu")).rejects.toMatchObject({ status: 400 });
+    expect(db.emailAccessGrant.create).not.toHaveBeenCalled();
+  });
   it("changes grants and writes a before/after audit record in the same transaction", async () => {
     await changeWorkspaceAccess(change({ role: "SCHEDULER" }), "owner@unc.edu");
     expect(db.$transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: "Serializable" });

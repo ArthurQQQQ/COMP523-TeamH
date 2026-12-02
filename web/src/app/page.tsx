@@ -19,9 +19,22 @@ import { getTwentyFiveLiveClient, twentyFiveLiveMode } from "@/integrations/twen
 import type { OtherBuildingCourse } from "@/integrations/twentyfive-live/export-file";
 import { getSchedule } from "@/lib/schedule-data";
 import { seriesId } from "@/lib/sheet-rows";
+import { departmentTableProvenance } from "@/lib/source-provenance";
 import { formatDays, formatMinute, formatTimeRange, parseDayPattern, parseTime } from "@/lib/scheduling";
 
 export const dynamic = "force-dynamic";
+
+function tableSourceRows(value: unknown) {
+  const source = departmentTableProvenance(value);
+  if (!source) return [];
+  const rows = source.sourceRowNumbers.slice(0, 12).join(", ");
+  const more = source.sourceRowNumbers.length > 12 ? ` (+${source.sourceRowNumbers.length - 12} more)` : "";
+  return [
+    { label: "Original CSV", value: `${source.filename} · rows ${rows}${more}` },
+    { label: "Imported at", value: source.importedAt },
+    { label: "Source digest", value: source.digest },
+  ];
+}
 
 /** "Every week" searches check from today through the last date we have data for. */
 function searchRange(items: CalendarItem[]): { from: string; to: string } {
@@ -47,7 +60,16 @@ export default async function Home() {
   if (!access) {
     if (demoAccountsEnabled()) return <DemoAccountPicker/>;
     const providers = workspaceSignInProviders();
-    return <main className="workspace-sign-in"><section className="view-panel"><p className="sign-in-brand">ScheduleSync</p><h1>University sign-in</h1><p>Use your approved UNC account. A workspace administrator assigns your department and permissions.</p>{providers.length ? <div className="sign-in-actions">{providers.map((provider) => <form key={provider.id} action={async () => { "use server"; await signIn(provider.id); }}><button className="ui-button ui-button-primary">{provider.label}</button></form>)}</div> : <p className="notice notice-warning">University sign-in is not configured on this host. Ask the workspace administrator to configure an approved provider.</p>}<p className="evidence-note">An email domain alone does not grant access. If you already signed in, ask an administrator to check your permission record.</p><form action={async () => { "use server"; await signOut(); }}><button className="ui-button ui-button-subtle">Use another account</button></form></section></main>;
+    return <main className="workspace-sign-in"><section className="view-panel">
+      <p className="sign-in-brand">ScheduleSync</p><h1>University sign-in</h1>
+      <p>Use your approved UNC account. A workspace administrator assigns your department and permissions.</p>
+      {providers.length ? <div className="sign-in-actions">{providers.map((provider) => provider.id === "unc-saml"
+        ? <form key={provider.id} action="/api/auth/unc-saml/login" method="post"><button className="ui-button ui-button-primary">{provider.label}</button></form>
+        : <form key={provider.id} action={async () => { "use server"; await signIn(provider.id); }}><button className="ui-button ui-button-primary">{provider.label}</button></form>)}</div>
+        : <p className="notice notice-warning">University sign-in is not configured on this host. Ask the workspace administrator to configure an approved provider.</p>}
+      <p className="evidence-note">An email domain alone does not grant access. If you already signed in, ask an administrator to check your permission record.</p>
+      <form action={async () => { "use server"; await signOut(); }}><button className="ui-button ui-button-subtle">Use another account</button></form>
+    </section></main>;
   }
   const schedule = await getSchedule();
   const { rooms, meetings, reservations, conflicts, conflictGroups, capacityIssues, lastSyncs } = schedule;
@@ -104,7 +126,8 @@ export default async function Home() {
           { label: "Instructor", value: m.course.instructorName ?? "—" },
           { label: "Course identity", value: `${m.course.term} · Class Number ${m.course.classNumber ?? "unrecorded"}` },
           ...(m.meetingDates.length ? [{ label: "Recorded dates", value: `${m.meetingDates.length} exact occurrences` }] : []),
-          { label: "Source", value: m.source === "LOCAL" ? "Edited here" : m.source === "TWENTYFIVE_LIVE" ? "25Live" : "Google Calendar" },
+          { label: "Source", value: m.source === "LOCAL" ? "Edited here" : m.source === "TWENTYFIVE_LIVE" ? "25Live export" : m.source === "DEPARTMENT_TABLE" ? "Department table snapshot" : "Google Calendar" },
+          ...tableSourceRows(m.sourceImport),
           { label: "Last synced", value: synced(m.lastSyncedAt) },
         ],
         problems: problems(m.id),
@@ -143,7 +166,8 @@ export default async function Home() {
             ...(oneDay ? [] : [{ label: "Dates", value: `${day(r.startDate)} – ${day(r.endDate)}` }]),
             { label: "Room", value: `${r.room.name} (${r.room.capacity} seats)` },
             { label: "Booked by", value: r.organizer ?? r.createdBy ?? "—" },
-            { label: "Source", value: r.source === "LOCAL" ? "Booked in this app" : r.source === "TWENTYFIVE_LIVE" ? "25Live" : "Google Calendar" },
+            { label: "Source", value: r.source === "LOCAL" ? "Booked in this app" : r.source === "TWENTYFIVE_LIVE" ? "25Live export" : r.source === "DEPARTMENT_TABLE" ? "Department table snapshot" : "Google Calendar" },
+            ...tableSourceRows(r.sourceImport),
             { label: "Last synced", value: synced(r.lastSyncedAt) },
           ],
           problems: problems(r.id),
@@ -232,6 +256,7 @@ export default async function Home() {
       sources={<details className="source-details"><summary>Data sources</summary><div>
         <p><strong>25Live:</strong> {liveMode === "file" ? "ITS export snapshot" : liveMode === "live" ? "Live adapter unavailable" : liveMode}.</p>
         <p><strong>Google Calendar:</strong> {googleMode}.</p>
+        <p><strong>Department CSV:</strong> {lastSynced("DEPARTMENT_TABLE")}.</p>
         <p>Recorded sync: 25Live {lastSynced("TWENTYFIVE_LIVE")}; Google {lastSynced("GOOGLE_CALENDAR")}.</p>
         <p>Sync times do not confirm current availability or full-semester coverage.</p>
       </div></details>}
@@ -253,7 +278,7 @@ export default async function Home() {
         {meetings.length ? <div className="course-table-scroll"><table className="course-table">
           <thead><tr><th scope="col">Course</th><th scope="col">Title</th><th scope="col">Days</th><th scope="col">Time</th><th scope="col">Room</th><th scope="col">Enrollment / seats</th><th scope="col">Source</th></tr></thead>
           <tbody>{meetings.map((m) => <tr key={m.id} className={problemIds.has(m.id) ? "needs-review" : ""}>
-            <td className="course-code">{m.course.code}-{m.course.section}<span className="mt-1 block text-xs font-normal text-[#617583]">{m.course.term}<br/>Class Number: {m.course.classNumber ?? "unrecorded"}</span></td><td>{m.course.title}</td><td>{formatDays(m.days)}</td><td className="whitespace-nowrap">{formatMinute(m.startMinute)}–{formatMinute(m.endMinute)}</td><td>{m.room?.name ?? <span className="unassigned-label">Needs a room</span>}</td><td>{m.course.expectedEnrollment} / {m.room?.capacity ?? "—"}</td><td><span className="table-source">{m.source === "LOCAL" ? "Edited here" : m.source === "TWENTYFIVE_LIVE" ? "25Live" : "Google Calendar"}</span></td>
+            <td className="course-code">{m.course.code}-{m.course.section}<span className="mt-1 block text-xs font-normal text-[#617583]">{m.course.term}<br/>Class Number: {m.course.classNumber ?? "unrecorded"}</span></td><td>{m.course.title}</td><td>{formatDays(m.days)}</td><td className="whitespace-nowrap">{formatMinute(m.startMinute)}–{formatMinute(m.endMinute)}</td><td>{m.room?.name ?? <span className="unassigned-label">Needs a room</span>}</td><td>{m.course.expectedEnrollment} / {m.room?.capacity ?? "—"}</td><td><span className="table-source">{m.source === "LOCAL" ? "Edited here" : m.source === "TWENTYFIVE_LIVE" ? "25Live export" : m.source === "DEPARTMENT_TABLE" ? "Department table snapshot" : "Google Calendar"}</span></td>
           </tr>)}</tbody>
         </table></div> : <p className="empty-message">No course meetings are loaded. Import approved course data before planning.</p>}
       </section> },

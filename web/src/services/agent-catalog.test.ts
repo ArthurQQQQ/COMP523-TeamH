@@ -36,6 +36,15 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs());
 
 describe("Agent catalogue tools", () => {
+  it("retains department table identity and projects only its source envelope", async () => {
+    const f = fixture();
+    const sourceImport = { kind: "department_table", filename: "fictional-department.csv", digest: "a".repeat(64), sourceRowNumbers: [2, 3], importedAt: "2026-12-02T18:00:00.000Z" };
+    db.course.findMany.mockResolvedValue([{ ...f.course, classNumber: "00123", meetings: [{ ...f.course.meetings[0], source: "DEPARTMENT_TABLE", sourceImport: { ...sourceImport, rawRows: ["not public"] } }] }]);
+    const result = await queryStoredCourses({ query: "00123", term: "2026FA" });
+    expect(result.courses[0]).toMatchObject({ classNumber: "00123", meetings: [{ source: "DEPARTMENT_TABLE", sourceImport }] });
+    expect(JSON.stringify(result)).not.toContain("not public");
+  });
+
   it("lists only recorded terms and counts", async () => {
     db.course.groupBy.mockResolvedValue([{ term: "2026FA", _count: { _all: 10 } }]);
     expect(await listPlanningTerms()).toEqual({ terms: [{ term: "2026FA", count: 10 }] });

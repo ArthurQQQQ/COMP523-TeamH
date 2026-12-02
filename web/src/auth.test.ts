@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceIdentity } from "@/lib/workspace-identity";
-const d = vi.hoisted(() => ({ auth: vi.fn(), authorize: vi.fn(), access: vi.fn(), demo: vi.fn(), config: null as unknown }));
-vi.mock("next-auth", () => ({ default: (config: unknown) => { d.config = config; return { auth: d.auth, handlers: {}, signIn: vi.fn(), signOut: vi.fn() }; } }));
+const d = vi.hoisted(() => ({ auth: vi.fn(), authorize: vi.fn(), access: vi.fn(), demo: vi.fn(), saml: vi.fn(), clearSaml: vi.fn(), providerSignOut: vi.fn(), config: null as unknown }));
+vi.mock("next-auth", () => ({ default: (config: unknown) => { d.config = config; return { auth: d.auth, handlers: {}, signIn: vi.fn(), signOut: d.providerSignOut }; } }));
 vi.mock("@/services/workspace-access", () => ({ authorizeWorkspaceSignIn: d.authorize, workspaceAccessForIdentity: d.access }));
 vi.mock("@/lib/demo-accounts", () => ({ readDemoAccess: d.demo }));
-import { devAdmin, requireAdmin, requireWorkspaceAccess, requireWorkspaceAdministrator, workspaceSignInProviders } from "./auth";
+vi.mock("@/lib/unc-saml-session", () => ({ readUncSamlSession: d.saml, clearUncSamlSession: d.clearSaml }));
+import { devAdmin, requireAdmin, requireWorkspaceAccess, requireWorkspaceAdministrator, signOut, workspaceSignInProviders } from "./auth";
 const identity: WorkspaceIdentity = { provider: "google", subject: "verified-provider-subject", tenantId: null, email: "faculty@unc.edu" };
 type Callbacks = {
   signIn: (input: { user: { email: string; workspaceIdentity?: WorkspaceIdentity }, account: { provider: string; providerAccountId: string } | null, profile: unknown }) => Promise<boolean>;
@@ -12,7 +13,7 @@ type Callbacks = {
   session: (input: { session: { user: { email: string | null }; workspaceIdentity?: WorkspaceIdentity | null }; token: Record<string, unknown> }) => Promise<{ user: { email: string | null }; workspaceIdentity?: WorkspaceIdentity | null }>;
 };
 const callbacks = () => (d.config as { callbacks: Callbacks }).callbacks;
-beforeEach(() => { vi.clearAllMocks(); vi.stubEnv("NODE_ENV", "test"); vi.stubEnv("AUTH_DEV_ADMIN", ""); d.auth.mockResolvedValue({ user: { email: identity.email }, workspaceIdentity: identity }); });
+beforeEach(() => { vi.clearAllMocks(); vi.stubEnv("NODE_ENV", "test"); vi.stubEnv("AUTH_DEV_ADMIN", ""); d.saml.mockResolvedValue({ present: false, identity: null }); d.auth.mockResolvedValue({ user: { email: identity.email }, workspaceIdentity: identity }); });
 afterEach(() => vi.unstubAllEnvs());
 
 describe("workspace authorization boundaries", () => {
@@ -54,6 +55,17 @@ describe("workspace authorization boundaries", () => {
     d.demo.mockResolvedValue(null); expect(await requireWorkspaceAccess()).toBeNull();
     expect(d.auth).not.toHaveBeenCalled();
   });
+  it("rechecks native SAML grants and never falls back to another provider for an invalid native session", async () => {
+    const saml = { ...identity, provider: "unc-saml", tenantId: "https://idp.fictional.invalid/idp" };
+    d.saml.mockResolvedValue({ present: true, identity: saml }); d.access.mockResolvedValue(null);
+    expect(await requireWorkspaceAccess()).toBeNull(); expect(d.access).toHaveBeenCalledWith(saml); expect(d.auth).not.toHaveBeenCalled();
+    d.access.mockClear(); d.saml.mockResolvedValue({ present: true, identity: null });
+    expect(await requireWorkspaceAccess()).toBeNull(); expect(d.access).not.toHaveBeenCalled();
+  });
+  it("clears native and Auth.js sessions together on sign-out", async () => {
+    await signOut({ redirect: false });
+    expect(d.clearSaml).toHaveBeenCalledOnce(); expect(d.providerSignOut).toHaveBeenCalledWith({ redirect: false });
+  });
 });
 
 describe("verified session construction", () => {
@@ -61,6 +73,7 @@ describe("verified session construction", () => {
     const user: { email: string; workspaceIdentity?: WorkspaceIdentity } = { email: "untrusted-display@elsewhere.invalid" }; d.authorize.mockResolvedValue(identity);
     expect(await callbacks().signIn({ user, account: { provider: "google", providerAccountId: identity.subject }, profile: {} })).toBe(true);
     expect(user).toMatchObject({ email: identity.email, workspaceIdentity: identity });
+    expect(d.clearSaml).toHaveBeenCalledOnce();
     const token = await callbacks().jwt({ token: {}, user, account: {} });
     expect(token).toEqual({ workspaceIdentity: identity });
     const session = await callbacks().session({ session: { user: { email: "old@unc.edu" } }, token });

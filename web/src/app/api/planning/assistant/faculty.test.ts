@@ -4,7 +4,7 @@ vi.mock("@/auth", () => ({ requireWorkspaceAccess: d.access, requireAdmin: async
 vi.mock("@/lib/prisma", () => ({ prisma: { room: { findMany: d.rooms } } }));
 vi.mock("@/services/scheduling-records", () => ({ searchCourses: d.search, roomStatistics: vi.fn() }));
 vi.mock("@/services/semester-planning", () => ({ previewSemesterPlan: d.preview }));
-vi.mock("@/services/historical-evidence", () => ({ searchHistoricalEvidence: d.privateHistory, searchPublishedHistoricalEvidence: d.publicHistory }));
+vi.mock("@/services/historical-evidence", () => ({ searchAgentHistoricalEvidence: d.privateHistory, searchPublishedHistoricalEvidence: d.publicHistory }));
 import { GET, POST } from "./route";
 const faculty = { email: "faculty@unc.edu", role: "FACULTY", instructorId: "own-instructor" };
 const body = (value: unknown) => new Request("http://localhost/api/planning/assistant", { method: "POST", body: JSON.stringify(value) });

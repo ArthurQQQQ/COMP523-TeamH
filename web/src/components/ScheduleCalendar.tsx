@@ -37,7 +37,7 @@ export interface CalendarItem {
     title: string;
     description: string | null;
     roomId: string | null;
-    source: "LOCAL" | "TWENTYFIVE_LIVE" | "GOOGLE_CALENDAR";
+    source: "LOCAL" | "TWENTYFIVE_LIVE" | "GOOGLE_CALENDAR" | "DEPARTMENT_TABLE";
     /** Same for every date of one repeating calendar booking. */
     seriesKey: string;
     enrollment: number | null;

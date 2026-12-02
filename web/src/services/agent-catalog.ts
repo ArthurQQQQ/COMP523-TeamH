@@ -9,6 +9,7 @@ import { previewSemesterPlan, type SemesterPreview } from "./semester-planning";
 import { reviewScheduleConflicts } from "./conflict-review";
 import { ServiceError } from "./errors";
 import { historyFactIdentity } from "@/lib/course-history-identity";
+import { departmentTableProvenance } from "@/lib/source-provenance";
 
 
 export type AgentCatalogErrorCode = "selection" | "query" | "instructor_query" | "courses_missing" | "mixed_terms" | "ambiguous_identity" | "missing_meetings" | "multiple_meetings" | "missing_dates" | "invalid_schedule" | "conflict_courses_missing" | "conflicts_truncated";
@@ -70,7 +71,8 @@ export async function queryStoredCourses(input: { query?: string | null; term?: 
       instructor: course.instructor?.name ?? course.instructorName, instructorId: course.instructorId, enrollment: course.expectedEnrollment,
       aliases: course.sourceIdentities.map((a) => ({ term: a.term, classNumber: a.classNumber, code: a.code, section: a.section, source: a.system })),
       meetings: course.meetings.map((m) => ({ room: m.room?.name ?? null, days: m.days, startMinute: m.startMinute, endMinute: m.endMinute,
-        from: toDateString(m.startDate), to: toDateString(m.endDate), source: m.source, exactDates: m.meetingDates.length })),
+        from: toDateString(m.startDate), to: toDateString(m.endDate), source: m.source, exactDates: m.meetingDates.length,
+        ...(m.sourceImport ? { sourceImport: departmentTableProvenance(m.sourceImport) } : {}) })),
     })),
   };
 }

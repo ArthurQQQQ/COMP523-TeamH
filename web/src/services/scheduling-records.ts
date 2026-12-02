@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import type { RoomRecord, RoomStatistics, CourseSearchResult } from "@/lib/scheduling-records";
 import { normalizeRoomName, toDateString } from "@/lib/scheduling";
 import { ServiceError } from "./errors";
+import { departmentTableProvenance } from "@/lib/source-provenance";
 
 const text = z.string().trim().min(1).max(160);
 const optionalText = z.string().trim().max(500).nullable().optional();
@@ -119,7 +120,11 @@ export async function searchCourses(query: string, term?: string): Promise<Cours
     id: course.id, term: course.term, classNumber: course.classNumber, code: course.code, section: course.section, title: course.title,
     instructor: course.instructor?.name ?? course.instructorName, instructorId: course.instructorId, enrollment: course.expectedEnrollment,
     aliases: course.sourceIdentities.map((alias) => ({ term: alias.term, classNumber: alias.classNumber, code: alias.code, section: alias.section, source: alias.system })),
-    meetings: course.meetings.map((meeting) => ({ room: meeting.room?.name ?? null, days: meeting.days, startMinute: meeting.startMinute, endMinute: meeting.endMinute,
-      from: toDateString(meeting.startDate), to: toDateString(meeting.endDate), source: meeting.source, exactDates: meeting.meetingDates.length })),
+    meetings: course.meetings.map((meeting) => {
+      const sourceImport = departmentTableProvenance(meeting.sourceImport);
+      return { room: meeting.room?.name ?? null, days: meeting.days, startMinute: meeting.startMinute, endMinute: meeting.endMinute,
+        from: toDateString(meeting.startDate), to: toDateString(meeting.endDate), source: meeting.source, exactDates: meeting.meetingDates.length,
+        ...(sourceImport ? { sourceImport } : {}) };
+    }),
   })) };
 }

@@ -37,7 +37,7 @@ export default function DetailDialog({ item, onClose }: { item: CalendarItem | n
               >
                 {d.kindLabel}
               </span>
-              <h2 id={headingId} className="text-lg font-semibold leading-snug text-zinc-900">{d.title}</h2>
+              <h2 id={headingId} className="break-words text-lg font-semibold leading-snug text-zinc-900 [overflow-wrap:anywhere]">{d.title}</h2>
             </div>
             <button onClick={onClose} className="rounded px-2 py-1 text-zinc-500 hover:bg-zinc-100" aria-label="Close">
               ✕
@@ -52,11 +52,11 @@ export default function DetailDialog({ item, onClose }: { item: CalendarItem | n
             </ul>
           )}
 
-          <dl className="grid grid-cols-[8rem_1fr] gap-x-3 gap-y-1.5">
+          <dl className="grid grid-cols-[8rem_minmax(0,1fr)] gap-x-3 gap-y-1.5">
             {d.rows.map((r) => (
               <div key={r.label} className="contents">
                 <dt className="text-zinc-500">{r.label}</dt>
-                <dd>{r.value}</dd>
+                <dd className="min-w-0 break-words [overflow-wrap:anywhere]">{r.value}</dd>
               </div>
             ))}
           </dl>
@@ -136,7 +136,9 @@ function Actions({ item, onClose }: { item: CalendarItem; onClose: () => void })
           <p>
             {local
               ? "Cancel this booking? It's removed from the schedule and marked cancelled in the spreadsheet."
-              : "Cancel this booking in this app? It's marked cancelled here and in the spreadsheet. The Google Calendar event belongs to someone else and stays as it is."}
+              : item.edit.source === "DEPARTMENT_TABLE"
+                ? "Cancel this booking in this app only? The department source table will stay unchanged. Update the approved source before the next import."
+                : "Cancel this booking in this app? It's marked cancelled here and in the spreadsheet. The Google Calendar event belongs to someone else and stays as it is."}
           </p>
           <div className="flex flex-wrap gap-2">
             <button type="button" disabled={busy} onClick={() => void cancel([item.id], "this date")} className="rounded bg-red-700 px-3 py-1 text-white disabled:opacity-40">

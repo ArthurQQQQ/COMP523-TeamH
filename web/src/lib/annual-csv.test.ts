@@ -7,6 +7,12 @@ const csv = (rows = [row()], columns = headers) => [columns,...rows].map((r) => 
 const prepare = (text = csv(), year = 2026, filename = 'annual-2026.csv') => prepareAnnualCsv({year,filename,csv:text});
 
 describe('strict annual ITS CSV input', () => {
+  it('keeps complete ITS exports with extra Term columns on the existing format', () => {
+    const result = prepare(csv([[...row(), '2026FA']], [...headers, 'Term']));
+    expect(result.summary.sourceKind).toBe('its_export');
+    expect(result.summary.courses).toBe(1);
+    expect(result.data.reservations[0].class_number).toBe('99881');
+  });
   it('previews exact occurrences, metadata and a digest without inventing complete coverage', () => {
     const result = prepare(csv([row(),row({Day:'8/19/2026'})]));
     expect(result.summary).toMatchObject({year:2026,filename:'annual-2026.csv',rows:2,courses:1,bookings:0,rooms:1,terms:['2026FA'],from:'2026-08-17',to:'2026-08-19',omittedRows:0});
