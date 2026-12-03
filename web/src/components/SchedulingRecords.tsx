@@ -4,6 +4,8 @@ import { useState, type FormEvent } from "react";
 import type { CourseSearchResult, InstructorRecord, RoomRecord } from "@/lib/scheduling-records";
 import type { TeachingHistoryResult } from "@/services/teaching-history";
 import { CourseResults } from "./AssistantEvidence";
+import PreferredTimeWindowsField from "./PreferredTimeWindowsField";
+import StaffConflictAlerts from "./StaffConflictAlerts";
 
 interface Records {
   instructors: InstructorRecord[];
@@ -50,7 +52,7 @@ export default function SchedulingRecords() {
     } catch (err) { setError(err instanceof Error ? err.message : "Could not save the record."); }
     finally { setBusy(false); }
   }
-  return <details className="course-panel view-panel mb-5" onToggle={(event) => {
+  return <><StaffConflictAlerts/><details className="course-panel view-panel mb-5" onToggle={(event) => {
     if (event.currentTarget.open && !records && !busy) { setBusy(true); void load().catch((e) => setError(e.message)).finally(() => setBusy(false)); }
   }}>
     <summary className="cursor-pointer text-base font-semibold">Instructor preferences, room records and history</summary>
@@ -60,8 +62,9 @@ export default function SchedulingRecords() {
     {busy && <p role="status">Loading or saving records…</p>}
     {records && <div className="scheduling-records space-y-6">
       <section className="space-y-3"><h3 className="font-semibold">Instructor preferences</h3>
+        <div className="flex flex-wrap gap-2"><a className="ui-button" href="/api/planning/preferences-export?format=csv">Export all preferences CSV</a><a className="ui-button" href="/api/planning/preferences-export?format=json">Export all preferences JSON</a></div>
         <label className="block text-sm">Instructor to edit<select aria-label="Instructor to edit" className="ui-field ml-2" value={profileId} onChange={(e) => setProfileId(e.target.value)}><option value="">Create instructor</option>{records.instructors.map((p) => <option value={p.id} key={p.id}>{p.name}</option>)}</select></label>
-        <form key={`profile-${profileId}`} className="grid gap-3 text-sm sm:grid-cols-2" onSubmit={(e) => void save(e, (data) => ({ kind: "instructor", ...(profileId ? { id: profileId } : {}), name: value(data, "name"), email: value(data, "email") || null, preferredBuilding: value(data, "building") || null, preferredRoomIds: data.getAll("rooms"), requiredFeatures: split(data.get("features")), notes: value(data, "notes") || null, uncStartDate: value(data, "uncStartDate") || null, affiliationSource: value(data, "affiliationSource") || null, confirmAffiliation: data.get("confirmAffiliation") === "on" }))}>
+        <form key={`profile-${profileId}`} className="grid gap-3 text-sm sm:grid-cols-2" onSubmit={(e) => void save(e, (data) => ({ kind: "instructor", ...(profileId ? { id: profileId } : {}), name: value(data, "name"), email: value(data, "email") || null, preferredBuilding: value(data, "building") || null, preferredRoomIds: data.getAll("rooms"), preferredTimeWindows: JSON.parse(String(data.get("preferredTimeWindows") ?? "[]")), requiredFeatures: split(data.get("features")), notes: value(data, "notes") || null, uncStartDate: value(data, "uncStartDate") || null, affiliationSource: value(data, "affiliationSource") || null, confirmAffiliation: data.get("confirmAffiliation") === "on" }))}>
           <label>Name<input name="name" required maxLength={160} defaultValue={profile?.name} className="ui-field w-full"/></label>
           <label>Email<input type="email" name="email" defaultValue={profile?.email ?? ""} className="ui-field w-full"/></label>
           <label>Preferred building<input name="building" defaultValue={profile?.preferredBuilding ?? ""} placeholder="FB or SN" className="ui-field w-full"/></label>
@@ -71,6 +74,7 @@ export default function SchedulingRecords() {
           <label className="sm:col-span-2"><input type="checkbox" name="confirmAffiliation" defaultChecked={Boolean(profile?.affiliationConfirmedAt)}/> I confirm this UNC start date against the recorded source.</label>
           <fieldset className="sm:col-span-2"><legend>Acceptable preferred rooms</legend><div className="mt-2 flex flex-wrap gap-3">{records.rooms.map((r) => <label key={r.id}><input type="checkbox" name="rooms" value={r.id} defaultChecked={profile?.preferredRoomIds.includes(r.id)}/> {r.name}</label>)}</div></fieldset>
           <label className="sm:col-span-2">Preference notes (editable by linked faculty)<textarea name="notes" rows={2} maxLength={2000} defaultValue={profile?.notes ?? ""} className="ui-field w-full"/></label>
+          <PreferredTimeWindowsField initialWindows={profile?.preferredTimeWindows}/>
           <button disabled={busy} className="ui-button ui-button-primary">Save instructor</button>
         </form>
         <ul className="space-y-1 text-xs">{records.instructors.map((p) => <li key={p.id} className="break-all">{p.name} · Instructor ID <code>{p.id}</code></li>)}</ul>
@@ -127,5 +131,5 @@ export default function SchedulingRecords() {
         </form></>}
       </section>
     </div>}
-  </details>;
+  </details></>;
 }

@@ -44,8 +44,8 @@ export function RoomAvailabilityEvidence({ evidence, explanation, children }: { 
       <p className="whitespace-pre-wrap break-words mb-3">{explanation}</p>
       <dl>
         <div><dt>Source</dt><dd>{sourceHref ? <a href={sourceHref} target="_blank" rel="noreferrer" className="underline underline-offset-4">{source.name}<span className="sr-only"> (opens in a new tab)</span></a> : source.name}</dd></div>
-        <div><dt>Collection</dt><dd>{source.method === 'browser_observation' ? 'Observed in the authorized portal' : source.method === 'its_csv' ? 'ITS CSV export' : 'Source unavailable for this request'}</dd></div>
-        <div><dt>Observed scope</dt><dd>{coverage.from && coverage.to ? `${coverage.from} to ${coverage.to}` : 'Not established'}{coverage.startMinute !== null && coverage.endMinute !== null ? ` · ${range(coverage.startMinute, coverage.endMinute)}` : ''}</dd></div>
+        <div><dt>Collection</dt><dd>{source.method === 'browser_observation' ? 'Observed in the authorized portal' : source.method === 'its_csv' ? 'ITS CSV export' : source.method === 'ical_export' ? '25Live iCalendar export' : 'Source unavailable for this request'}</dd></div>
+        <div><dt>{source.method === 'ical_export' ? 'Import scope' : 'Observed scope'}</dt><dd>{coverage.from && coverage.to ? `${coverage.from} to ${coverage.to}` : 'Not established'}{coverage.startMinute !== null && coverage.endMinute !== null ? ` · ${range(coverage.startMinute, coverage.endMinute)}` : ''}</dd></div>
         <div><dt>Requested events</dt><dd>{coverage.requestedIncluded === true ? 'Included in source view' : coverage.requestedIncluded === false ? 'Excluded from source view' : 'Unknown'}</dd></div>
         {room.sourceName && <div><dt>Source room</dt><dd>{room.sourceName}{room.sourceSpaceId ? ` · location ${room.sourceSpaceId}` : ''}</dd></div>}
         {source.sha256 && <div><dt>Snapshot SHA256</dt><dd className="break-all font-mono text-xs">{source.sha256}</dd></div>}

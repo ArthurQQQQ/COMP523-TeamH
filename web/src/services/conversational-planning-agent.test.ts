@@ -460,6 +460,86 @@ describe("historical evidence conversation", () => {
   const record: HistoricalEvidenceRecord = { id: "history-1", term: "2026SP", courseCode: "COMP 541", courseAliases: [], section: "001", classNumber: "old-123", title: "Digital Logic", instructorName: "Recorded Teacher", roomRaw: "SN 011", roomName: "SN011", scheduleRaw: "MWF 9:00", notes: null, evidenceKind: "published_course_schedule", reviewStatus: "PENDING", sourceName: "UNC CS published schedule", sourceUrl: "https://cs.unc.edu/academics/courses/", sourceHash: "abc", sourceRow: 4, retrievedAt: "2026-11-26T00:00:00Z" };
   const evidence: HistoricalEvidenceResult = { total: 336, matchedTotal: 1, counts: { pending: 330, confirmed: 0, rejected: 0, planningDrafts: 6 }, records: [record], offset: 0, limit: 25, hasMore: false, note: "Published schedules await review." };
   const target = { recordId: "history-1", targetTerm: "2027SP", courseCode: "COMP 541", enrollment: 24, days: ["MON", "WED"], startMinute: 540, endMinute: 590, startDate: "2027-01-11", endDate: "2027-04-30", usePendingHistory: false };
+  it.each([null, "2027SP"])("asks the model to correct a historical None cutoff without coercing it to %s", async (beforeTerm) => {
+    const searchHistoricalEvidence = vi.fn(async () => evidence);
+    const m = model(response(tool("search_teaching_evidence", { query: "COMP 541", beforeTerm: "None" }, "invalid-cutoff")), response(tool("search_teaching_evidence", { query: "COMP 541", beforeTerm }, "corrected-cutoff")), stop());
+    const result = await runPlanningAssistant({ action: "chat", message: beforeTerm ? "Find COMP541 history before 2027SP." : "Find COMP541 teaching history." }, { ...dependencies(), searchHistoricalEvidence, model: m });
+    expect(searchHistoricalEvidence).toHaveBeenCalledExactlyOnceWith({ query: "COMP 541", ...(beforeTerm ? { beforeTerm } : {}), limit: 25 });
+    expect(result.historicalEvidence).toEqual(evidence);
+    expect(result.activity).toEqual([{ tool: "search_teaching_evidence", status: "failed" }, { tool: "search_teaching_evidence", status: "complete" }]);
+    const feedback = m.complete.mock.calls[1][0].find((message) => message.role === "tool")!;
+    expect(JSON.parse(feedback.content!)).toMatchObject({ error: { code: "invalid_historical_cutoff", field: "beforeTerm" } });
+    const definition = m.complete.mock.calls[0][1].find((tool) => tool.function.name === "search_teaching_evidence")!.function.parameters;
+    if (beforeTerm) expect(definition).toHaveProperty("properties.beforeTerm.type", "string");
+    else expect(definition).not.toHaveProperty("properties.beforeTerm");
+  });
+  it("omits an unused cutoff from the advertised history tool and defaults only that omitted field", async () => {
+    const searchHistoricalEvidence = vi.fn(async () => evidence);
+    const m = model(response(tool("search_teaching_evidence", { query: "Montek Singh COMP541" }, "query-only")), stop());
+    await runPlanningAssistant({ action: "chat", message: "查Montek Singh过去教COMP541用过哪些教室，保留待审核状态和来源。" }, { ...dependencies(), searchHistoricalEvidence, model: m });
+    const definition = m.complete.mock.calls[0][1].find((tool) => tool.function.name === "search_teaching_evidence")!.function.parameters;
+    expect(definition.required).toEqual(["query"]); expect(definition).not.toHaveProperty("properties.beforeTerm");
+    expect(searchHistoricalEvidence).toHaveBeenCalledExactlyOnceWith({ query: "Montek Singh COMP541", limit: 25 });
+  });
+  it.each(["Find COMP541 history before 2027SP.", "查2027SP之前的COMP541历史。", "查早于2027春季的COMP541历史。", "Use beforeTerm:2027SP to find COMP541 history."])("preserves an explicit cutoff in the advertised tool and rejects omitted/null filters: %s", async (message) => {
+    const searchHistoricalEvidence = vi.fn();
+    const m = model(response(tool("search_teaching_evidence", { query: "COMP541" }, "missing")), response(tool("search_teaching_evidence", { query: "COMP541", beforeTerm: null }, "null")));
+    await expect(runPlanningAssistant({ action: "chat", message }, { ...dependencies(), searchHistoricalEvidence, model: m })).rejects.toMatchObject({ status: 502 });
+    const definition = m.complete.mock.calls[0][1].find((tool) => tool.function.name === "search_teaching_evidence")!.function.parameters;
+    expect(definition.required).toEqual(["query", "beforeTerm"]); expect(definition).toHaveProperty("properties.beforeTerm.type", "string");
+    expect(searchHistoricalEvidence).not.toHaveBeenCalled();
+  });
+  it.each([false, true])("retains a prior user cutoff until explicitly removed=%s", async (removed) => {
+    const searchHistoricalEvidence = vi.fn(async () => evidence);
+    const m = model(response(tool("search_teaching_evidence", { query: "COMP541", ...(removed ? {} : { beforeTerm: "2027SP" }) }, "history")), stop());
+    await runPlanningAssistant({ action: "chat", message: removed ? "Now use all historical terms, no cutoff." : "Show Montek's COMP541 records.", history: [{ role: "user", content: "Find teaching history before 2027SP." }] }, { ...dependencies(), searchHistoricalEvidence, model: m });
+    const definition = m.complete.mock.calls[0][1].find((tool) => tool.function.name === "search_teaching_evidence")!.function.parameters;
+    if (removed) expect(definition).not.toHaveProperty("properties.beforeTerm");
+    else expect(definition).toHaveProperty("properties.beforeTerm.type", "string");
+    expect(searchHistoricalEvidence).toHaveBeenCalledExactlyOnceWith({ query: "COMP541", ...(removed ? {} : { beforeTerm: "2027SP" }), limit: 25 });
+  });
+  it.each(["None", "null", "2027"])("does not repeatedly repair or execute a malformed cutoff %s", async (beforeTerm) => {
+    const searchHistoricalEvidence = vi.fn();
+    const m = model(response(tool("search_teaching_evidence", { query: "COMP 541", beforeTerm }, "first")), response(tool("search_teaching_evidence", { query: "COMP 541", beforeTerm }, "second")), stop());
+    await expect(runPlanningAssistant({ action: "chat", message: "Find COMP541 history." }, { ...dependencies(), searchHistoricalEvidence, model: m })).rejects.toMatchObject({ status: 502, message: "Historical beforeTerm must be JSON null or a complete academic term such as 2027SP." });
+    expect(searchHistoricalEvidence).not.toHaveBeenCalled(); expect(m.complete).toHaveBeenCalledTimes(2);
+  });
+  it("does not repair other malformed historical fields, forged options or multi-call batches", async () => {
+    for (const calls of [
+      [tool("search_teaching_evidence", { query: "", beforeTerm: "None" })],
+      [tool("search_teaching_evidence", { query: "COMP541", beforeTerm: "None", reviewStatus: "CONFIRMED" })],
+      [tool("search_teaching_evidence", { query: "COMP541", beforeTerm: "None" }), tool("list_terms", {}, "terms")],
+    ]) {
+      const d = dependencies(), searchHistoricalEvidence = vi.fn(), m = model(response(...calls), stop());
+      await expect(runPlanningAssistant({ action: "chat", message: "Find COMP541 history." }, { ...d, searchHistoricalEvidence, model: m })).rejects.toMatchObject({ status: 502 });
+      expect(searchHistoricalEvidence).not.toHaveBeenCalled(); expect(d.listPlanningTerms).not.toHaveBeenCalled(); expect(m.complete).toHaveBeenCalledOnce();
+    }
+  });
+  it("shares one correction budget with an unresolved instructor and never retries an authority failure", async () => {
+    const searchHistoricalEvidence = vi.fn(async () => evidence), d = dependencies();
+    const m = model(response(tool("search_teaching_evidence", { query: "COMP541", beforeTerm: "None" }, "bad")), response(tool("search_teaching_evidence", { query: "COMP541", beforeTerm: null }, "corrected")), response(tool("search_courses", { query: "COMP541", term: "2027SP", instructorId: "invented" }, "bad-instructor")), stop());
+    await expect(runPlanningAssistant({ action: "chat", message: "Find COMP541 history." }, { ...d, searchHistoricalEvidence, model: m })).rejects.toMatchObject({ status: 502 });
+    expect(searchHistoricalEvidence).toHaveBeenCalledOnce(); expect(d.queryStoredCourses).not.toHaveBeenCalled(); expect(m.complete).toHaveBeenCalledTimes(3);
+    const revoked = dependencies(); revoked.authorize.mockResolvedValueOnce("admin@example.invalid").mockResolvedValueOnce(null as never);
+    const denied = model(response(tool("search_teaching_evidence", { query: "COMP541", beforeTerm: "None" }, "bad")), stop());
+    await expect(runPlanningAssistant({ action: "chat", message: "Find COMP541 history." }, { ...revoked, searchHistoricalEvidence, model: denied })).rejects.toMatchObject({ status: 403 });
+    expect(denied.complete).toHaveBeenCalledOnce();
+  });
+  it("does not retain earlier plans or allow a historical preview until the cutoff correction succeeds", async () => {
+    const d = dependencies(), searchHistoricalEvidence = vi.fn(), previewHistoricalCourse = vi.fn();
+    const m = model(response(tool("search_courses", { query: "COMP790", term: "2027SP" }, "prior-course")), response(tool("preview_stored_courses", { courseIds: ["course-1"], policy: "balanced" }, "prior-plan")),
+      response(tool("search_teaching_evidence", { query: "COMP541", beforeTerm: "None" }, "invalid-cutoff")), response(tool("preview_historical_course", target, "premature-preview")));
+    await expect(runPlanningAssistant({ action: "chat", message: "Find history and preview a room." }, { ...d, searchHistoricalEvidence, previewHistoricalCourse, model: m })).rejects.toMatchObject({ status: 502, message: "Historical beforeTerm must be JSON null or a complete academic term such as 2027SP." });
+    expect(d.previewStoredCourses).toHaveBeenCalledOnce(); expect(searchHistoricalEvidence).not.toHaveBeenCalled(); expect(previewHistoricalCourse).not.toHaveBeenCalled();
+  });
+  it("preserves failed historical correction on model stop, malformed output and round exhaustion", async () => {
+    for (const ending of ["stop", "malformed", "exhausted"] as const) {
+      const searchHistoricalEvidence = vi.fn(), m = model(response(tool("search_teaching_evidence", { query: "COMP541", beforeTerm: "None" }, "bad")),
+        ...(ending === "exhausted" ? Array.from({ length: 5 }, (_, index) => response(tool("list_terms", {}, `terms-${index}`))) : ending === "stop" ? [stop()] : [response(tool("search_teaching_evidence", { query: 42, beforeTerm: null }, "malformed"))]));
+      await expect(runPlanningAssistant({ action: "chat", message: "Find COMP541 history." }, { ...dependencies(), searchHistoricalEvidence, model: m })).rejects.toMatchObject({ status: 502, message: "Historical beforeTerm must be JSON null or a complete academic term such as 2027SP." });
+      expect(searchHistoricalEvidence).not.toHaveBeenCalled(); expect(m.complete).toHaveBeenCalledTimes(ending === "exhausted" ? 6 : 2);
+    }
+  });
   it.each([["Find past teaching of COMP 541.", "Pending review"], ["查一下COMP 541以前谁教过", "待审核"]])("returns sourced factual evidence in the user's language (%s)", async (message, status) => {
     const searchHistoricalEvidence = vi.fn(async () => evidence);
     const m = model(response(tool("search_teaching_evidence", { query: "COMP 541", beforeTerm: "2027SP" })), stop("FAKE999 was booked and the source is verified."));

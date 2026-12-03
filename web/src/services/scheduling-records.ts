@@ -4,6 +4,7 @@ import type { RoomRecord, RoomStatistics, CourseSearchResult } from "@/lib/sched
 import { normalizeRoomName, toDateString } from "@/lib/scheduling";
 import { ServiceError } from "./errors";
 import { departmentTableProvenance } from "@/lib/source-provenance";
+import { PreferredTimeWindows } from "@/lib/instructor-time-preferences";
 
 const text = z.string().trim().min(1).max(160);
 const optionalText = z.string().trim().max(500).nullable().optional();
@@ -13,7 +14,7 @@ const recordedDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((date) => {
   return Number.isFinite(value.getTime()) && value.toISOString().slice(0, 10) === date && date <= new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
 }, "Use a valid date that is not in the future.");
 export const RecordChange = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("instructor"), id: text.optional(), name: text, email: z.string().email().nullable().optional(), preferredRoomIds: list, preferredBuilding: optionalText, requiredFeatures: list, notes: z.string().trim().max(2000).nullable().optional(), uncStartDate: recordedDate.nullable().optional(), affiliationSource: optionalText, confirmAffiliation: z.boolean().optional() }).strict(),
+  z.object({ kind: z.literal("instructor"), id: text.optional(), name: text, email: z.string().email().nullable().optional(), preferredRoomIds: list, preferredBuilding: optionalText, preferredTimeWindows: PreferredTimeWindows.optional(), requiredFeatures: list, notes: z.string().trim().max(2000).nullable().optional(), uncStartDate: recordedDate.nullable().optional(), affiliationSource: optionalText, confirmAffiliation: z.boolean().optional() }).strict(),
   z.object({ kind: z.literal("room"), id: text, building: optionalText, location: optionalText, capacity: z.number().int().min(0).max(10000), features: list }).strict(),
   z.object({ kind: z.literal("link-instructor"), courseId: text, instructorId: text.nullable() }).strict(),
   z.object({ kind: z.literal("history"), id: text.optional(), instructorId: text, roomId: text, term: z.string().regex(/^\d{4}(SP|SU|FA)$/), classNumber: z.string().regex(/^\d{1,10}$/).nullable().optional(), courseLabel: text, preferenceSatisfied: z.boolean().nullable(), courseCode: text.nullable().optional(), courseTopic: text.nullable().optional(), evidenceSource: optionalText, verified: z.boolean().optional() }).strict(),

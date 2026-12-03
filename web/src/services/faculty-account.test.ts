@@ -25,6 +25,14 @@ beforeEach(() => {
 });
 
 describe("faculty account ownership", () => {
+  it("saves validated advisory meeting windows for the linked profile and includes them in its audit", async () => {
+    const preferredTimeWindows = [{ days: ["MON", "WED"], startMinute: 540, endMinute: 660 }];
+    await changeOwnPreferences({ ...preferences, preferredTimeWindows }, access);
+    expect(db.instructorProfile.update).toHaveBeenCalledWith({ where: { id: access.instructorId }, data: { ...preferences, preferredTimeWindows } });
+    expect(db.accessAudit.create.mock.calls[0][0].data.details.preferredTimeWindows).toEqual(preferredTimeWindows);
+    for (const windows of [[{ days: [], startMinute: 540, endMinute: 600 }], [{ days: ["MON"], startMinute: 600, endMinute: 540 }], [{ days: ["MON"], startMinute: 540, endMinute: 600, seniority: 99 }]]) await expect(changeOwnPreferences({ ...preferences, preferredTimeWindows: windows }, access)).rejects.toMatchObject({ status: 400 });
+    expect(db.instructorProfile.update).toHaveBeenCalledTimes(1);
+  });
   it("loads only the administrator-linked profile and that profile's history", async () => {
     const result = await facultyAccount(access);
     expect(result).toMatchObject({ email: "faculty@unc.edu", role: "FACULTY", instructor: { id: "linked-instructor" }, history: [{ id: "own-history" }] });

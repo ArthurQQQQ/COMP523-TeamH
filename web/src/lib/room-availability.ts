@@ -10,7 +10,7 @@ const timestamp = z.iso.datetime({ offset: true });
 const minute = z.number().int().min(0).max(1440);
 const capacity = z.number().int().nonnegative();
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
-const sourceMethod = z.enum(["browser_observation", "its_csv"]);
+const sourceMethod = z.enum(["browser_observation", "its_csv", "ical_export"]);
 const availabilityStatus = z.enum(["busy", "no_conflict_in_snapshot", "unknown"]);
 
 function text(max: number) {
@@ -231,7 +231,7 @@ export function evaluateAvailabilitySnapshot(
     method: observed.method,
     capturedAt: observed.capturedAt,
     sha256: sha256 ?? null,
-    url: url && isSafeSourceUrl(url) ? url : null,
+    url: observed.method !== "ical_export" && url && isSafeSourceUrl(url) ? url : null,
   } : { kind: "unavailable", name: "UNC 25Live", method: "none", capturedAt: null, sha256: null, url: null };
 
   function result(reason: EvidenceReason, conflicts: Conflict[] = [], omittedConflicts = 0): RoomAvailabilityEvidence {
@@ -256,15 +256,20 @@ export function evaluateAvailabilitySnapshot(
         to: scope?.to ?? null,
         startMinute: scope?.startMinute ?? null,
         endMinute: scope?.endMinute ?? null,
-        requestedIncluded: scope?.includesRequested ?? null,
+        requestedIncluded: observed?.method === "ical_export" ? null : scope?.includesRequested ?? null,
         reason: reason === "snapshot_overlap" || reason === "no_recorded_conflict" ? "partial_snapshot" : reason,
       },
       reason,
       conflicts,
       omittedConflicts,
-      warnings: sourceCapacity !== null && configuredCapacity !== null && sourceCapacity !== configuredCapacity
-        ? [`25Live source capacity (${sourceCapacity}) differs from configured capacity (${configuredCapacity}).`]
-        : [],
+      warnings: [
+        ...(observed?.method === "ical_export"
+          ? ["iCalendar event times may omit pending requests, setup and takedown, related-space blocks and closures."]
+          : []),
+        ...(sourceCapacity !== null && configuredCapacity !== null && sourceCapacity !== configuredCapacity
+          ? [`25Live source capacity (${sourceCapacity}) differs from configured capacity (${configuredCapacity}).`]
+          : []),
+      ],
     };
   }
 
@@ -283,7 +288,7 @@ export function evaluateAvailabilitySnapshot(
     item.room === query.room && item.date === query.date &&
     item.startMinute < query.endMinute && query.startMinute < item.endMinute
   ).sort((a, b) => a.startMinute - b.startMinute || a.endMinute - b.endMinute);
-  if (overlaps.length === 0) return result("no_recorded_conflict");
+  if (overlaps.length === 0) return result(observed.method === "ical_export" ? "snapshot_scope_unverified" : "no_recorded_conflict");
 
   return result(
     "snapshot_overlap",

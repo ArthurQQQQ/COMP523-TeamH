@@ -3,7 +3,8 @@ import { twentyFiveLiveMode } from "@/integrations/twentyfive-live";
 import { unknownPlanningCoverage, type PlanningCoverage } from "@/lib/planning-provenance";
 import { prisma } from "@/lib/prisma";
 import { planSemester, validateSemesterRequests, type AllocationPolicy, type PlannerBusySlot, type SemesterPlan, type SemesterRequest } from "@/lib/semester-planner";
-import { meetingDatesFor, toDateString } from "@/lib/scheduling";
+import { meetingDatesFor, toDateString, weekdayOf } from "@/lib/scheduling";
+import { PreferredTimeWindows, fitsPreferredTimeWindows } from "@/lib/instructor-time-preferences";
 import { courseLabel } from "./labels";
 import { ServiceError } from "./errors";
 import { deriveTeachingExperience, type TeachingExperience } from "@/lib/teaching-experience";
@@ -267,6 +268,14 @@ export async function previewSemesterPlan(requests: SemesterRequest[], policy: A
 
   plan.warnings.push("These proposals use the loaded schedule. They do not confirm current availability or reserve any room.");
   plan.warnings.push(...identityWarnings);
+  for (const request of requests) {
+    const profile = loadedProfiles.find((profile) => profile.id === request.instructorId);
+    if (!profile) continue;
+    const windows = PreferredTimeWindows.safeParse(profile.preferredTimeWindows ?? []);
+    if (!windows.success) { plan.warnings.push(`Instructor ${profile.name} has invalid recorded time preferences. They were not used; a scheduler must review the profile.`); continue; }
+    const days = [...new Set(meetingDatesFor(request).map((date) => weekdayOf(new Date(`${date}T00:00:00Z`))))];
+    if (!fitsPreferredTimeWindows(windows.data, { ...request, days })) plan.warnings.push(`Request "${request.id}" is outside ${profile.name}'s preferred meeting-time windows (America/New_York). These preferences are advisory; the recorded course days and times were preserved.`);
+  }
   plan.warnings.push("A recorded sync time does not establish coverage of every date in this semester. Check the full target window before booking.");
   if (sources.lastDepartmentTableImport) {
     plan.warnings.push(`Department table data was last imported at ${sources.lastDepartmentTableImport}. This is an upload timestamp, not a live availability check or proof of complete source coverage.`);

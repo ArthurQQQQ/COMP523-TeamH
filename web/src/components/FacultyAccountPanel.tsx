@@ -1,10 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import PreferredTimeWindowsField from "./PreferredTimeWindowsField";
 
 interface Profile {
   id: string; name: string; email: string | null;
   preferredRoomIds: string[]; preferredBuilding: string | null; requiredFeatures: string[]; notes: string | null;
+  preferredTimeWindows?: unknown;
   uncStartDate: string | null; affiliationSource: string | null; affiliationConfirmedAt: string | null;
 }
 interface Account {
@@ -63,6 +65,7 @@ export default function FacultyAccountPanel() {
     // The server selects the signed-in instructor. No identity, role or verified history is submitted.
     const body = {
       preferredRoomIds: data.getAll("rooms").map(String), preferredBuilding: formText(data, "building") || null,
+      preferredTimeWindows: JSON.parse(String(data.get("preferredTimeWindows") ?? "[]")),
       requiredFeatures: formText(data, "features").split(",").map((value) => value.trim()).filter(Boolean), notes: formText(data, "notes") || null,
     };
     setBusy(true); setError(null); setNotice("");
@@ -93,6 +96,7 @@ export default function FacultyAccountPanel() {
           <p id="my-features-help" className="text-xs text-[var(--secondary)] sm:col-span-2">Separate required features with commas.</p>
           <fieldset className="sm:col-span-2"><legend className="mb-2 font-medium">Preferred rooms</legend><div className="flex flex-wrap gap-3">{account.rooms.map((room) => <label key={room.id} className="inline-flex min-h-11 items-center gap-2"><input type="checkbox" name="rooms" value={room.id} defaultChecked={profile.preferredRoomIds.includes(room.id)}/> {room.name}</label>)}</div>{!account.rooms.length && <p className="text-[var(--secondary)]">No room records are available yet.</p>}</fieldset>
           <label className="sm:col-span-2">Preference notes<textarea name="notes" rows={2} maxLength={2000} defaultValue={profile.notes ?? ""} className="ui-field mt-1"/></label>
+          <PreferredTimeWindowsField initialWindows={profile.preferredTimeWindows}/>
           <button className="ui-button ui-button-primary min-h-11" disabled={busy}>Save my preferences</button>
         </fieldset></form>
         <details className="evidence-details border-t border-[var(--rule)] pt-3"><summary>My recorded teaching history ({account.history.length})</summary><p className="mt-2 text-xs leading-5 text-[var(--secondary)]">Showing up to the latest 200 records. History and UNC start dates are confirmed by schedulers. App sign-in dates do not establish employment tenure.</p>{account.history.length ? <ul className="space-y-3 py-3 text-sm">{account.history.map((item) => <li key={item.id} className="border-t border-[var(--rule)] pt-3"><p className="font-medium">{item.term} · {item.courseCode ?? item.courseLabel}{item.courseTopic ? ` · ${item.courseTopic}` : ""}</p><p className="mt-1 text-[var(--secondary)]">{item.room.name} · {item.verified ? "Verified record" : "Awaiting verification"}</p>{item.evidenceSource && <p className="mt-1 text-xs text-[var(--secondary)]">Source: {item.evidenceSource}</p>}</li>)}</ul> : <p className="my-3 text-sm text-[var(--secondary)]">No teaching history is recorded here. This does not establish that you are new to the course.</p>}</details>

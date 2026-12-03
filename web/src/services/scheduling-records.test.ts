@@ -12,6 +12,14 @@ import { changeSchedulingRecord, searchCourses, summarizeRooms } from "./schedul
 beforeEach(() => { vi.clearAllMocks(); });
 
 describe("scheduling records", () => {
+  it("stores explicit advisory time windows while rejecting invalid or ranked windows", async () => {
+    db.room.count.mockResolvedValue(0);
+    const body = { kind: "instructor", name: "Alex Exampleton", preferredRoomIds: [], requiredFeatures: [], preferredTimeWindows: [{ days: ["FRI"], startMinute: 600, endMinute: 720 }] };
+    await changeSchedulingRecord(body, "scheduler@unc.edu");
+    expect(db.instructorProfile.create).toHaveBeenCalledWith({ data: expect.objectContaining({ preferredTimeWindows: body.preferredTimeWindows }) });
+    await expect(changeSchedulingRecord({ ...body, preferredTimeWindows: [{ days: ["FRI"], startMinute: 700, endMinute: 600 }] })).rejects.toMatchObject({ status: 400 });
+    await expect(changeSchedulingRecord({ ...body, preferredTimeWindows: [{ ...body.preferredTimeWindows[0], seniority: true }] })).rejects.toMatchObject({ status: 400 });
+  });
   it("rejects unrecorded preference rooms before persisting a profile", async () => {
     db.room.count.mockResolvedValue(0);
     await expect(changeSchedulingRecord({ kind: "instructor", name: "Fictional instructor", preferredRoomIds: ["missing"], requiredFeatures: [] })).rejects.toMatchObject({ status: 400 });

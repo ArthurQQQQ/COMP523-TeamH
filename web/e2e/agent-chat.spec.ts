@@ -61,6 +61,36 @@ test("default chat stays disabled without a model and retains Chinese input and 
   expect(posted).toBe(false);
 });
 
+test("course quick option starts a no-CSV conversation with recorded terms", async ({ page }) => {
+  const calls: ChatRequest[] = [];
+  await interceptAssistant(page, async (route, body) => {
+    calls.push(body);
+    await route.fulfill({ json: clarificationFixture() });
+  });
+  const panel = await openChat(page);
+  await expect(panel).toContainText("AI configured");
+  await panel.getByRole("button", { name: "Find a course", exact: true }).click();
+  await expect(panel.getByLabel("Your request", { exact: true })).toHaveValue(/Show the recorded terms/);
+  await expect(panel.getByLabel("Your request", { exact: true })).toBeFocused();
+  await expect(panel.getByLabel("Course requests CSV", { exact: true })).toBeHidden();
+  expect(calls).toHaveLength(0);
+  await panel.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(panel.getByText("要查询哪个学期？", { exact: true })).toBeVisible();
+  expect(calls).toHaveLength(1);
+  expect(calls[0]).not.toHaveProperty("csv");
+  expect(calls[0].message).toContain("Do not ask me to upload a CSV");
+});
+
+test("course quick option opens deterministic search when no model is configured", async ({ page }) => {
+  await interceptAssistant(page, async (route) => route.abort(), false);
+  const panel = await openChat(page);
+  await expect(panel).toContainText("Tools mode");
+  await panel.getByRole("button", { name: "Find a course", exact: true }).click();
+  await expect(panel.getByLabel("Assistant task", { exact: true })).toHaveValue("search");
+  await expect(panel.getByRole("button", { name: "Search courses", exact: true })).toBeVisible();
+  await expect(panel.getByLabel("Course requests CSV", { exact: true })).toBeHidden();
+});
+
 test("Chinese clarification and course lookup send conversation history without CSV", async ({ page, request }) => {
   const answer = await courseFixture(request);
   const calls: ChatRequest[] = [];

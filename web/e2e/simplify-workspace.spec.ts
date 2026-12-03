@@ -28,9 +28,9 @@ test('the primary home shows Calendar first and retains Assistant jobs under the
   await navigation.getByRole('link', { name: 'Assistant', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Scheduling assistant', level: 1 })).toHaveText('How can I help?');
   const panel = page.getByLabel('Agent workspace', { exact: true });
-  await expect(panel.locator('.assistant-prompts > button')).toHaveCount(3);
+  await expect(panel.locator('.assistant-prompts > button')).toHaveCount(4);
   await expect(panel.getByRole('button', { name: 'New conversation', exact: true })).toBeHidden();
-  for (const name of ['Find a room', 'Explain a conflict', 'Plan rooms']) await expect(panel.getByRole('button', { name, exact: true })).toBeVisible();
+  for (const name of ['Find a room', 'Find a course', 'Explain a conflict', 'Plan rooms']) await expect(panel.getByRole('button', { name, exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Courses', exact: true })).toBeHidden();
   await page.getByRole('navigation', { name: 'Workspace navigation', exact: true }).getByText('More', { exact: true }).click();
   await page.getByRole('link', { name: 'Courses', exact: true }).click();

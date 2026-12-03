@@ -14,7 +14,7 @@ Snapshot v1 fields:
 
 | Field | Required meaning |
 | --- | --- |
-| `version`, `name`, `method` | `1`, bounded source name, `browser_observation` or `its_csv` |
+| `version`, `name`, `method` | `1`, bounded source name, `browser_observation`, `its_csv` or the importer’s `ical_export` |
 | `sourceUrl`, `capturedAt`, `timezone` | Safe source URL or null, actual timestamp with offset, `America/New_York` |
 | `scope` | Exact inclusive `from`/`to` dates, observed daily `startMinute`/`endMinute`, `includesRequested` boolean or null, `complete:false` |
 | `rooms` | Canonical name, observed `sourceName`, observed official `sourceSpaceId` or null, observed capacity or null |
@@ -33,6 +33,42 @@ Actual source data, raw exports, capture screenshots, cookies and credentials st
 | `unknown` | Live access is unavailable, input is unusable, or the room/date/hour is outside the observed scope. |
 
 Every answer requires a live recheck. A successful import, an empty grid or a personal SSO login does not establish complete coverage. Requested reservations, related-room blocks, blackouts and closed hours may be missing. The evidence card shows the source method, capture time, exact scope, SHA256 and separate source/application capacities. Private and unknown-visibility conflicts keep their blocking intervals but lose identifying labels, IDs, status and references before the HTTP response. The external model receives only query fields, capture time, result status and aggregate counts. Detailed source-derived prose is built on the server and is not resent as assistant history in the UI.
+
+## Import a room iCalendar export
+
+CollegeNET documents the location’s **More Actions → Subscribe** control in 25Live Pro. The vendor distinguishes an iCalendar download, which captures the returned events once, from an iCalendar subscription backed by an updating URL. Published feeds can have date, event-count and visibility settings. The public 25Live Publisher defaults do not establish the scope of a specific UNC location feed. [Location details](https://knowledge25.knowledgeowl.com/help/viewing-location-details), [iCalendar and Atom options](https://25livepub.collegenet.com/help/caluser/caluser_subscribe), [feed options](https://25livepub.collegenet.com/help/api/customfeeds).
+
+Save a download from the authorized room’s Subscribe control outside the repository. Create a private JSON import configuration with the exact room mapping and the date window observed in the portal. Set `capturedAt` to the actual download time, with an explicit UTC offset. The importer never derives range or authorization from event rows, a numeric location ID pattern or the date of conversion. Use null if the source does not show an official space ID or capacity.
+
+```json
+{
+  "name": "25Live room calendar download",
+  "room": { "name": "DX273", "sourceName": "DX-DX273", "sourceSpaceId": null, "capacity": null },
+  "from": "2046-08-21",
+  "to": "2046-08-23",
+  "source": {
+    "kind": "file",
+    "path": "/private/operator/example-room.ics",
+    "capturedAt": "2046-08-20T12:00:00Z"
+  }
+}
+```
+
+The example is fictional. If UNC authorizes a particular subscription URL for server access without interactive credentials, set the private `source` object to `{ "kind": "url", "url": "<exact approved HTTPS URL>" }`. The operator command accepts only exact HTTPS hosts `25live.collegenet.com` and `25livepub.collegenet.com`, leaves URL parameters as supplied and refuses redirects. Only use room-specific URLs retrieved from the normal UI or handed off by the responsible campus owner. The command makes one bounded GET with no application or browser credentials. The retrieval honors explicit UTF-8 or ISO-8859-1 charset headers. Local files default to UTF-8. Add `"encoding": "iso-8859-1"` inside the file source object for a capture verified with that encoding. Keep any URL query token in the private configuration. It never enters the generated snapshot, request result or model context.
+
+From `web`, with private absolute paths:
+
+```sh
+./node_modules/.bin/tsx scripts/import-25live-ical.mts "$ROOM_ICAL_CONFIG" "$ROOM_ICAL_SNAPSHOT"
+```
+
+Set `TWENTYFIVE_LIVE_ICAL_SNAPSHOT_FILE` to the generated JSON path. The operator command writes the JSON atomically with restrictive permissions. Its output lists source and capture type, a digest of received bytes, and aggregate parser counts. Query-time evidence hashes the normalized snapshot file. Queries read local files and perform no network requests or calendar writes. HTTPS mode records the retrieval time adjusted by an available HTTP cache age. That timestamp establishes when bytes were read, while the publisher’s update cadence remains unknown.
+
+The importer handles one operator-bound room per file, explicit UTC and America/New_York event times, all-day dates and overnight pieces. An explicit incompatible `LOCATION` is excluded. Use optional `"floatingTimezone": "America/New_York"` only after the source owner confirms how timezone-free values are defined. Recurrence masters, recurrence exceptions, duration-only records, unsupported time zones and ambiguous timestamps are counted as unsupported without inventing dated blocks. Cancelled and transparent entries do not block. Private or unspecified visibility uses a neutral label. Positive blocks use only the event interval when the export does not supply holds. [iCalendar standard](https://www.rfc-editor.org/info/rfc5545/).
+
+A positive overlap from the primary reviewed snapshot has priority. Otherwise a fresh iCalendar overlap can surface with its own provenance. An empty or non-overlapping iCalendar export leaves availability unknown. If the reviewed snapshot shows no recorded conflict and the feed adds no overlap, the reviewed result retains its original scope. Both sources expire after 24 hours. Explicit live requests still return unknown without a live contract.
+
+The room Atom option is a feed-discovery lead. Atom’s standard `published` and `updated` fields describe the entry, so they cannot stand in for event start and end. Ingestion requires a real authorized timed payload with a verified room/visibility contract. [Atom standard](https://www.rfc-editor.org/info/rfc4287/).
 
 ## Separate school authorization
 

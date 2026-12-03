@@ -34,14 +34,12 @@ async function readSnapshot(path: string) {
   }
 }
 
-export async function queryRoomAvailability(
-  input: RoomAvailabilityQuery,
-  { now = new Date() }: { now?: Date } = {},
+async function querySnapshot(
+  query: RoomAvailabilityQuery,
+  path: string,
+  now: Date,
+  icalOnly = false,
 ): Promise<RoomAvailabilityEvidence> {
-  const query = RoomAvailabilityQuerySchema.parse(input);
-  const path = process.env.TWENTYFIVE_LIVE_AVAILABILITY_FILE?.trim();
-  if (query.requireLive || !path) return evaluateAvailabilitySnapshot(query, null, { now });
-
   let read: Awaited<ReturnType<typeof readSnapshot>>;
   try {
     read = await readSnapshot(path);
@@ -59,8 +57,27 @@ export async function queryRoomAvailability(
     return evaluateAvailabilitySnapshot(query, null, { now, unavailableReason: "source_invalid" });
   }
   const snapshot = AvailabilitySnapshotSchema.safeParse(content);
-  if (!snapshot.success) return evaluateAvailabilitySnapshot(query, null, { now, unavailableReason: "source_invalid" });
+  if (!snapshot.success || (icalOnly && snapshot.data.method !== "ical_export")) return evaluateAvailabilitySnapshot(query, null, { now, unavailableReason: "source_invalid" });
 
   const sha256 = createHash("sha256").update(read.bytes).digest("hex");
   return evaluateAvailabilitySnapshot(query, snapshot.data, { now, sha256 });
+}
+
+export async function queryRoomAvailability(
+  input: RoomAvailabilityQuery,
+  { now = new Date() }: { now?: Date } = {},
+): Promise<RoomAvailabilityEvidence> {
+  const query = RoomAvailabilityQuerySchema.parse(input);
+  if (query.requireLive) return evaluateAvailabilitySnapshot(query, null, { now });
+
+  const primaryPath = process.env.TWENTYFIVE_LIVE_AVAILABILITY_FILE?.trim();
+  const icalPath = process.env.TWENTYFIVE_LIVE_ICAL_SNAPSHOT_FILE?.trim();
+  const primary = primaryPath ? await querySnapshot(query, primaryPath, now) : null;
+  if (primary?.status === "busy" || !icalPath) {
+    return primary ?? evaluateAvailabilitySnapshot(query, null, { now });
+  }
+
+  const ical = await querySnapshot(query, icalPath, now, true);
+  if (ical.status === "busy" || !primary || primary.source.kind === "unavailable") return ical;
+  return primary;
 }

@@ -20,8 +20,15 @@ design/developer skills, review process and resulting changes are recorded in
 
 The assistant can use the deterministic planning tool without a model. OpenRouter is optional and
 requires explicit enablement, key, model and approved usage. All proposals remain drafts: source
-coverage is unknown, and real-time 25Live access is still unimplemented. No production access or
-successful live model call is implied by this branch.
+coverage needs review. The configured 25Live iCalendar path can report observed room conflicts,
+with capture time and limited scope; an empty feed interval does not prove availability. Direct
+25Live API access and official calendar writes still need separate approval and acceptance.
+
+For the December 4 client meeting, use the [step-by-step walkthrough and requirements matrix](docs/CLIENT_DEMO_2026-12-04.md).
+The Assistant starts with four choices: **Find a room**, **Find a course**, **Explain a conflict**
+and **Plan rooms**. Faculty can save their own preferred rooms and meeting-time windows; staff
+can export all stored preferences and refresh in-app scheduling alerts. The [meeting audit](docs/2026-12-03-meeting-admin-preferences-audit.md)
+explains what is implemented and which source-priority and seniority rules the department must confirm.
 
 ## Stack
 

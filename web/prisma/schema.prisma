@@ -170,6 +170,8 @@ model InstructorProfile {
   email             String? @unique
   preferredRoomIds  String[] @default([])
   preferredBuilding String?
+  /// Advisory local-time weekday windows; fixed course times are never moved automatically.
+  preferredTimeWindows Json @default("[]")
   requiredFeatures  String[] @default([])
   notes             String?
   /// A confirmed affiliation date, never inferred from email or first login.

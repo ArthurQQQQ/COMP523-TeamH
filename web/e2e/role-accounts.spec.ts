@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 test.skip(process.env.COMP523_E2E_ROLE_ACCOUNTS !== "1", "Requires the guarded model-off demo with fictional faculty/admin accounts enabled.");
 
 interface Reservation { id: string; title: string; createdBy: string | null; source: string; status: string; roomId: string; startMinute: number; endMinute: number }
-interface Account { email: string; role: string; instructor: { id: string; preferredBuilding: string | null; preferredRoomIds: string[]; requiredFeatures: string[]; notes: string | null } | null; rooms: { id: string; name: string }[] }
+interface Account { email: string; role: string; instructor: { id: string; preferredBuilding: string | null; preferredRoomIds: string[]; preferredTimeWindows?: unknown; requiredFeatures: string[]; notes: string | null } | null; rooms: { id: string; name: string }[] }
 interface Schedule { rooms: { id: string; name: string }[]; reservations: Reservation[] }
 interface Persona { context: BrowserContext; page: Page }
 
@@ -147,7 +147,7 @@ test("independent faculty/admin accounts show scoped navigation, persist own pre
     await info.attach("role-scope-proof", { body: JSON.stringify({ faculty: { email: facultyAccount.email, role: facultyAccount.role }, administrator: { email: adminAccount.email, role: adminAccount.role }, query: { mode: result.mode, total: result.courses.total } }), contentType: "application/json" });
   } finally {
     if (original) {
-      const restored = await faculty.context.request.put("/api/account", { data: { preferredRoomIds: original.preferredRoomIds, preferredBuilding: original.preferredBuilding, requiredFeatures: original.requiredFeatures, notes: original.notes } });
+      const restored = await faculty.context.request.put("/api/account", { data: { preferredRoomIds: original.preferredRoomIds, preferredBuilding: original.preferredBuilding, preferredTimeWindows: original.preferredTimeWindows ?? [], requiredFeatures: original.requiredFeatures, notes: original.notes } });
       expect(restored.ok()).toBe(true);
     }
     await close();

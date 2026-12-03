@@ -1,4 +1,5 @@
 import type { DepartmentTableProvenance } from "./source-provenance";
+import type { PreferredTimeWindow } from "./instructor-time-preferences";
 
 export interface InstructorRecord {
   id: string;
@@ -6,6 +7,7 @@ export interface InstructorRecord {
   email: string | null;
   preferredRoomIds: string[];
   preferredBuilding: string | null;
+  preferredTimeWindows?: PreferredTimeWindow[];
   requiredFeatures: string[];
   notes: string | null;
   uncStartDate?: string | null;

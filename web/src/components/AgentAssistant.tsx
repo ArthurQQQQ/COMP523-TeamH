@@ -18,6 +18,7 @@ const MAX_CHAT_TURNS = 6;
 const PREVIEW_MESSAGE = "Preview room assignments for the attached course CSV.";
 const chatPrompts = [
   { kind: "availability", label: "Find a room", message: "Check a room's availability. Ask me for the room, date and time." },
+  { kind: "courses", label: "Find a course", message: "Help me find a course in the loaded schedule. Show the recorded terms, then ask which course code, Class Number or topic I want to search. Do not ask me to upload a CSV." },
   { kind: "conflicts", label: "Explain a conflict", message: "Explain the conflicts for a course, including overlapping dates and both sources. Ask me for the course and term." },
   { kind: "plan", label: "Plan rooms", message: "Assign rooms using instructor preferences and assignment history. Ask me to clarify the courses or term first if needed." },
 ] as const;
@@ -40,6 +41,7 @@ function isConnection(value: unknown): value is Connection {
 function PromptIcon({ kind }: { kind: typeof chatPrompts[number]["kind"] }) {
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     {kind === "availability" ? <><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5M8 8h5m-5 4h3"/></>
+      : kind === "courses" ? <><path d="M3 5c4-2 7-2 9 0 2-2 5-2 9 0v15c-4-2-7-2-9 0-2-2-5-2-9 0V5Z"/><path d="M12 5v15"/></>
       : kind === "conflicts" ? <><path d="m12 3 9 17H3L12 3Z"/><path d="M12 9v4m0 3h.01"/></>
         : <><rect x="3" y="4" width="18" height="17" rx="3"/><path d="M7 2v4m10-4v4M3 10h18m-13 5 3 3 5-5"/></>}
   </svg>;
@@ -285,6 +287,7 @@ export default function AgentAssistant({ canEdit, canUseAgent = canEdit, canPlan
       </form>
       {action === "chat" && !turns.length && !pendingMessage && <div className="assistant-prompts">{chatPrompts.filter((prompt) => canPlan || prompt.kind !== "plan").map((prompt) => <button key={prompt.label} type="button" aria-label={prompt.label} data-kind={prompt.kind} onClick={() => {
         if (connection?.mode === "tools" && prompt.kind === "conflicts") { chooseTask("conflicts"); return; }
+        if (connection?.mode === "tools" && prompt.kind === "courses") { chooseTask("search"); return; }
         if (connection?.mode === "tools" && prompt.kind === "plan") { attachCourses(); return; }
         updateMessage(prompt.message); messageField.current?.focus();
       }} className="assistant-prompt"><span className="prompt-icon"><PromptIcon kind={prompt.kind}/></span><strong>{prompt.label}</strong></button>)}</div>}

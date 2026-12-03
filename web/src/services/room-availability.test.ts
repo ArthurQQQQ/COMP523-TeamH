@@ -114,3 +114,44 @@ describe("queryRoomAvailability", () => {
     });
   });
 });
+
+describe("configured room iCalendar fallback", () => {
+  let folder: string;
+  let primary: string;
+  let fallback: string;
+
+  beforeEach(async () => {
+    folder = await mkdtemp(join(tmpdir(), "room-ical-fallback-"));
+    primary = join(folder, "primary.json");
+    fallback = join(folder, "ical.json");
+    vi.stubEnv("TWENTYFIVE_LIVE_AVAILABILITY_FILE", primary);
+    vi.stubEnv("TWENTYFIVE_LIVE_ICAL_SNAPSHOT_FILE", fallback);
+  });
+
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    await rm(folder, { recursive: true, force: true });
+  });
+
+  const icalSnapshot = { ...snapshot, method: "ical_export", scope: { ...snapshot.scope, includesRequested: null } };
+
+  it("preserves a primary source overlap when both sources have an overlap", async () => {
+    await writeFile(primary, JSON.stringify(snapshot));
+    await writeFile(fallback, JSON.stringify(icalSnapshot));
+    expect(await queryRoomAvailability(query, { now })).toMatchObject({ status: "busy", source: { method: "its_csv" } });
+  });
+
+  it("surfaces a corroboratable feed overlap when the primary has no recorded conflict", async () => {
+    await writeFile(primary, JSON.stringify({ ...snapshot, occurrences: [] }));
+    await writeFile(fallback, JSON.stringify(icalSnapshot));
+    expect(await queryRoomAvailability(query, { now })).toMatchObject({
+      status: "busy", source: { method: "ical_export", url: null },
+    });
+  });
+
+  it("does not substitute stale feed rows or downgrade an explicitly live request", async () => {
+    await writeFile(fallback, JSON.stringify({ ...icalSnapshot, capturedAt: "2046-08-10T12:00:00Z" }));
+    expect(await queryRoomAvailability(query, { now })).toMatchObject({ status: "unknown", reason: "snapshot_stale" });
+    expect(await queryRoomAvailability({ ...query, requireLive: true }, { now })).toMatchObject({ status: "unknown", reason: "live_unavailable", source: { method: "none" } });
+  });
+});

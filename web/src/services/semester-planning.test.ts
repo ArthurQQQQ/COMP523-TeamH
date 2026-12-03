@@ -28,6 +28,18 @@ beforeEach(() => {
   deps.evidence.mockResolvedValue([]);
 });
 
+describe("advisory time preferences preserve the fixed course schedule", () => {
+  it("warns outside a linked instructor's preferred window without changing the course time or eligibility", async () => {
+    deps.profiles.mockResolvedValue([{ id: "time-teacher", name: "Alex Exampleton", preferredRoomIds: [], preferredBuilding: null, requiredFeatures: [], preferredTimeWindows: [{ days: ["FRI"], startMinute: 780, endMinute: 900 }] }]);
+    const request = { ...course, instructorId: "time-teacher" };
+    const result = await previewSemesterPlan([request]);
+    expect(result.plan.assignments).toHaveLength(1);
+    expect(result.plan.assignments[0].request).toMatchObject({ days: request.days, startMinute: request.startMinute, endMinute: request.endMinute });
+    expect(result.plan.warnings.join(" ")).toContain("outside Alex Exampleton's preferred meeting-time windows");
+    expect(result.plan.warnings.join(" ")).toContain("recorded course days and times were preserved");
+  });
+});
+
 describe("server-derived published teaching evidence", () => {
   const request = { ...course, term: "2027SP", courseCode: "COMP 541", instructorName: "Montek Singh" };
   const evidence = (changes: Record<string, unknown> = {}) => ({

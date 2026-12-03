@@ -230,8 +230,8 @@ export default function BookingDialog({
           {check && (
             <p className={check.fits ? "text-emerald-700" : "text-red-700"}>
               {check.fits
-                ? `${room?.name} is free ${formatTimeRange(draft.startMinute, draft.endMinute)}${check.dates > 1 ? ` on all ${check.dates} dates` : ""}.`
-                : `${room?.name} is busy then: ${check.blockers.slice(0, 3).join(", ")}${check.blockers.length > 3 ? ", …" : ""}.`}
+                ? `No loaded conflicts for ${room?.name} ${formatTimeRange(draft.startMinute, draft.endMinute)}${check.dates > 1 ? ` on all ${check.dates} dates` : ""}. Verify current availability before booking.`
+                : `Loaded records show ${room?.name} is busy then: ${check.blockers.slice(0, 3).join(", ")}${check.blockers.length > 3 ? ", …" : ""}.`}
             </p>
           )}
           {error && <p className="rounded border border-red-200 bg-red-50 p-2 text-red-800">{error}</p>}
