@@ -5,9 +5,11 @@ import { mapReservation, mapSpace } from "@/integrations/twentyfive-live/map";
 import { prisma } from "@/lib/prisma";
 import { configuredRooms } from "@/lib/rooms";
 import type { TwentyFiveLiveEvent } from "@/integrations/twentyfive-live/types";
-import { normalizeRoomName, parseTime, weekdayOf } from "@/lib/scheduling";
+import { normalizeRoomName, parseTime, toDateString, weekdayOf } from "@/lib/scheduling";
+import { planDifferences, type PlanSlot } from "@/lib/plan";
 import { describeChanges } from "./changes";
 import { courseLabel } from "./labels";
+import { slotOf } from "./planner";
 import { recordSync } from "./sync-runs";
 
 export interface ImportResult {
@@ -18,6 +20,10 @@ export interface ImportResult {
   unchanged: number;
   /** Meetings an admin edited here; left alone unless `overwrite` is set. */
   keptLocal: string[];
+  /** Planned meetings that 25Live now has exactly as planned (a requested change went through). */
+  landed: string[];
+  /** Sections added in the planner that 25Live now has; linked to it instead of added twice. */
+  matchedPlans: string[];
   /** Meetings we imported before that 25Live no longer returns. Not deleted unless `prune` is set. */
   missing: string[];
   /** Non-course bookings (meetings, events, exams), one per date, when the source has them. */
@@ -43,6 +49,8 @@ export async function importFrom25Live(options: { term?: string; overwrite?: boo
         updated: [],
         unchanged: 0,
         keptLocal: [],
+        landed: [],
+        matchedPlans: [],
         missing: [],
         bookings: { created: 0, updated: 0, unchanged: 0, missing: 0 },
         notes: (await client.notes?.()) ?? [],
@@ -79,26 +87,54 @@ export async function importFrom25Live(options: { term?: string; overwrite?: boo
 
         const courseKey = { term: r.term, code: r.code, section: r.section };
         const courseData = { title: r.title, instructorName: r.instructorName, expectedEnrollment: r.expectedEnrollment };
-        const course = await prisma.course.upsert({
-          where: { term_code_section: courseKey },
-          create: { ...courseKey, ...courseData },
-          update: courseData,
-        });
+        // A course with a meeting planned here keeps its planned title, instructor and enrollment.
+        const found = await prisma.course.findUnique({ where: { term_code_section: courseKey }, include: { meetings: { select: { source: true } } } });
+        const course = !found
+          ? await prisma.course.create({ data: { ...courseKey, ...courseData } })
+          : found.meetings.some((m) => m.source === "LOCAL") && !options.overwrite
+            ? found
+            : await prisma.course.update({ where: { id: found.id }, data: courseData });
 
         const room = r.spaceId != null ? (roomBySpace.get(r.spaceId) ?? null) : null;
         const slot = { roomId: room?.id ?? null, days: r.days, startMinute: r.startMinute, endMinute: r.endMinute, startDate: r.startDate, endDate: r.endDate };
+        const live: PlanSlot = { ...slot, roomName: room?.name ?? null, startDate: toDateString(r.startDate), endDate: toDateString(r.endDate) };
+        const liveJson = live as unknown as Prisma.InputJsonValue;
         const label = courseLabel(course);
-        const existing = await prisma.meeting.findUnique({ where: { externalId: r.externalId }, include: { room: true } });
+        let existing = await prisma.meeting.findUnique({ where: { externalId: r.externalId }, include: { room: true } });
 
         if (!existing) {
-          await prisma.meeting.create({
-            data: { ...slot, courseId: course.id, externalId: r.externalId, source: "TWENTYFIVE_LIVE", lastSyncedAt: new Date() },
-          });
-          result.created.push(label);
-          continue;
+          // A section added in the planner before 25Live had it: link it rather than add it twice.
+          const planned = await prisma.meeting.findMany({ where: { courseId: course.id, externalId: null }, include: { room: true } });
+          const match = planned.find((p) => p.startMinute === r.startMinute && p.days.join() === r.days.join()) ?? planned[0];
+          if (match) {
+            await prisma.meeting.update({ where: { id: match.id }, data: { externalId: r.externalId, live: liveJson, lastSyncedAt: new Date() } });
+            result.matchedPlans.push(label);
+            if (!options.overwrite) {
+              if (!planDifferences(slotOf(match), live).length) {
+                await markLanded(match.id, slot);
+                result.landed.push(label);
+              }
+              continue;
+            }
+            existing = await prisma.meeting.findUniqueOrThrow({ where: { id: match.id }, include: { room: true } });
+          } else {
+            await prisma.meeting.create({
+              data: { ...slot, courseId: course.id, externalId: r.externalId, source: "TWENTYFIVE_LIVE", planStatus: "IN_25LIVE", live: liveJson, lastSyncedAt: new Date() },
+            });
+            result.created.push(label);
+            continue;
+          }
         }
         if (existing.source === "LOCAL" && !options.overwrite) {
-          result.keptLocal.push(label);
+          // Keep the plan, but remember what 25Live has so the planner can compare. When they match,
+          // the requested change went through.
+          if (!planDifferences(slotOf(existing), live).length) {
+            await markLanded(existing.id, slot);
+            result.landed.push(label);
+          } else {
+            await prisma.meeting.update({ where: { id: existing.id }, data: { live: liveJson, lastSyncedAt: new Date() } });
+            result.keptLocal.push(label);
+          }
           continue;
         }
 
@@ -109,7 +145,7 @@ export async function importFrom25Live(options: { term?: string; overwrite?: boo
           }),
           prisma.meeting.update({
             where: { id: existing.id },
-            data: { ...slot, courseId: course.id, source: "TWENTYFIVE_LIVE", lastSyncedAt: new Date() },
+            data: { ...slot, courseId: course.id, source: "TWENTYFIVE_LIVE", planStatus: "IN_25LIVE", live: liveJson, lastSyncedAt: new Date() },
           }),
         ]);
         if (changes.length) result.updated.push(label);
@@ -140,9 +176,31 @@ export async function importFrom25Live(options: { term?: string; overwrite?: boo
       ok: r.errors.length === 0,
       message:
         `${r.created.length} created, ${r.updated.length} updated, ${r.unchanged} unchanged, ${r.keptLocal.length} kept local, ` +
+        `${r.landed.length} requested changes now in 25Live, ${r.matchedPlans.length} planned sections linked, ` +
         `${r.bookings.created + r.bookings.updated + r.bookings.unchanged} bookings, ${r.errors.length} errors`,
     }),
   );
+}
+
+/** 25Live now has the plan: take its dates and mark the meeting "In 25Live". */
+async function markLanded(meetingId: string, slot: { startDate: Date; endDate: Date } & Record<string, unknown>) {
+  const m = await prisma.meeting.findUniqueOrThrow({ where: { id: meetingId }, include: { room: true } });
+  await prisma.$transaction([
+    prisma.meeting.update({
+      where: { id: meetingId },
+      data: {
+        startDate: slot.startDate,
+        endDate: slot.endDate,
+        source: "TWENTYFIVE_LIVE",
+        planStatus: "IN_25LIVE",
+        live: { ...slotOf(m), startDate: toDateString(slot.startDate), endDate: toDateString(slot.endDate) } as unknown as Prisma.InputJsonValue,
+        lastSyncedAt: new Date(),
+      },
+    }),
+    ...(m.planStatus !== "IN_25LIVE"
+      ? [prisma.changeLog.create({ data: { meetingId, field: "status", oldValue: m.planStatus, newValue: "IN_25LIVE", changedBy: "25Live", source: "TWENTYFIVE_LIVE" } })]
+      : []),
+  ]);
 }
 
 /**

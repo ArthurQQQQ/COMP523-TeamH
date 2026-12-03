@@ -37,6 +37,8 @@ import { resetAll } from "@/services/reset";
 import { syncSheet } from "@/services/sheet-sync";
 import { mockSheetPath, sheetsEnabled } from "@/integrations/google-sheets";
 import { importFrom25Live } from "@/services/twentyfive-live-import";
+import { importPlanSheet } from "@/services/planner";
+import { parseTerm } from "@/lib/plan";
 import { bold, dim, green, heading, red, table, yellow } from "./format";
 
 try {
@@ -61,7 +63,10 @@ ${bold("Data sources")} ${dim("(dummy data by default — see GOOGLE_CALENDAR_MO
   push                      Write course meetings to their room calendars
   calendar [--room R]       Events on the room calendars (--from/--to, default: this week)
   calendar diff             Where the calendars disagree with the course schedule
-  sheet push                Rewrite the events spreadsheet from the schedule
+  sheet push                Rewrite the spreadsheet (Events and Plan tabs) from the schedule
+  plan import <file> --term T [--from D --to D] [--dry-run]
+                            Bring the planning sheet (CSV download or pasted rows) into a term's
+                            plan; --from/--to are the first and last class day for a new term
   watch [--every MIN]       Keep pulling from Google Calendar (default every 5 min) and update the spreadsheet
 
 ${bold("Schedule")}
@@ -95,6 +100,7 @@ type Options = {
   start?: string;
   end?: string;
   date?: string;
+  term?: string;
   "min-capacity"?: string;
   every?: string;
   quiet?: boolean;
@@ -110,6 +116,18 @@ type Options = {
 };
 
 const commands: Record<string, (args: string[], opts: Options) => Promise<void>> = {
+  async plan([sub, file], opts) {
+    if (sub !== "import" || !file) throw new ServiceError('Usage: plan import <file> --term "Spring 2027" [--from YYYY-MM-DD --to YYYY-MM-DD] [--dry-run]');
+    const term = parseTerm(required(opts.term, "--term"));
+    if (!term) throw new ServiceError('--term must look like "2027SP" or "Spring 2027".');
+    const dryRun = Boolean(opts["dry-run"]);
+    const r = await importPlanSheet({ term, text: fs.readFileSync(file, "utf8"), startDate: opts.from, endDate: opts.to }, { actor: `cli:${os.userInfo().username}`, dryRun });
+    const color = { add: green, update: yellow, unchanged: dim, error: red } as const;
+    for (const e of r.errors) console.log(red(`  ✗ ${e}`));
+    for (const l of r.lines) console.log(color[l.action](`  ${l.action.padEnd(9)} ${l.label}  ${l.detail}`));
+    console.log(`${dryRun ? "Would add" : "Added"} ${r.added} · ${dryRun ? "would update" : "updated"} ${r.updated} · unchanged ${r.lines.filter((l) => l.action === "unchanged").length}`);
+    if (r.sheetSync) console.log(dim(r.sheetSync.message));
+  },
   async import(_args, opts) {
     if (!twentyFiveLiveEnabled()) return console.log(dim("25Live is turned off (TWENTYFIVE_LIVE_MODE=off) — skipping."));
     const r = await importFrom25Live({ overwrite: opts.overwrite, prune: opts.prune });
@@ -121,8 +139,10 @@ const commands: Record<string, (args: string[], opts: Options) => Promise<void>>
     if (r.pruned.meetings + r.pruned.bookings) console.log(`  Deleted old 25Live data: ${r.pruned.meetings} meetings · ${r.pruned.bookings} bookings`);
     for (const note of r.notes) console.log(dim(`  ${note}`));
     if (r.updated.length) console.log(`  Updated: ${r.updated.join(", ")}`);
+    if (r.landed.length) console.log(green(`  Now in 25Live as planned: ${r.landed.join(", ")}`));
+    if (r.matchedPlans.length) console.log(`  Linked planned sections to 25Live: ${r.matchedPlans.join(", ")}`);
     if (r.keptLocal.length) {
-      console.log(yellow(`  Kept your local edits to ${r.keptLocal.join(", ")} (rerun with --overwrite to take 25Live's version)`));
+      console.log(yellow(`  Planned here, different in 25Live: ${r.keptLocal.join(", ")} (see the Planner; --overwrite takes 25Live's version)`));
     }
     if (r.missing.length) console.log(yellow(`  No longer in 25Live (not deleted): ${r.missing.join(", ")}`));
     for (const e of r.errors) console.log(red(`  Could not import ${e}`));
@@ -596,6 +616,7 @@ async function main() {
       start: { type: "string" },
       end: { type: "string" },
       date: { type: "string" },
+      term: { type: "string" },
       "min-capacity": { type: "string" },
       every: { type: "string" },
       quiet: { type: "boolean" },

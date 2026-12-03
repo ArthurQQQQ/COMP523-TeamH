@@ -293,10 +293,13 @@ function to24h(time: string): string {
   return `${String(hour).padStart(2, "0")}:${m[2]}`;
 }
 
-/** UNC term codes: "2269" is Fall 2026 (2 + year + term digit). Other terms keep their code for now. */
+/**
+ * UNC term codes: "2269" is Fall 2026 (2 + year + term digit). Spring is assumed to be digit 1 ("2271" =
+ * Spring 2027); check against a Spring export. Other terms keep their code.
+ */
 function termName(code: string): string {
-  const m = /^2(\d{2})9$/.exec(code);
-  return m ? `20${m[1]}FA` : code;
+  const m = /^2(\d{2})([19])$/.exec(code);
+  return m ? `20${m[1]}${m[2] === "9" ? "FA" : "SP"}` : code;
 }
 
 /** 25Live titles are upper case: "READING AND RESEARCH" -> "Reading and Research". */

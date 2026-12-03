@@ -137,6 +137,40 @@ spaces (`SN011`), and lookups ignore spaces, hyphens and case.
 - **`push`** writes each course meeting as a weekly event on its room's calendar, tagged with a private
   `managedBy` property so `pull` doesn't count it twice. It moves the event if the room changed.
 
+## Term planner
+
+`/planner` (the "Term planner" button) replaces the department's planning spreadsheet. Each row is one
+meeting of a section: course, title, instructor, cap (the section's enrollment cap), days, time, room, a
+**status** and a **note**.
+
+- **Rooms**: one of our rooms; blank, meaning the Registrar assigns a campus classroom (not a problem); or
+  a **pre-assigned campus room** such as Carroll 0111, typed in. We can't see a campus room's other
+  bookings, so it is only checked against our own sections in it.
+- **Table or week calendar**: both edit the same plan. On the calendar, click a section to edit it or drag
+  across empty time to add one there.
+- **Import from sheet…**: copy the planning sheet's rows (with the header row: Course Num, Sec, Meeting
+  pattern, Instructor, Room, Cap, TODO, Status) and paste them in. The dialog shows what would be added
+  or updated before anything is saved; a row with a conflict comes in as a Draft. Nothing is deleted.
+  The same from the CLI: `npm run cli -- plan import plan.csv --term "Spring 2027" --dry-run`.
+
+- **Checked as you type**: the add/edit dialog shows room conflicts, rooms that are too small, and how the
+  row differs from 25Live. A conflicting row can be saved as a Draft (rearranging often passes through
+  one) but not marked Confirmed or requested.
+- **Status**: Draft → Confirmed → 25Live change requested → In 25Live. "In 25Live" is set by the app
+  when 25Live has the row exactly as planned (room, days, time); dates are not compared.
+- **Request 25Live change**: we can't write to 25Live. Before the Registrar's change deadline, the
+  department edits the course in ConnectCarolina; after it, select rows and the app writes the request for
+  the [Classroom Scheduling Request form](https://unc-ch.formstack.com/forms/classroom_scheduling_request_form)
+  (copy, paste, then "Mark as requested").
+- **Comparing with 25Live**: every import stores what 25Live has for each meeting. A planned row that
+  25Live now has as planned turns "In 25Live" by itself; one that still differs keeps its plan. A section
+  added in the planner is linked to 25Live's copy once it appears, not added twice.
+- **New term plan…** copies an earlier term's sections into a new term as Drafts.
+- Sections that only exist in the plan can be deleted; 25Live's need a change request.
+- The plan is copied to a **Plan** tab of the events spreadsheet (`plan-sheet.csv` in mock mode), in the
+  planning sheet's own column layout first, then ours (term, title, room seats, 25Live differences,
+  problems). Edit the plan in the app, not in that tab: the tab is rewritten after every change.
+
 ## Real 25Live data from an export file
 
 Until there's API access, ITS sends a one-time 25Live export ("Reservations by Date" report, saved as
@@ -212,6 +246,7 @@ web/
   src/cli/                    `npm run cli`
   src/auth.ts                 Auth.js config + admin check
   src/app/page.tsx            main schedule view
+  src/app/planner/page.tsx    term planner
   src/app/api/
     schedule/                 GET    schedule, conflicts, capacity issues
     meetings/[id]/            PATCH  change room/time (admin); { dryRun: true } previews conflicts
@@ -232,6 +267,7 @@ web/
 | FR-12 | `cli schedule --room/--day/--course` |
 | FR-11 | `dryRun` option on the PATCH endpoint (drag-and-drop UI still to build) |
 | FR-13, NFR-9 | `ChangeLog` table, written on every change |
+| Term planning | `/planner`, `services/planner.ts`, `lib/plan.ts` (status, 25Live comparison, change requests) |
 | I-8 | "last synced" line in the header, from `SyncRun` |
 | NFR-4 | `Meeting.source` (LOCAL / TWENTYFIVE_LIVE / GOOGLE_CALENDAR) |
 | NFR-6, I-5 | `auth.ts` + `ADMIN_EMAILS` |

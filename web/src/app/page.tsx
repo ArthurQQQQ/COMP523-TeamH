@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { auth, devAdmin, isAdmin, signIn, signOut } from "@/auth";
 import type { CalendarItem } from "@/components/ScheduleCalendar";
 import ScheduleExplorer from "@/components/ScheduleExplorer";
@@ -185,6 +186,10 @@ export default async function Home() {
             Last synced — 25Live: {lastSynced("TWENTYFIVE_LIVE")} · Google Calendar: {lastSynced("GOOGLE_CALENDAR")}
           </p>
         </div>
+        <div className="flex flex-wrap items-center gap-3">
+        <Link href="/planner" className="rounded border px-3 py-1 text-sm hover:bg-zinc-50">
+          Term planner →
+        </Link>
         {dev ? (
           <span className="rounded bg-amber-100 px-2 py-1 text-xs text-amber-900">Dev admin: {dev}</span>
         ) : session?.user ? (
@@ -199,6 +204,7 @@ export default async function Home() {
             <button className="rounded bg-[#4b9cd3] px-3 py-1 text-sm text-white">Sign in with Google</button>
           </form>
         )}
+        </div>
       </header>
 
       <section>
