@@ -22,11 +22,32 @@ export interface OpenRouterClient {
   complete(messages: OpenRouterMessage[], tools: OpenRouterTool[]): Promise<OpenRouterMessage>;
 }
 type Environment = Record<string, string | undefined>;
+type PriceCaps = { prompt: number; completion: number; request: number };
+
+/** Prompt/completion caps are USD per million tokens; request is USD per call. */
+function priceCaps(env: Environment): PriceCaps | undefined | null {
+  const values = [env.OPENROUTER_MAX_PRICE_PROMPT, env.OPENROUTER_MAX_PRICE_COMPLETION, env.OPENROUTER_MAX_PRICE_REQUEST];
+  if (values.every(value => value === undefined)) return undefined;
+  const decimal = /^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/iu;
+  if (values.some(value => value === undefined || !decimal.test(value.trim()) || !Number.isFinite(Number(value)))) return null;
+  const [prompt, completion, request] = values.map(value => Number(value!.trim()));
+  return { prompt, completion, request };
+}
+
+function configuration(env: Environment) {
+  const caps = priceCaps(env);
+  const freeOnly = env.COMP523_AGENT_FREE_ONLY === "true";
+  const model = env.OPENROUTER_MODEL?.trim();
+  const enabled = env.OPENROUTER_ENABLED === "true" && Boolean(env.OPENROUTER_API_KEY?.trim()) && Boolean(model)
+    && caps !== null && (!freeOnly || isFreeAgentModel(model));
+  return enabled
+    ? { mode: "model" as const, model: model!, freeOnly, maxPrice: freeOnly ? { prompt: 0, completion: 0, request: 0 } : caps }
+    : { mode: "tools" as const, model: null, freeOnly, maxPrice: undefined };
+}
 
 export function openRouterStatus(env: Environment = process.env): { mode: "tools" | "model"; model: string | null } {
-  const enabled = env.OPENROUTER_ENABLED === "true" && Boolean(env.OPENROUTER_API_KEY?.trim()) && Boolean(env.OPENROUTER_MODEL?.trim())
-    && (env.COMP523_AGENT_FREE_ONLY !== "true" || isFreeAgentModel(env.OPENROUTER_MODEL?.trim()));
-  return enabled ? { mode: "model", model: env.OPENROUTER_MODEL!.trim() } : { mode: "tools", model: null };
+  const { mode, model } = configuration(env);
+  return { mode, model };
 }
 
 /** Every message is chosen here, never copied from upstream bodies, headers, or exceptions. */
@@ -53,10 +74,10 @@ const Completion = z.object({ choices: z.array(z.object({
 
 /** Fixed OpenRouter endpoint, one configured model, one request per call, no retries. */
 export function createOpenRouter(env: Environment = process.env, transport: typeof fetch = fetch): OpenRouterClient | null {
-  const config = openRouterStatus(env);
+  const config = configuration(env);
   if (config.mode !== "model") return null;
   const key = env.OPENROUTER_API_KEY!.trim();
-  const freeOnly = env.COMP523_AGENT_FREE_ONLY === "true";
+  const freeOnly = config.freeOnly;
   const deadlineMs = freeOnly ? 45_000 : 15_000;
   return {
     async complete(messages, tools) {
@@ -73,9 +94,9 @@ export function createOpenRouter(env: Environment = process.env, transport: type
               method: "POST", headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
               signal: controller.signal, cache: "no-store", redirect: "error",
               body: JSON.stringify({ model: config.model, messages, tools, tool_choice: "auto", stream: false,
-                ...(freeOnly ? { max_tokens: 4096 } : { max_completion_tokens: 1200 }),
+                max_tokens: freeOnly ? 4096 : 1200,
                 provider: { allow_fallbacks: false, require_parameters: true,
-                  ...(freeOnly ? { max_price: { prompt: 0, completion: 0, request: 0 } } : {}) } }),
+                  ...(config.maxPrice ? { max_price: config.maxPrice } : {}) } }),
             });
           } catch {
             throw new OpenRouterError(controller.signal.aborted ? "timeout" : "network", undefined, deadlineMs / 1000);

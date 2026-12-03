@@ -11,6 +11,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="en"
+      data-appearance="light"
       className="h-full antialiased"
     >
       {/* Browser tools (e.g. Playwright codegen's data-pw-cursor) add attributes to <body> before React hydrates. */}

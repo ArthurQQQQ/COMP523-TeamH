@@ -226,7 +226,7 @@ describe("planning assistant", () => {
     const largePreview: SemesterPreview = { ...preview, plan: planSemester({ requests, rooms, busyByRoom: {} }), coverage: unknownPlanningCoverage(requests, rooms) };
     largePreview.plan.warnings.push("Coverage unknown");
     const d = deps(); d.preview.mockResolvedValue(largePreview); d.listRooms.mockResolvedValue(rooms);
-    const sent: { messages: OpenRouterMessage[]; max_completion_tokens: number; tools: unknown[] }[] = [];
+    const sent: { messages: OpenRouterMessage[]; max_tokens: number; tools: unknown[] }[] = [];
     const client = createOpenRouter({ OPENROUTER_ENABLED: "true", OPENROUTER_API_KEY: "fake-key", OPENROUTER_MODEL: "fake/model" }, async (_url, init) => {
       sent.push(JSON.parse(init!.body as string));
       return Response.json({ choices: [{ finish_reason: sent.length === 1 ? "tool_calls" : "stop", message: sent.length === 1 ? { role: "assistant", content: null, tool_calls: [call("list_rooms", {}, "rooms"), call("preview_semester_plan", {}, "preview")] } : { role: "assistant", content: "I booked FAKE999 for every course." } }] });
@@ -237,7 +237,7 @@ describe("planning assistant", () => {
     expect(result.explanation).not.toContain("FAKE999");
     expect(result.explanation).toContain("100 course requests");
     expect(sent).toHaveLength(2);
-    expect(sent.every((body) => body.max_completion_tokens === 1200)).toBe(true);
+    expect(sent.every((body) => body.max_tokens === 1200)).toBe(true);
     expect(JSON.parse(sent[0].messages[1].content!)).toMatchObject({ attachment: { attached: true, requestCount: 100 } });
     const sentText = JSON.stringify(sent);
     expect(sentText).not.toContain("PRIVATE COURSE TITLE");

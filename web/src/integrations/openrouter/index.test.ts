@@ -24,9 +24,38 @@ describe("OpenRouter adapter", () => {
     })!;
     expect(await client.complete(messages, [])).toEqual({ role: "assistant", content: "Ready" });
     expect(endpoint).toBe("https://openrouter.ai/api/v1/chat/completions");
-    expect(JSON.parse(sent!.body as string)).toMatchObject({ model: config.OPENROUTER_MODEL, max_completion_tokens: 1200, stream: false, provider: { allow_fallbacks: false, require_parameters: true } });
+    expect(JSON.parse(sent!.body as string)).toMatchObject({ model: config.OPENROUTER_MODEL, max_tokens: 1200, stream: false, provider: { allow_fallbacks: false, require_parameters: true } });
+    expect(JSON.parse(sent!.body as string)).not.toHaveProperty("max_completion_tokens");
+    expect(JSON.parse(sent!.body as string).provider).not.toHaveProperty("max_price");
     expect(JSON.parse(sent!.body as string)).not.toHaveProperty("models");
     expect(sent!.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("applies explicit paid routing ceilings without weakening strict tools or enabling fallback", async () => {
+    const transport = vi.fn<typeof fetch>(async () => Response.json(completion));
+    const caps = { OPENROUTER_MAX_PRICE_PROMPT: " 0.05 ", OPENROUTER_MAX_PRICE_COMPLETION: "0.25", OPENROUTER_MAX_PRICE_REQUEST: "0" };
+    const tools = [{ type: "function" as const, function: { name: "list_terms", description: "Read terms", strict: true as const, parameters: { type: "object", properties: {}, additionalProperties: false } } }];
+    expect(openRouterStatus({ ...config, ...caps })).toEqual({ mode: "model", model: config.OPENROUTER_MODEL });
+    await createOpenRouter({ ...config, ...caps }, transport)!.complete(messages, tools);
+    const body = JSON.parse(transport.mock.calls[0][1]!.body as string);
+    expect(body).toMatchObject({ max_tokens: 1200, tools, provider: { allow_fallbacks: false, require_parameters: true, max_price: { prompt: 0.05, completion: 0.25, request: 0 } } });
+    expect(body).not.toHaveProperty("max_completion_tokens");
+    expect(transport).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { OPENROUTER_MAX_PRICE_PROMPT: "0.05" },
+    { OPENROUTER_MAX_PRICE_PROMPT: "0.05", OPENROUTER_MAX_PRICE_COMPLETION: "0.25" },
+    { OPENROUTER_MAX_PRICE_PROMPT: "", OPENROUTER_MAX_PRICE_COMPLETION: "0.25", OPENROUTER_MAX_PRICE_REQUEST: "0" },
+    ...["-0.01", "NaN", "Infinity", "1e999", "0x10", "secret-test-key"].map(value => ({ OPENROUTER_MAX_PRICE_PROMPT: "0.05", OPENROUTER_MAX_PRICE_COMPLETION: value, OPENROUTER_MAX_PRICE_REQUEST: "0" })),
+    { OPENROUTER_MAX_PRICE_PROMPT: "0.05", OPENROUTER_MAX_PRICE_COMPLETION: "0.25", OPENROUTER_MAX_PRICE_REQUEST: "-1" },
+  ])("disables model calls for incomplete or invalid provider ceilings", caps => {
+    const transport = vi.fn<typeof fetch>();
+    const env = { ...config, ...caps };
+    expect(openRouterStatus(env)).toEqual({ mode: "tools", model: null });
+    expect(createOpenRouter(env, transport)).toBeNull();
+    expect(JSON.stringify(openRouterStatus(env))).not.toContain(config.OPENROUTER_API_KEY);
+    expect(transport).not.toHaveBeenCalled();
   });
 
   it("enforces a zero provider price and free-only model when configured for free inference", async () => {
@@ -40,6 +69,16 @@ describe("OpenRouter adapter", () => {
     expect(body).not.toHaveProperty("max_completion_tokens");
     expect(openRouterStatus({ ...free, OPENROUTER_MODEL: "openai/gpt-4.1-mini" })).toEqual({ mode: "tools", model: null });
     expect(createOpenRouter({ ...free, OPENROUTER_MODEL: "openai/gpt-4.1-mini" }, transport)).toBeNull();
+    expect(transport).toHaveBeenCalledTimes(1);
+  });
+
+  it("cannot relax free-only zero prices with otherwise valid paid ceilings", async () => {
+    const transport = vi.fn<typeof fetch>(async () => Response.json(completion));
+    const free = { ...config, OPENROUTER_MODEL: "vendor/model:free", COMP523_AGENT_FREE_ONLY: "true", OPENROUTER_MAX_PRICE_PROMPT: "0.05", OPENROUTER_MAX_PRICE_COMPLETION: "0.25", OPENROUTER_MAX_PRICE_REQUEST: "0.01" };
+    await createOpenRouter(free, transport)!.complete(messages, []);
+    const body = JSON.parse(transport.mock.calls[0][1]!.body as string);
+    expect(body).toMatchObject({ max_tokens: 4096, provider: { max_price: { prompt: 0, completion: 0, request: 0 }, allow_fallbacks: false, require_parameters: true } });
+    expect(createOpenRouter({ ...free, OPENROUTER_MAX_PRICE_PROMPT: "-1" }, transport)).toBeNull();
     expect(transport).toHaveBeenCalledTimes(1);
   });
 

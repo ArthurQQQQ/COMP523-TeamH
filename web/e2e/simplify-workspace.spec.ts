@@ -82,6 +82,8 @@ test('mobile primary actions and More stay reachable without horizontal scrollin
   const panel = page.getByLabel('Agent workspace', { exact: true });
   await expect(panel.getByRole('button', { name: 'Find a room', exact: true })).toBeVisible();
   await panel.getByRole('button', { name: 'Find a room', exact: true }).click();
+  await expect(panel.getByRole('button', { name: 'Send', exact: true })).toBeDisabled();
+  await panel.getByLabel('Your request', { exact: true }).fill('SN011, 2031-04-08, 13:00–14:00');
   await expect(panel.getByRole('button', { name: 'Send', exact: true })).toBeEnabled();
   const more = page.getByRole('navigation', { name: 'Workspace navigation', exact: true }).getByText('More', { exact: true });
   await expect(more).toBeInViewport();

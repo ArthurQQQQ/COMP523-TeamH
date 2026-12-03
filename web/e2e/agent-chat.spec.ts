@@ -61,7 +61,7 @@ test("default chat stays disabled without a model and retains Chinese input and 
   expect(posted).toBe(false);
 });
 
-test("course quick option starts a no-CSV conversation with recorded terms", async ({ page }) => {
+test("guided course lookup collects real input locally and preserves the exact submitted intent in history", async ({ page }) => {
   const calls: ChatRequest[] = [];
   await interceptAssistant(page, async (route, body) => {
     calls.push(body);
@@ -70,15 +70,71 @@ test("course quick option starts a no-CSV conversation with recorded terms", asy
   const panel = await openChat(page);
   await expect(panel).toContainText("AI configured");
   await panel.getByRole("button", { name: "Find a course", exact: true }).click();
-  await expect(panel.getByLabel("Your request", { exact: true })).toHaveValue(/Show the recorded terms/);
+  const input = panel.getByLabel("Your request", { exact: true });
+  await expect(input).toHaveValue("");
+  await expect(panel.getByText("Enter a course code, Class Number or topic. Add a term if known.", { exact: true })).toBeVisible();
+  await expect(panel.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
   await expect(panel.getByLabel("Your request", { exact: true })).toBeFocused();
   await expect(panel.getByLabel("Course requests CSV", { exact: true })).toBeHidden();
   expect(calls).toHaveLength(0);
+  const question = "请查 COMP 211";
+  const submitted = `Find stored courses for: ${question}`;
+  await input.fill(question);
   await panel.getByRole("button", { name: "Send", exact: true }).click();
   await expect(panel.getByText("要查询哪个学期？", { exact: true })).toBeVisible();
   expect(calls).toHaveLength(1);
   expect(calls[0]).not.toHaveProperty("csv");
-  expect(calls[0].message).toContain("Do not ask me to upload a CSV");
+  expect(calls[0].message).toBe(submitted);
+  await expect(panel.getByRole("article", { name: "Turn 1", exact: true }).locator(".assistant-user-message p")).toHaveText(submitted);
+  await expect(panel.locator(".assistant-task-guide")).toBeHidden();
+  await panel.getByRole("button", { name: "2026 年秋季", exact: true }).click();
+  await expect(panel.getByRole("article", { name: "Turn 2", exact: true })).toBeVisible();
+  expect(calls).toHaveLength(2);
+  expect(calls[1].message).toBe("2026FA");
+  expect(calls[1].history[0]).toEqual({ role: "user", content: submitted });
+});
+
+test("switching guided tasks never sends example text and failed retries do not duplicate the task prefix", async ({ page }) => {
+  const calls: ChatRequest[] = [];
+  await interceptAssistant(page, async (route, body) => {
+    calls.push(body);
+    if (calls.length === 1) return route.fulfill({ status: 502, json: { error: "Controlled provider failure; input retained." } });
+    return route.fulfill({ json: clarificationFixture() });
+  });
+  const panel = await openChat(page);
+  const input = panel.getByLabel("Your request", { exact: true });
+  const send = panel.getByRole("button", { name: "Send", exact: true });
+  for (const name of ["Find a room", "Find a course", "Plan rooms", "Explain a conflict"]) {
+    await panel.getByRole("button", { name, exact: true }).click();
+    await expect(input).toHaveValue("");
+    await expect(input).toBeFocused();
+    await expect(send).toBeDisabled();
+    await expect(panel.getByRole("button", { name, exact: true })).toHaveAttribute("aria-pressed", "true");
+    expect(calls).toHaveLength(0);
+    await input.fill("Text discarded when choosing the next task");
+  }
+  const question = "2026FA COMP 110";
+  const submitted = `Explain schedule conflicts for: ${question}`;
+  await input.fill(question);
+  await send.click();
+  await expect(panel.getByRole("alert")).toContainText("input retained");
+  await expect(input).toHaveValue(question);
+  await expect(panel.locator(".assistant-task-guide")).toContainText("Explain a conflict");
+  await send.click();
+  await expect(panel.getByRole("article", { name: "Turn 1", exact: true })).toBeVisible();
+  expect(calls.map(call => call.message)).toEqual([submitted, submitted]);
+  expect(calls.every(call => call.history.length === 0)).toBe(true);
+  await expect(panel.locator(".assistant-task-guide")).toBeHidden();
+
+  await panel.getByRole("button", { name: "New conversation", exact: true }).click();
+  await panel.getByRole("button", { name: "Plan rooms", exact: true }).click();
+  await input.fill("请查 COMP 541 的历史");
+  await panel.getByRole("button", { name: "Use free-form chat", exact: true }).click();
+  await expect(panel.locator(".assistant-task-guide")).toBeHidden();
+  await expect(input).toHaveValue("请查 COMP 541 的历史");
+  await send.click();
+  await expect(panel.getByRole("article", { name: "Turn 1", exact: true })).toBeVisible();
+  expect(calls[2]).toMatchObject({ message: "请查 COMP 541 的历史", history: [] });
 });
 
 test("course quick option opens deterministic search when no model is configured", async ({ page }) => {
@@ -315,6 +371,8 @@ for (const colorScheme of ["light", "dark"] as const) {
     await panel.getByRole("button", { name: "Find a room", exact: true }).click();
     await expect(panel.getByLabel("Your request", { exact: true })).toBeFocused();
     const send = panel.getByRole("button", { name: "Send", exact: true });
+    await expect(send).toBeDisabled();
+    await panel.getByLabel("Your request", { exact: true }).fill("SN011, 2026-12-04, 12:00–13:00");
     await expect(send).toBeEnabled();
     const ratios = await page.evaluate(() => {
       const rgb = (value: string) => (value.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number);

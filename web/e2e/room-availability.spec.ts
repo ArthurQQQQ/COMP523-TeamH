@@ -129,9 +129,15 @@ test('availability evidence remains readable on a narrow screen', async ({ page 
 
 test('the availability entry point requests room/date/time rather than a term', async ({ page }) => {
   const clarification = { status: 'DRAFT', mode: 'tools', preview: null, warnings: [], explanation: '请提供教室、日期以及开始和结束时间。', clarification: { reason: 'room_schedule', question: '请提供教室、日期以及开始和结束时间。', choices: [] }, activity: [] };
-  const { panel } = await openFixture(page, [clarification], false);
+  const { panel, requests } = await openFixture(page, [clarification], false);
   await panel.getByRole('button', { name: 'Find a room', exact: true }).click();
+  await expect(panel.getByText('Enter a room, date and start/end time.', { exact: true })).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Send', exact: true })).toBeDisabled();
+  expect(requests).toHaveLength(0);
+  await panel.getByLabel('Your request', { exact: true }).fill('SN011');
   await panel.getByRole('button', { name: 'Send', exact: true }).click();
   await expect(panel).toContainText('请提供教室、日期');
   await expect(panel).not.toContainText('Choose a term');
+  expect(requests).toHaveLength(1);
+  expect(requests[0].message).toBe('Check room availability for: SN011');
 });

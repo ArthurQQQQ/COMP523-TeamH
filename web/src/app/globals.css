@@ -430,7 +430,7 @@ input, textarea, select { accent-color: var(--accent); }
   .assistant-panel .notice > summary { min-height: 36px; }
 }
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-appearance="light"]) {
     --paper: #1c1c1e; --canvas: #111113; --fill: #2c2c2e;
     --ink: #fafafd; --secondary: #c0c0c8; --rule: #3e3e44;
     --purple: #c2a5ff; --purple-bg: #322642; --success: #8adfa6; --success-bg: #1e3326;
@@ -440,20 +440,20 @@ input, textarea, select { accent-color: var(--accent); }
     --error-bg: #3c2423; --error-ink: #ffb4ab; --error-rule: #6b3d37;
     --shadow-panel: 0 4px 24px rgb(0 0 0 / 10%);
   }
-  .ui-button-primary { background: #0a65ce; border-color: #0a65ce; color: #fff; }
-  .ui-button-primary:hover { background: #0756b4; border-color: #0756b4; }
-  .calendar-panel .fc-button-primary { background-color: #0a65ce !important; border-color: #0a65ce !important; color: #fff !important; }
-  .calendar-panel .fc-button-primary:not(:disabled):hover { background-color: #0756b4 !important; border-color: #0756b4 !important; }
-  .planner-app .bg-white, .planner-app dialog { background-color: var(--paper); color: var(--ink); }
-  .planner-app :is(.bg-zinc-50, .bg-gray-50, .bg-slate-50) { background-color: var(--fill); }
-  .planner-app :is(.text-zinc-900, .text-zinc-800, .text-slate-900) { color: var(--ink); }
-  .planner-app :is(.text-zinc-500, .text-zinc-600, .text-zinc-700, .text-gray-500, .text-gray-600, .text-slate-600) { color: var(--secondary); }
-  .planner-app :is(.border-zinc-200, .border-zinc-300, .border-gray-200, .divide-zinc-200 > :not(:last-child)) { border-color: var(--rule); }
-  .planner-app [class~="text-[#182c35]"] { color: var(--ink); }
-  .planner-app [class~="text-[#617583]"] { color: var(--secondary); }
-  .planner-app [class~="text-[#247da5]"] { color: var(--accent); }
-  .planner-app [class~="bg-[#edf6fb]"] { background-color: var(--pale-blue); }
-  .planner-app [class~="border-[#dfe7eb]"] { border-color: var(--rule); }
+  :root:not([data-appearance="light"]) :is(.ui-button-primary) { background: #0a65ce; border-color: #0a65ce; color: #fff; }
+  :root:not([data-appearance="light"]) :is(.ui-button-primary:hover) { background: #0756b4; border-color: #0756b4; }
+  :root:not([data-appearance="light"]) :is(.calendar-panel .fc-button-primary) { background-color: #0a65ce !important; border-color: #0a65ce !important; color: #fff !important; }
+  :root:not([data-appearance="light"]) :is(.calendar-panel .fc-button-primary:not(:disabled):hover) { background-color: #0756b4 !important; border-color: #0756b4 !important; }
+  :root:not([data-appearance="light"]) :is(.planner-app .bg-white, .planner-app dialog) { background-color: var(--paper); color: var(--ink); }
+  :root:not([data-appearance="light"]) :is(.planner-app :is(.bg-zinc-50, .bg-gray-50, .bg-slate-50)) { background-color: var(--fill); }
+  :root:not([data-appearance="light"]) :is(.planner-app :is(.text-zinc-900, .text-zinc-800, .text-slate-900)) { color: var(--ink); }
+  :root:not([data-appearance="light"]) :is(.planner-app :is(.text-zinc-500, .text-zinc-600, .text-zinc-700, .text-gray-500, .text-gray-600, .text-slate-600)) { color: var(--secondary); }
+  :root:not([data-appearance="light"]) :is(.planner-app :is(.border-zinc-200, .border-zinc-300, .border-gray-200, .divide-zinc-200 > :not(:last-child))) { border-color: var(--rule); }
+  :root:not([data-appearance="light"]) :is(.planner-app [class~="text-[#182c35]"]) { color: var(--ink); }
+  :root:not([data-appearance="light"]) :is(.planner-app [class~="text-[#617583]"]) { color: var(--secondary); }
+  :root:not([data-appearance="light"]) :is(.planner-app [class~="text-[#247da5]"]) { color: var(--accent); }
+  :root:not([data-appearance="light"]) :is(.planner-app [class~="bg-[#edf6fb]"]) { background-color: var(--pale-blue); }
+  :root:not([data-appearance="light"]) :is(.planner-app [class~="border-[#dfe7eb]"]) { border-color: var(--rule); }
 }
 @media (prefers-contrast: more) {
   :root { --secondary: var(--ink); --rule: #85858a; --nav-glass: var(--canvas); --toolbar-glass: var(--paper); }
