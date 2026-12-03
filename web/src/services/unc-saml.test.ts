@@ -1,5 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { generateKeyPairSync, randomUUID } from "node:crypto";
+import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { inflateRawSync } from "node:zlib";
 import { SignedXml } from "xml-crypto";
 import { NextRequest } from "next/server";
@@ -45,12 +48,17 @@ import { proposedUncSamlMetadata } from "@/lib/unc-saml-metadata";
 
 const origin = "https://scheduling.fictional.invalid", issuer = "https://idp.fictional.invalid/idp";
 let sp: { privateKey: string; cert: string }, idp: { privateKey: string; cert: string };
-function certificate(name: string) {
+function certificate(name: string, generateCertificate = (keyFile: string) => execFileSync("openssl", ["req", "-new", "-x509", "-key", keyFile, "-days", "2", "-subj", `/CN=${name}`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })) {
   const pair = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const privateKey = pair.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
-  // Ephemeral synthetic identities only; key stays in memory/stdin and is never logged or committed.
-  const cert = execFileSync("openssl", ["req", "-new", "-x509", "-key", "/dev/stdin", "-days", "2", "-subj", `/CN=${name}`], { input: privateKey, encoding: "utf8", stdio: ["pipe", "pipe", "ignore"] });
-  return { privateKey, cert };
+  const directory = mkdtempSync(join(tmpdir(), "comp523-saml-certificate-"));
+  try {
+    // OpenSSL3 supports PKCS#8 PEM filenames; /dev/stdin is not portable across providers.
+    // Synthetic fixture keys only: private temporary file, never logged, always removed.
+    const keyFile = join(directory, "private-key.pem");
+    writeFileSync(keyFile, privateKey, { mode: 0o600, flag: "wx" });
+    return { privateKey, cert: generateCertificate(keyFile) };
+  } finally { rmSync(directory, { recursive: true, force: true }); }
 }
 beforeAll(() => { sp = certificate("fictional-scheduling-test" ); idp = certificate("fictional-idp-test"); });
 beforeEach(() => {
@@ -89,6 +97,15 @@ async function challenge(change: Overrides = {}) {
 }
 
 describe("native UNC SAML preparation with signed fictional IdP responses", () => {
+  it("removes private temporary key material even when certificate generation fails", () => {
+    let directory = "";
+    expect(() => certificate("fictional-cleanup-failure", (keyFile) => {
+      directory = dirname(keyFile);
+      if (process.platform !== "win32") expect(statSync(keyFile).mode & 0o777).toBe(0o600);
+      throw new Error("Fictional OpenSSL failure.");
+    })).toThrow("Fictional OpenSSL failure.");
+    expect(directory).not.toBe(""); expect(existsSync(directory)).toBe(false);
+  });
   it("keeps all endpoints and the provider unavailable until explicit approval and valid HTTPS configuration", async () => {
     vi.stubEnv("UNC_SAML_APPROVED", "false"); expect(uncSamlConfig()).toBeNull(); expect(metadataGet().status).toBe(404);
     expect((await loginPost(new Request(`${origin}/api/auth/unc-saml/login`, { method: "POST" }))).status).toBe(404);
