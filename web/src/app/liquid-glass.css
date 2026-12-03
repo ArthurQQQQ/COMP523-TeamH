@@ -1,0 +1,158 @@
+/* Functional layers float over opaque scheduling content. Keep this after globals.css. */
+:root {
+  --glass-tint: rgb(255 255 255 / 66%);
+  --glass-popover: rgb(255 255 255 / 88%);
+  --glass-rim: rgb(255 255 255 / 86%);
+  --glass-highlight: rgb(255 255 255 / 68%);
+  --glass-shade: rgb(121 151 184 / 10%);
+  --glass-well: rgb(113 137 166 / 9%);
+  --glass-selected: rgb(255 255 255 / 85%);
+  --glass-ambient-blue: rgb(105 176 252 / 22%);
+  --glass-ambient-teal: rgb(108 213 200 / 15%);
+  --glass-shadow: 0 10px 32px rgb(34 58 88 / 10%), 0 2px 6px rgb(34 58 88 / 5%), inset 0 1px 0 var(--glass-highlight), inset 0 -1px 0 var(--glass-shade);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --glass-tint: rgb(35 42 54 / 64%);
+    --glass-popover: rgb(32 37 46 / 90%);
+    --glass-rim: rgb(222 237 255 / 22%);
+    --glass-highlight: rgb(238 247 255 / 21%);
+    --glass-shade: rgb(0 0 0 / 24%);
+    --glass-well: rgb(0 0 0 / 18%);
+    --glass-selected: rgb(194 221 255 / 17%);
+    --glass-ambient-blue: rgb(58 128 218 / 25%);
+    --glass-ambient-teal: rgb(52 162 167 / 14%);
+    --glass-shadow: 0 10px 36px rgb(0 0 0 / 25%), 0 2px 6px rgb(0 0 0 / 14%), inset 0 1px 0 var(--glass-highlight), inset 0 -1px 0 var(--glass-shade);
+  }
+}
+
+.planner-app {
+  background: radial-gradient(ellipse 70% 380px at 12% 0, var(--glass-ambient-blue), transparent 75%), radial-gradient(ellipse 60% 440px at 90% 90px, var(--glass-ambient-teal), transparent 76%), var(--canvas);
+}
+
+/* Solid defaults also work when the browser does not support backdrop filters. */
+.workspace-topbar,
+.mobile-navigation,
+.workspace-more-menu,
+.source-details > div,
+.assistant-composer,
+.planner-app dialog {
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  box-shadow: var(--glass-shadow);
+}
+
+.workspace-topbar {
+  position: sticky;
+  top: 12px;
+  margin: 12px 24px 0;
+  padding-inline: 20px;
+  border-radius: 24px;
+}
+#task-content { scroll-margin-top: 108px; }
+
+.desktop-navigation > .workspace-navigation {
+  padding: 4px;
+  border: 1px solid var(--glass-shade);
+  border-radius: 18px;
+  background: var(--glass-well);
+}
+
+.workspace-navigation a,
+.workspace-more > summary {
+  border-radius: 14px;
+  transition: background-color 160ms, box-shadow 160ms, color 160ms;
+}
+
+.workspace-navigation a[aria-current="page"],
+.workspace-more > summary[aria-current="page"],
+.workspace-more[open] > summary {
+  background: var(--glass-selected);
+  color: var(--accent);
+  box-shadow: inset 0 1px 0 var(--glass-highlight), 0 2px 5px var(--glass-shade);
+}
+
+.workspace-more-menu,
+.source-details > div { border-radius: 20px; }
+.assistant-composer { border-radius: 22px; }
+.assistant-composer:focus-within {
+  border-color: var(--accent);
+  box-shadow: var(--glass-shadow), 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.calendar-view-toggle { border-radius: 12px; background: var(--fill); }
+.calendar-view-toggle button { border-radius: 8px; }
+.calendar-view-toggle button[aria-pressed="true"] {
+  box-shadow: inset 0 1px 0 var(--glass-highlight), 0 2px 5px var(--glass-shade);
+}
+.planner-app dialog { border-radius: 24px; }
+.planner-app dialog::backdrop { background: rgb(8 19 34 / 36%); }
+
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .workspace-topbar,
+  .mobile-navigation,
+  .assistant-composer {
+    background: linear-gradient(145deg, var(--glass-highlight), transparent 38%, var(--glass-shade)), var(--glass-tint);
+    border-color: var(--glass-rim);
+    -webkit-backdrop-filter: blur(24px) saturate(155%);
+    backdrop-filter: blur(24px) saturate(155%);
+  }
+  .workspace-more-menu,
+  .source-details > div,
+  .planner-app dialog {
+    background: linear-gradient(145deg, var(--glass-highlight), transparent 38%), var(--glass-popover);
+    border-color: var(--glass-rim);
+    -webkit-backdrop-filter: blur(28px) saturate(140%);
+    backdrop-filter: blur(28px) saturate(140%);
+  }
+}
+
+@media (max-width: 800px) {
+  .workspace-topbar { top: 10px; margin: 10px 12px 0; min-height: 60px; padding: 8px 14px; border-radius: 20px; }
+  .workspace-brand strong { font-size: 15px; }
+  #task-content { scroll-margin-top: 90px; }
+  .mobile-navigation {
+    inset: auto 12px calc(12px + env(safe-area-inset-bottom, 0px));
+    width: auto;
+    max-width: 440px;
+    margin-inline: auto;
+    padding: 3px;
+    border-radius: 26px;
+  }
+  .mobile-navigation .workspace-navigation { padding: 2px; gap: 3px; }
+  .mobile-navigation .workspace-navigation a,
+  .mobile-navigation .workspace-more > summary { border-radius: 20px; }
+  .mobile-navigation .workspace-navigation a[aria-current="page"] {
+    background: var(--glass-selected);
+    box-shadow: inset 0 1px 0 var(--glass-highlight), 0 2px 5px var(--glass-shade);
+  }
+  .mobile-navigation .workspace-more-menu { bottom: calc(100% + 16px); }
+  .planner-app { padding-bottom: calc(106px + env(safe-area-inset-bottom, 0px)); }
+  .assistant-composer { padding: 14px; border-radius: 22px; }
+}
+
+/* Last in the cascade: never restore glass after an accessibility preference. */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .planner-app { background: var(--canvas); }
+  .workspace-topbar,
+  .mobile-navigation,
+  .workspace-more-menu,
+  .source-details > div,
+  .assistant-composer,
+  .planner-app dialog {
+    background: var(--paper);
+    border-color: var(--rule);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    box-shadow: 0 2px 8px rgb(0 0 0 / 10%);
+  }
+  .desktop-navigation > .workspace-navigation { background: var(--fill); }
+  .workspace-navigation a[aria-current="page"],
+  .mobile-navigation .workspace-navigation a[aria-current="page"],
+  .workspace-more > summary[aria-current="page"],
+  .workspace-more[open] > summary { background: var(--pale-blue); box-shadow: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .workspace-navigation a, .workspace-more > summary { transition: none; }
+}
