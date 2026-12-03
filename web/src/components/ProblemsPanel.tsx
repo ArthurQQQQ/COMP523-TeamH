@@ -1,6 +1,7 @@
 "use client";
 
-import type { ConflictGroup } from "@/lib/schedule-data";
+import type { CalendarMismatch, ConflictGroup } from "@/lib/schedule-data";
+import { formatDays } from "@/lib/scheduling";
 
 export interface CapacityProblem {
   meetingId: string;
@@ -14,19 +15,22 @@ export interface CapacityProblem {
 export default function ProblemsPanel({
   conflicts,
   capacityIssues,
+  calendarMismatches = [],
   canEdit,
   onResolve,
 }: {
   conflicts: ConflictGroup[];
   capacityIssues: CapacityProblem[];
+  /** The same class at another time or room in Google Calendar than in 25Live. */
+  calendarMismatches?: CalendarMismatch[];
   canEdit: boolean;
   onResolve: (group: ConflictGroup) => void;
 }) {
-  if (!conflicts.length && !capacityIssues.length) return null;
+  if (!conflicts.length && !capacityIssues.length && !calendarMismatches.length) return null;
   return (
     <section className="space-y-2 rounded border border-red-300 bg-red-50 p-4 text-sm text-red-900">
       <h2 className="font-semibold">
-        Problems ({conflicts.length + capacityIssues.length})
+        Problems ({conflicts.length + capacityIssues.length + calendarMismatches.length})
       </h2>
       <ul className="space-y-1.5">
         {conflicts.map((g) => (
@@ -40,6 +44,12 @@ export default function ProblemsPanel({
                 Resolve…
               </button>
             )}
+          </li>
+        ))}
+        {calendarMismatches.map((m) => (
+          <li key={`${m.meetingId}|${m.reservationIds[0]}`}>
+            Calendar doesn&apos;t match 25Live for {m.label}: Google Calendar has &ldquo;{m.calendarTitle}&rdquo; {formatDays(m.calendarDays)} {m.calendarTime} in{" "}
+            {m.calendarRoom}; 25Live has {formatDays(m.scheduleDays)} {m.scheduleTime} in {m.scheduleRoom ?? "no room"}. Not counted as a conflict.
           </li>
         ))}
         {capacityIssues.map((c) => (

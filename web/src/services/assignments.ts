@@ -90,10 +90,17 @@ export async function assignMeeting(
     result.calendarSync = { ok: true, message: "Saved here. Google Calendar writes are off, so the room calendars were not changed." };
   } else if (options.syncCalendar !== false) {
     try {
-      const push = await pushMeetingsToCalendar([meetingId]);
+      const push = await pushMeetingsToCalendar([meetingId], {
+        previous: new Map([[meetingId, { roomId: current.roomId, days: current.days, startMinute: current.startMinute }]]),
+      });
       result.calendarSync = push.failures.length
         ? { ok: false, message: push.failures[0] }
-        : { ok: true, message: `${push.created.length ? "Created" : "Updated"} the Google Calendar event (${push.mode}).` };
+        : {
+            ok: true,
+            message: push.adopted.length
+              ? `Updated the department's Google Calendar event for it (${push.mode}).`
+              : `${push.created.length ? "Created" : "Updated"} the Google Calendar event (${push.mode}).`,
+          };
     } catch (err) {
       result.calendarSync = { ok: false, message: `Saved, but the Google Calendar update failed: ${(err as Error).message}` };
     }

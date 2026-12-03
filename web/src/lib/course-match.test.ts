@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isCourseMirror, parseCourseTitle } from "./course-match";
+import { findCalendarMismatches, isCourseMirror, parseCourseTitle } from "./course-match";
 
 describe("parseCourseTitle", () => {
   it("reads the department's course event titles", () => {
@@ -12,7 +12,16 @@ describe("parseCourseTitle", () => {
     expect(parseCourseTitle("COMP 631-001 (Instructor G)")).toEqual({ code: "COMP 631", section: "001", room: null });
   });
 
+  it("reads 25Live-style names and titles without a space", () => {
+    expect(parseCourseTitle("COMP301")).toEqual({ code: "COMP 301", section: null, room: null });
+    expect(parseCourseTitle("COMP 301 001")).toEqual({ code: "COMP 301", section: "001", room: null });
+    expect(parseCourseTitle("COMP 301 001 0243")).toEqual({ code: "COMP 301", section: "001", room: null });
+    expect(parseCourseTitle("COMP 301 001 7695 2269")).toEqual({ code: "COMP 301", section: "001", room: null });
+    expect(parseCourseTitle("comp 301-001 SN011")).toEqual({ code: "COMP 301", section: "001", room: "SN011" });
+  });
+
   it("ignores events that aren't course sections", () => {
+    expect(parseCourseTitle("COMP 301 Office Hours")).toBeNull();
     expect(parseCourseTitle("COMP110 Weekly GTA/Instructor Meeting")).toBeNull();
     expect(parseCourseTitle("Faculty Meeting")).toBeNull();
     expect(parseCourseTitle("COMP 283 Review session")).toBeNull();
@@ -34,5 +43,32 @@ describe("isCourseMirror", () => {
     expect(isCourseMirror({ ...booking, days: ["TUE"], startMinute: 845 }, [c])).toBe(false);
     expect(isCourseMirror({ ...booking, days: ["TUE"], title: "COMP 562.002 - FB009" }, [c])).toBe(false);
     expect(isCourseMirror({ ...booking, days: ["TUE"], title: "Faculty Meeting" }, [c])).toBe(false);
+  });
+});
+
+describe("findCalendarMismatches", () => {
+  const course = { code: "COMP 301", section: "001", roomName: "SN011", days: ["WED" as const], startMinute: 900, endMinute: 960 };
+  const at = (title: string, startMinute: number, endMinute: number, roomName = "SN011") => ({ title, roomName, days: ["WED" as const], startMinute, endMinute });
+
+  it("finds the calendar's copy of a course at another time or in another room", () => {
+    // Google Calendar says Wed 2–3; 25Live says Wed 3–4.
+    expect(findCalendarMismatches([at("COMP301", 840, 900)], [course]).get(0)).toBe(course);
+    expect(findCalendarMismatches([at("COMP 301 001 0243", 870, 930)], [course]).get(0)).toBe(course);
+    // Same time, another room.
+    expect(findCalendarMismatches([at("COMP 301.001 - SN014", 900, 960, "SN014")], [course]).get(0)).toBe(course);
+  });
+
+  it("leaves exact copies, other sections, other courses and unrelated events alone", () => {
+    expect(findCalendarMismatches([at("COMP 301", 900, 960)], [course]).size).toBe(0);
+    expect(findCalendarMismatches([at("COMP 301.002", 840, 900)], [course]).size).toBe(0);
+    expect(findCalendarMismatches([at("COMP 311", 840, 900)], [course]).size).toBe(0);
+    expect(findCalendarMismatches([at("COMP 301 Office Hours", 840, 900)], [course]).size).toBe(0);
+    expect(findCalendarMismatches([{ ...at("COMP 301", 840, 900), days: ["FRI" as const] }], [course]).size).toBe(0);
+    // Another room and another time: not enough to call it the same class.
+    expect(findCalendarMismatches([at("COMP 301", 840, 900, "SN014")], [course]).size).toBe(0);
+  });
+
+  it("skips a course whose exact copy is also there (then the other event is something else)", () => {
+    expect(findCalendarMismatches([at("COMP 301", 900, 960), at("COMP 301", 1020, 1080)], [course]).size).toBe(0);
   });
 });

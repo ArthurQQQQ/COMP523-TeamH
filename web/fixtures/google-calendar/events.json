@@ -159,5 +159,47 @@
       "dateTime": "2026-10-07T15:00:00",
       "timeZone": "America/New_York"
     }
+  },
+  {
+    "calendarId": "sn011@mock.calendar",
+    "id": "gcal-dept-comp301",
+    "summary": "COMP 301 001",
+    "description": "Added by the department. Its time doesn't match 25Live (Mon/Wed 1:25–2:40), to show the calendar-mismatch check.",
+    "start": {
+      "dateTime": "2026-08-19T14:00:00",
+      "timeZone": "America/New_York"
+    },
+    "end": {
+      "dateTime": "2026-08-19T15:15:00",
+      "timeZone": "America/New_York"
+    },
+    "recurrence": [
+      "RRULE:FREQ=WEEKLY;BYDAY=MO,WE;UNTIL=20261208T235959Z"
+    ],
+    "organizer": {
+      "email": "department@mock.calendar",
+      "displayName": "CS Department"
+    }
+  },
+  {
+    "calendarId": "fb007@mock.calendar",
+    "id": "gcal-dept-comp455",
+    "summary": "COMP 455.001 - FB007 (Instructor F)",
+    "description": "Added by the department, like the real room calendars' course events.",
+    "start": {
+      "dateTime": "2026-08-18T09:30:00",
+      "timeZone": "America/New_York"
+    },
+    "end": {
+      "dateTime": "2026-08-18T10:45:00",
+      "timeZone": "America/New_York"
+    },
+    "recurrence": [
+      "RRULE:FREQ=WEEKLY;BYDAY=TU,TH;UNTIL=20261208T235959Z"
+    ],
+    "organizer": {
+      "email": "department@mock.calendar",
+      "displayName": "CS Department"
+    }
   }
 ]

@@ -3,8 +3,11 @@
 // a mirror of the course, not a second booking, and must not count as a conflict.
 import { normalizeRoomName, type Weekday } from "./scheduling";
 
-// Also "COMP 590.080 SN011 (Instructor F)" (no dash) and a bare "COMP 631" (no room: the calendar it's on is the room).
-const COURSE_TITLE = /^\s*COMP\s*(\d{2,3}[A-Z]?)(?:[.-](\d{3}))?(?:\s*-?\s*([A-Z]{2})\s*-?\s*(\d{2,3})\b|\s*(?:\(|$))/i;
+// Also "COMP 590.080 SN011 (Instructor F)" (no dash), a bare "COMP 631" or "COMP301" (no room: the calendar
+// it's on is the room), and 25Live-style names: "COMP 301 001", "COMP 301 001 0243 2269" (section, then
+// class number and term). Anything after the course that isn't a room or "(" — "COMP 301 Office Hours" —
+// is a different event.
+const COURSE_TITLE = /^\s*COMP\s*(\d{2,3}[A-Z]?)(?:(?:\s*[.-]\s*|\s+)(\d{3})(?!\d))?(?:\s+\d{4,5})*(?:\s*-?\s*([A-Z]{2})\s*-?\s*(\d{2,3})\b|\s*(?:\(|$))/i;
 
 export interface CourseTitle {
   code: string; // "COMP 523"
@@ -43,4 +46,40 @@ export function isCourseMirror(booking: Slot & { title: string }, courses: Cours
       c.endMinute === booking.endMinute &&
       booking.days.some((d) => c.days.includes(d)),
   );
+}
+
+/**
+ * Calendar bookings that are a course's copy with the wrong time or room: the title names a course we
+ * have (and its section, if it gives one), on a day the course meets, in the same room or at the same
+ * time, but not exactly matching. That's the same class with an out-of-date calendar entry, not a second
+ * booking. A course whose exact copy is also on the calendar is skipped: then this is something else
+ * (a review session, say). Returns booking index -> the course it copies.
+ */
+export function findCalendarMismatches<B extends Slot & { title: string }, C extends CourseSlot>(bookings: B[], courses: C[]): Map<number, C> {
+  const mirrored = new Set<C>();
+  bookings.forEach((b) => {
+    const parsed = parseCourseTitle(b.title);
+    if (!parsed) return;
+    for (const c of courses) if (isCourseMirror(b, [c])) mirrored.add(c);
+  });
+  const found = new Map<number, C>();
+  bookings.forEach((b, i) => {
+    const parsed = parseCourseTitle(b.title);
+    if (!parsed || isCourseMirror(b, courses)) return;
+    const sameTime = (c: C) => c.startMinute === b.startMinute && c.endMinute === b.endMinute;
+    const candidates = courses.filter(
+      (c) =>
+        !mirrored.has(c) &&
+        c.code === parsed.code &&
+        (parsed.section === null || c.section === parsed.section) &&
+        b.days.some((d) => c.days.includes(d)) &&
+        (c.roomName === b.roomName || sameTime(c)),
+    );
+    // Prefer the course in this room, then the one closest in time.
+    const best = candidates.sort(
+      (x, y) => Number(y.roomName === b.roomName) - Number(x.roomName === b.roomName) || Math.abs(x.startMinute - b.startMinute) - Math.abs(y.startMinute - b.startMinute),
+    )[0];
+    if (best) found.set(i, best);
+  });
+  return found;
 }

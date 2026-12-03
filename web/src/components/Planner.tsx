@@ -13,6 +13,7 @@ import {
   type PlanStatus,
 } from "@/lib/plan";
 import { formatDays, formatTimeRange, WEEKDAYS, type Weekday } from "@/lib/scheduling";
+import RoomTimeline, { type TimelineDrop, type TimelineRoom } from "./RoomTimeline";
 import ScheduleCalendar, { type CalendarItem, type SlotSelection } from "./ScheduleCalendar";
 import { followUps, sendJson } from "./schedule-actions";
 
@@ -43,6 +44,7 @@ export interface PlannerRoom {
   id: string;
   name: string;
   capacity: number;
+  category?: string | null;
 }
 
 type Filter = "all" | "problems" | "differs" | "new" | PlanStatus;
@@ -114,7 +116,7 @@ export default function Planner({
   initialDate?: string;
 }) {
   const router = useRouter();
-  const [view, setView] = useState<"table" | "calendar">("table");
+  const [view, setView] = useState<"table" | "calendar" | "rooms">("table");
   const [filter, setFilter] = useState<Filter>("all");
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -123,6 +125,7 @@ export default function Planner({
   const [copying, setCopying] = useState(false);
   const [importing, setImporting] = useState(false);
   const [deletingTerm, setDeletingTerm] = useState(false);
+  const [calendarOpen, setCalendarOpen] = useState(false);
   const [messages, setMessages] = useState<{ tone: "ok" | "error"; lines: string[] } | null>(null);
 
   const visible = useMemo(() => rows.filter((r) => matches(r, filter, query.trim())), [rows, filter, query]);
@@ -150,7 +153,24 @@ export default function Planner({
     done([`${row.code}-${row.section}: ${PLAN_STATUS_LABEL[status]}.`, ...followUps(result.data)]);
   }
 
-  const newDraft = (slot?: SlotSelection): SectionDraft => {
+  // Where a drop on the rooms view lands: one of our rooms, a campus room, or "Registrar assigns".
+  const placeIn = (roomName: string): Pick<SectionDraft, "roomId" | "campusRoom"> => {
+    if (roomName === REGISTRAR_ASSIGNS) return { roomId: null, campusRoom: "" };
+    const ours = rooms.find((r) => r.name === roomName);
+    return ours ? { roomId: ours.id, campusRoom: "" } : { roomId: null, campusRoom: roomName };
+  };
+  const timelineRooms: TimelineRoom[] = [
+    ...rooms.map((r) => ({ name: r.name, capacity: r.capacity, category: r.category ?? null })),
+    ...[...new Set(rows.map((r) => r.campusRoom).filter((c): c is string => Boolean(c)))].sort().map((name) => ({ name, capacity: null, category: "Pre-assigned campus rooms" })),
+    { name: REGISTRAR_ASSIGNS, capacity: null, category: "No room yet" },
+  ];
+  const timelineItems = items.filter((i) => visibleIds.has(i.id)).map((i) => ({ ...i, roomName: i.roomName ?? REGISTRAR_ASSIGNS }));
+  const moveTo = (id: string, to: TimelineDrop) => {
+    const row = rows.find((r) => r.id === id);
+    if (row) setEditing({ ...draftFromRow(row), ...placeIn(to.roomName), startMinute: to.startMinute, endMinute: to.endMinute });
+  };
+
+  const newDraft = (slot?: SlotSelection & { roomName?: string }): SectionDraft => {
     const termRows = rows.filter((r) => r.term === term);
     const start = termRows.map((r) => r.planned.startDate).sort()[0] ?? "";
     const end = termRows.map((r) => r.planned.endDate).sort().at(-1) ?? "";
@@ -164,8 +184,7 @@ export default function Planner({
       title: "",
       instructorName: "",
       expectedEnrollment: 40,
-      roomId: null,
-      campusRoom: "",
+      ...(slot?.roomName ? placeIn(slot.roomName) : { roomId: null, campusRoom: "" }),
       days: slot ? [slot.day] : ["TUE", "THU"],
       startMinute: slot?.startMinute ?? 9 * 60 + 30,
       endMinute: slot?.endMinute ?? 10 * 60 + 45,
@@ -224,6 +243,7 @@ export default function Planner({
               [
                 ["table", "Table"],
                 ["calendar", "Week calendar"],
+                ["rooms", "Rooms by time"],
               ] as const
             ).map(([value, label]) => (
               <button
@@ -244,6 +264,9 @@ export default function Planner({
               </button>
               <button type="button" onClick={() => setImporting(true)} className="rounded border border-zinc-300 px-3 py-1.5 hover:bg-zinc-50">
                 Import from sheet…
+              </button>
+              <button type="button" disabled={!term} onClick={() => setCalendarOpen(true)} className="rounded border border-zinc-300 px-3 py-1.5 hover:bg-zinc-50 disabled:opacity-40">
+                Update Google Calendar…
               </button>
               <button
                 type="button"
@@ -290,6 +313,22 @@ export default function Planner({
 
       {!term ? (
         <p className="text-sm text-zinc-500">No sections yet. Import from 25Live, or start a term plan with “New term plan…”.</p>
+      ) : view === "rooms" ? (
+        <RoomTimeline
+          rooms={timelineRooms}
+          items={timelineItems}
+          initialDate={initialDate}
+          onItemClick={
+            canEdit
+              ? (id) => {
+                  const row = rows.find((r) => r.id === id);
+                  if (row) setEditing(draftFromRow(row));
+                }
+              : undefined
+          }
+          onMove={canEdit ? moveTo : undefined}
+          onSlotSelect={canEdit && term ? (slot) => setEditing(newDraft({ day: slot.day as SlotSelection["day"], startMinute: slot.startMinute, endMinute: slot.endMinute, roomName: slot.roomName })) : undefined}
+        />
       ) : view === "calendar" ? (
         <div className="space-y-2">
           {canEdit && <p className="text-sm text-zinc-500">Click a section to edit it, or drag across empty time to add one there.</p>}
@@ -417,6 +456,15 @@ export default function Planner({
 
       <SectionDialog draft={editing} rooms={rooms} onClose={() => setEditing(null)} onDone={(lines) => { setEditing(null); done(lines); }} />
       <RequestDialog ids={requesting} onClose={() => setRequesting(null)} onDone={(lines) => { setRequesting(null); setSelected(new Set()); done(lines); }} />
+      <CalendarDialog
+        open={calendarOpen}
+        term={term}
+        onClose={() => setCalendarOpen(false)}
+        onDone={(lines) => {
+          setCalendarOpen(false);
+          done(lines);
+        }}
+      />
       <DeleteTermDialog
         open={deletingTerm}
         term={term}
@@ -1158,6 +1206,101 @@ function DeleteTermDialog({
           </button>
           <button type="button" disabled={busy} onClick={() => void remove()} className="rounded bg-red-700 px-3 py-1.5 text-white disabled:opacity-40">
             {busy ? "Deleting…" : `Delete ${planOnly} section(s)`}
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+interface TermCalendarPreview {
+  mode: string;
+  checked: number;
+  created: string[];
+  moved: string[];
+  updated: string[];
+  adopted: string[];
+  unchanged: number;
+  skipped: string[];
+  removedDrafts: number;
+  failures: string[];
+}
+
+/** Shows what putting the term on the room calendars would change, then does it. */
+function CalendarDialog({ open, term, onClose, onDone }: { open: boolean; term: string | null; onClose: () => void; onDone: (lines: string[]) => void }) {
+  const [preview, setPreview] = useState<TermCalendarPreview | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [wasOpen, setWasOpen] = useState(false);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) {
+      setPreview(null);
+      setError(null);
+    }
+  }
+
+  useEffect(() => {
+    if (!open || !term) return;
+    void sendJson<TermCalendarPreview>("/api/planner/calendar", { term, dryRun: true }).then((r) =>
+      r.ok && r.data ? setPreview(r.data) : setError(r.error ?? "Could not check the calendars."),
+    );
+  }, [open, term]);
+
+  const changes = preview ? preview.created.length + preview.moved.length + preview.updated.length + preview.removedDrafts : 0;
+  async function apply() {
+    if (!term) return;
+    setBusy(true);
+    const r = await sendJson<TermCalendarPreview>("/api/planner/calendar", { term });
+    setBusy(false);
+    if (!r.ok || !r.data) return setError(r.error ?? "Could not update the calendars.");
+    const d = r.data;
+    onDone([
+      `Google Calendar (${d.mode}): ${d.created.length} added, ${d.moved.length} moved, ${d.updated.length} updated${d.removedDrafts ? `, ${d.removedDrafts} draft(s) taken off` : ""}, ${d.unchanged} already right.`,
+      ...(d.failures.length ? [`Failed: ${d.failures.join("; ")}`] : []),
+    ]);
+  }
+
+  const list = (title: string, items: string[], tone: string) =>
+    items.length > 0 && (
+      <div>
+        <p className={`font-medium ${tone}`}>
+          {title} ({items.length})
+        </p>
+        <p className="text-zinc-700">{items.join(", ")}</p>
+      </div>
+    );
+
+  return (
+    <Modal open={open} title={`Update Google Calendar${term ? ` — ${termLabel(term)}` : ""}`} onClose={onClose} wide>
+      <div className="space-y-3">
+        <p className="text-zinc-600">
+          Puts every section that is <strong>Confirmed or further along</strong> on its room&apos;s Google Calendar. Drafts are left off. The department&apos;s own course
+          events are updated in place, never duplicated or deleted.
+        </p>
+        {!preview && !error && <p className="text-zinc-500">Checking the calendars…</p>}
+        {error && <p className="rounded border border-red-200 bg-red-50 p-2 text-red-800">{error}</p>}
+        {preview && (
+          <div className="max-h-72 space-y-2 overflow-y-auto rounded border border-zinc-200 bg-zinc-50 p-3 text-xs">
+            <p className="text-sm font-medium">
+              {changes ? `${changes} change(s) to the ${preview.mode === "mock" ? "demo (mock)" : "real"} calendars` : "The calendars already match."} · {preview.checked} section(s) checked ·{" "}
+              {preview.unchanged} already right
+            </p>
+            {list("Add", preview.created, "text-sky-800")}
+            {list("Move to another room's calendar", preview.moved, "text-amber-800")}
+            {list("Change the time", preview.updated, "text-amber-800")}
+            {list("Department events updated in place", preview.adopted, "text-zinc-700")}
+            {preview.removedDrafts > 0 && <p className="font-medium text-zinc-700">Take {preview.removedDrafts} draft(s) off the calendar</p>}
+            {list("Not on a calendar of ours", preview.skipped, "text-zinc-500")}
+            {list("Can't check", preview.failures, "text-red-700")}
+          </div>
+        )}
+        <div className="flex justify-end gap-2">
+          <button type="button" onClick={onClose} className="rounded border border-zinc-300 px-3 py-1.5 hover:bg-zinc-50">
+            Cancel
+          </button>
+          <button type="button" disabled={busy || !changes} onClick={() => void apply()} className="rounded bg-zinc-900 px-3 py-1.5 text-white disabled:opacity-40">
+            {busy ? "Updating…" : `Apply ${changes} change(s)`}
           </button>
         </div>
       </div>

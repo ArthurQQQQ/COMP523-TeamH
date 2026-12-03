@@ -385,7 +385,7 @@ const commands: Record<string, (args: string[], opts: Options) => Promise<void>>
   },
 
   async problems() {
-    const { conflictGroups, capacityIssues, unassigned } = await getSchedule();
+    const { conflictGroups, capacityIssues, unassigned, calendarMismatches } = await getSchedule();
     const clashes = conflictGroups.filter((g) => !g.duplicate);
     const duplicates = conflictGroups.filter((g) => g.duplicate);
     const when = (g: (typeof conflictGroups)[number]) => {
@@ -407,6 +407,12 @@ const commands: Record<string, (args: string[], opts: Options) => Promise<void>>
     console.log(heading(`Rooms too small (${capacityIssues.length})`));
     for (const c of capacityIssues) console.log(red(`  ✗ ${c.label}: ${c.expectedEnrollment} students, ${c.roomName} seats ${c.capacity}`));
     if (!capacityIssues.length) console.log(green("  none"));
+
+    console.log(heading(`Google Calendar doesn't match 25Live (${calendarMismatches.length})`));
+    for (const m of calendarMismatches) {
+      console.log(yellow(`  • ${m.label}: calendar "${m.calendarTitle}" ${formatDays(m.calendarDays)} ${m.calendarTime} in ${m.calendarRoom}; 25Live ${formatDays(m.scheduleDays)} ${m.scheduleTime} in ${m.scheduleRoom ?? "no room"}`));
+    }
+    if (!calendarMismatches.length) console.log(green("  none"));
 
     console.log(heading(`No room assigned (${unassigned.length})`));
     for (const u of unassigned) console.log(yellow(`  • ${u.label}`));

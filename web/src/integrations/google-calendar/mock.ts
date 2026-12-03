@@ -71,6 +71,15 @@ export const mockCalendarClient: CalendarClient = {
     return strip(events[index]);
   },
 
+  async moveEvent(calendarId, eventId, destinationId) {
+    const events = load();
+    const index = events.findIndex((e) => e.id === eventId && e.calendarId === calendarId);
+    if (index === -1) throw new Error(`Event ${eventId} not found in mock calendar ${calendarId}`);
+    events[index] = { ...events[index], calendarId: destinationId, updated: new Date().toISOString() };
+    save(events);
+    return strip(events[index]);
+  },
+
   async deleteEvent(calendarId, eventId) {
     save(load().filter((e) => !(e.id === eventId && e.calendarId === calendarId)));
   },

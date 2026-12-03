@@ -2,7 +2,7 @@
 // Planner page and the spreadsheet's Plan tab.
 import { getSchedule } from "@/lib/schedule-data";
 import { planDifferences, readLive, type PlanDifference, type PlanSlot, type PlanStatus } from "@/lib/plan";
-import { findConflicts, type Weekday } from "@/lib/scheduling";
+import { findConflicts, formatDays, type Weekday } from "@/lib/scheduling";
 import { courseLabel } from "./labels";
 import { campusKey, slotOf } from "./planner";
 
@@ -36,7 +36,7 @@ export interface PlanRow {
 }
 
 export async function loadPlanRows(term?: string): Promise<PlanRow[]> {
-  const { meetings, conflicts, capacityIssues } = await getSchedule(term);
+  const { meetings, conflicts, capacityIssues, calendarMismatches } = await getSchedule(term);
   const problems = new Map<string, string[]>();
   const add = (id: string, text: string) => {
     const list = problems.get(id) ?? [];
@@ -57,8 +57,12 @@ export async function loadPlanRows(term?: string): Promise<PlanRow[]> {
     add(c.otherMeetingId, `Overlaps ${label.get(c.meetingId)} in ${room}`);
   }
   const conflictIds = new Set([...conflicts, ...campusConflicts].flatMap((c) => [c.meetingId, c.otherMeetingId]));
+  for (const m of calendarMismatches) {
+    add(m.meetingId, `Google Calendar has it ${formatDays(m.calendarDays)} ${m.calendarTime} in ${m.calendarRoom}`);
+  }
   for (const c of capacityIssues) add(c.meetingId, `Cap ${c.expectedEnrollment}, ${c.roomName} seats ${c.capacity}`);
 
+  const capacityIds = new Set(capacityIssues.map((c) => c.meetingId));
   return meetings.map((m) => {
     const planned = slotOf(m);
     const live = readLive(m.live);
@@ -85,7 +89,7 @@ export async function loadPlanRows(term?: string): Promise<PlanRow[]> {
       planOnly: !m.externalId && !live,
       // No room is not a problem: the Registrar assigns campus classrooms.
       problems: problems.get(m.id) ?? [],
-      problem: conflictIds.has(m.id) ? "conflict" : problems.has(m.id) ? "capacity" : null,
+      problem: conflictIds.has(m.id) ? "conflict" : capacityIds.has(m.id) ? "capacity" : null,
     };
   });
 }

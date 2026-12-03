@@ -36,7 +36,7 @@ async function otherBuildingCourses(): Promise<OtherBuildingCourse[]> {
 
 export default async function Home() {
   const [session, schedule, elsewhere] = await Promise.all([auth(), getSchedule(), otherBuildingCourses()]);
-  const { rooms, meetings, reservations, conflicts, conflictGroups, capacityIssues, lastSyncs } = schedule;
+  const { rooms, meetings, reservations, conflicts, conflictGroups, capacityIssues, calendarMismatches, lastSyncs } = schedule;
   const dev = devAdmin();
   const canEdit = Boolean(dev) || isAdmin(session?.user?.email);
 
@@ -212,6 +212,7 @@ export default async function Home() {
           canEdit={canEdit}
           conflictGroups={conflictGroups}
           capacityIssues={capacityIssues.map((c) => ({ meetingId: c.meetingId, label: c.label, roomName: c.roomName, capacity: c.capacity, expectedEnrollment: c.expectedEnrollment }))}
+          calendarMismatches={calendarMismatches}
           rooms={rooms.map((r) => ({ id: r.id, name: r.name, capacity: r.capacity, category: r.category }))}
           items={items}
           range={searchRange(items)}

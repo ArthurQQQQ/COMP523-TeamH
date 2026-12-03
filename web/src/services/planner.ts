@@ -20,6 +20,8 @@ import { checkCapacity, conflictsForProposal, formatDays, meetingsConflict, form
 import { ServiceError } from "./errors";
 import { courseLabel } from "./labels";
 import { loadOccupants } from "./occupancy";
+import { getCalendarClient } from "@/integrations/google-calendar";
+import { pushMeetingsToCalendar, removeMeetingEvents } from "./google-calendar-sync";
 import { syncSheet, type SheetSyncResult } from "./sheet-sync";
 
 type MeetingRow = Meeting & { course: Course; room: Room | null };
@@ -57,7 +59,55 @@ export interface SaveResult {
   saved: boolean;
   id: string | null;
   check: SectionCheck;
+  calendarSync?: { ok: boolean; message: string };
   sheetSync?: SheetSyncResult;
+}
+
+const calendarWritable = () => {
+  try {
+    return getCalendarClient().canWrite;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Keeps the room calendars in step with the plan. A section that is Confirmed or further along goes on
+ * its room's Google Calendar when it is added, moved, or leaves Draft; a section back in Draft comes off
+ * (only events this app created; a department event it updated stays). Drafts are never written.
+ */
+async function syncSectionToCalendar(
+  meeting: { id: string; externalId: string | null; googleEventId: string | null; planStatus: PlanStatus },
+  before: { roomId: string | null; days: Weekday[]; startMinute: number; planStatus: PlanStatus } | null,
+  slotChanged: boolean,
+): Promise<{ ok: boolean; message: string } | undefined> {
+  const draft = meeting.planStatus === "DRAFT";
+  const wantsPush = !draft && (slotChanged || !before || before.planStatus === "DRAFT");
+  const wantsRemove = draft && Boolean(meeting.googleEventId);
+  if (!wantsPush && !wantsRemove) return undefined;
+  if (!calendarWritable()) {
+    return wantsPush ? { ok: true, message: "Google Calendar writes are off, so the room calendar was not changed." } : undefined;
+  }
+  try {
+    if (wantsRemove) {
+      const r = await removeMeetingEvents([meeting]);
+      await prisma.meeting.update({ where: { id: meeting.id }, data: { googleEventId: null } });
+      return { ok: true, message: r.removed ? "Back to Draft: removed its Google Calendar event." : "Back to Draft: the department's calendar event was left as it is." };
+    }
+    const previous = before ? new Map([[meeting.id, { roomId: before.roomId, days: before.days, startMinute: before.startMinute }]]) : undefined;
+    const p = await pushMeetingsToCalendar([meeting.id], { previous });
+    if (p.failures.length) return { ok: false, message: `Saved, but Google Calendar wasn't updated: ${p.failures[0]}` };
+    const where = `(${p.mode})`;
+    if (p.adopted.length) return { ok: true, message: `Updated the department's Google Calendar event ${p.adopted[0].replace(/^\S+ \S+ /, "")} ${p.moved.length ? "and moved it to the new room's calendar " : ""}${where}.` };
+    if (p.created.length) return { ok: true, message: `Added to the room's Google Calendar ${where}.` };
+    if (p.moved.length) return { ok: true, message: `Moved to the new room's Google Calendar ${where}.` };
+    if (p.updated.length) return { ok: true, message: `Updated the Google Calendar event ${where}.` };
+    if (p.removed.length) return { ok: true, message: `No room in our buildings now, so its Google Calendar event was removed ${where}.` };
+    if (p.skipped.length) return { ok: true, message: `Not on Google Calendar: ${p.skipped[0].replace(/^[^:]+: /, "")}.` };
+    return { ok: true, message: `Google Calendar already matches ${where}.` };
+  } catch (err) {
+    return { ok: false, message: `Saved, but Google Calendar wasn't updated: ${(err as Error).message}` };
+  }
 }
 
 type SlotSource = { room: { name: string } | null; campusRoom?: string | null; days: Weekday[]; startMinute: number; endMinute: number; startDate: Date; endDate: Date };
@@ -118,7 +168,8 @@ async function checkSection(input: SectionInput, existing: MeetingRow | null): P
   const seen = new Set<string>();
   const conflicts = conflictsForProposal(slot, occupants)
     .map((c) => ({ with: labelById.get(c.otherMeetingId)!, days: c.days }))
-    .filter((c) => !seen.has(c.with) && seen.add(c.with));
+    .filter((c) => !seen.has(c.with) && seen.add(c.with))
+    .sort((a, b) => a.with.localeCompare(b.with));
   const capacityIssue = checkCapacity(id, room, input.expectedEnrollment);
 
   const live = readLive(existing?.live);
@@ -143,7 +194,7 @@ function describe(m: { days: Weekday[]; startMinute: number; endMinute: number; 
 export async function saveSection(
   id: string | null,
   input: SectionInput,
-  options: { actor: string; dryRun?: boolean; syncSheet?: boolean },
+  options: { actor: string; dryRun?: boolean; syncSheet?: boolean; syncCalendar?: boolean },
 ): Promise<SaveResult> {
   const existing = id ? await prisma.meeting.findUnique({ where: { id }, include: { course: true, room: true } }) : null;
   if (id && !existing) throw new ServiceError("Section not found.", 404);
@@ -203,6 +254,9 @@ export async function saveSection(
 
   result.saved = true;
   result.id = saved.id;
+  if (options.syncCalendar !== false) {
+    result.calendarSync = await syncSectionToCalendar(saved, existing, !existing || describe(existing) !== describe(after));
+  }
   if (options.syncSheet !== false) result.sheetSync = await syncSheet();
   return result;
 }
@@ -213,6 +267,7 @@ export async function deleteSection(id: string, options: { actor: string; syncSh
   if (!m) throw new ServiceError("Section not found.", 404);
   if (m.externalId || m.live) throw new ServiceError("This section is in 25Live. Ask the Registrar to cancel it with a change request instead.");
   const label = courseLabel(m.course);
+  if (m.googleEventId && calendarWritable()) await removeMeetingEvents([m]).catch(() => undefined);
   await prisma.$transaction(async (tx) => {
     await tx.changeLog.create({ data: { field: "plan", oldValue: `${label}: ${describe(m)}`, newValue: `Deleted ${label} (${m.course.term})`, changedBy: options.actor } });
     await tx.meeting.delete({ where: { id } });
@@ -442,7 +497,8 @@ export async function importPlanSheet(
       }
       if (result.check.capacity) notes.push(`cap ${result.check.capacity.expectedEnrollment} > ${result.check.capacity.capacity} seats`);
       if (where.campusRoom) notes.push(`campus room ${where.campusRoom}`);
-      if (!options.dryRun) await saveSection(existing?.id ?? null, wanted, { actor: `${options.actor} (sheet import)`, syncSheet: false });
+      // Bulk: the calendar is updated when sections are saved one by one, not by an import.
+      if (!options.dryRun) await saveSection(existing?.id ?? null, wanted, { actor: `${options.actor} (sheet import)`, syncSheet: false, syncCalendar: false });
       if (existing) updated++;
       else added++;
       lines.push({ line: row.line, label, action: existing ? "update" : "add", detail: [...changes, ...notes].join("; ") || "new section" });
@@ -463,6 +519,8 @@ export async function deleteTermPlan(term: string, options: { actor: string }): 
   if (!meetings.length) throw new ServiceError(`${term} has no sections.`, 404);
   const planOnly = meetings.filter((m) => !m.externalId && !m.live);
   if (!planOnly.length) throw new ServiceError(`Every section of ${term} is in 25Live, so there's nothing to delete here.`);
+  const onCalendar = planOnly.filter((m) => m.googleEventId);
+  if (onCalendar.length && calendarWritable()) await removeMeetingEvents(onCalendar).catch(() => undefined);
   await prisma.$transaction([
     prisma.changeLog.create({
       data: { field: "plan", oldValue: `${planOnly.length} planned section(s)`, newValue: `Deleted the ${term} plan`, changedBy: options.actor },
@@ -471,4 +529,48 @@ export async function deleteTermPlan(term: string, options: { actor: string }): 
     prisma.course.deleteMany({ where: { term, meetings: { none: {} } } }),
   ]);
   return { term, deleted: planOnly.length, kept: meetings.length - planOnly.length, sheetSync: await syncSheet() };
+}
+
+export interface TermCalendarResult {
+  mode: string;
+  /** Sections Confirmed or further along that were checked. */
+  checked: number;
+  created: string[];
+  moved: string[];
+  updated: string[];
+  /** Department events that are (or would be) updated in place. */
+  adopted: string[];
+  unchanged: number;
+  /** Not on any calendar of ours (no room, or a campus room). */
+  skipped: string[];
+  /** Drafts whose event (one this app added) comes off. */
+  removedDrafts: number;
+  failures: string[];
+}
+
+/**
+ * Puts a whole term on the room calendars: every section Confirmed or further along is added, moved, or
+ * updated, and Drafts this app had put on a calendar come off. With dryRun, only says what would change.
+ */
+export async function syncTermCalendar(term: string, options: { dryRun?: boolean }): Promise<TermCalendarResult> {
+  if (!calendarWritable()) throw new ServiceError("Google Calendar writes are off (GOOGLE_CALENDAR_WRITE is not true), so the room calendars can't be updated from here.");
+  const meetings = await prisma.meeting.findMany({ where: { course: { term } }, select: { id: true, planStatus: true, googleEventId: true, externalId: true } });
+  if (!meetings.length) throw new ServiceError(`${term} has no sections.`, 404);
+  const going = meetings.filter((m) => m.planStatus !== "DRAFT");
+  const drafts = meetings.filter((m) => m.planStatus === "DRAFT" && m.googleEventId);
+  const push = going.length ? await pushMeetingsToCalendar(going.map((m) => m.id), { dryRun: options.dryRun }) : null;
+  const removed = drafts.length ? await removeMeetingEvents(drafts, { dryRun: options.dryRun }) : { removed: 0, kept: 0 };
+  if (!options.dryRun && drafts.length) await prisma.meeting.updateMany({ where: { id: { in: drafts.map((m) => m.id) } }, data: { googleEventId: null } });
+  return {
+    mode: push?.mode ?? getCalendarClient().mode,
+    checked: going.length,
+    created: push?.created ?? [],
+    moved: push?.moved ?? [],
+    updated: push?.updated ?? [],
+    adopted: push?.adopted ?? [],
+    unchanged: push?.unchanged ?? 0,
+    skipped: push?.skipped ?? [],
+    removedDrafts: removed.removed,
+    failures: push?.failures ?? [],
+  };
 }

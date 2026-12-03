@@ -49,6 +49,14 @@ export function meetingToEvent(m: EventMeeting): CalendarEvent {
   };
 }
 
+/**
+ * True for a department event this app took over (see pushMeetingsToCalendar): it's managed now, but it
+ * was someone else's, so the app updates it and never deletes it.
+ */
+export function isAdopted(event: CalendarEvent): boolean {
+  return event.extendedProperties?.private?.adopted === "true";
+}
+
 /** The meeting key of an event this app manages, or null for everyone else's events. */
 export function managedKey(event: CalendarEvent): string | null {
   const props = event.extendedProperties?.private;

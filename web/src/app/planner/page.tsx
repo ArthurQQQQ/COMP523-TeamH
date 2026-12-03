@@ -16,7 +16,7 @@ export default async function PlannerPage({ searchParams }: { searchParams: Prom
     searchParams,
     auth(),
     planTerms(),
-    prisma.room.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true, capacity: true } }),
+    prisma.room.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true, capacity: true, category: true } }),
   ]);
   const term = asked && terms.includes(asked) ? asked : (terms.at(-1) ?? null);
   const rows = term ? await loadPlanRows(term) : [];

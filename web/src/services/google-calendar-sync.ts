@@ -9,13 +9,17 @@ import {
   eventDifferences,
   eventToSlot,
   htmlToText,
+  isAdopted,
   managedKey,
+  MANAGED_BY,
   meetingToEvent,
   roomResponse,
   type CalendarEvent,
   type EventMeeting,
 } from "@/lib/calendar-events";
+import { parseCourseTitle } from "@/lib/course-match";
 import { prisma } from "@/lib/prisma";
+import type { Weekday } from "@/lib/scheduling";
 import { configuredRooms, parseRoomCalendarName } from "@/lib/rooms";
 import { ServiceError } from "./errors";
 import { courseLabel } from "./labels";
@@ -220,55 +224,136 @@ export interface PushResult {
   unchanged: number;
   skipped: string[];
   failures: string[];
+  /** Department events that were updated in place instead of adding a second event. */
+  adopted: string[];
 }
 
-/** Creates, updates, or moves the event on the room calendar for each meeting (all meetings if omitted). */
-export async function pushMeetingsToCalendar(meetingIds?: string[]): Promise<PushResult> {
+/** Where a meeting was before an edit, to find the department's own event for it. */
+export interface PreviousSlot {
+  roomId: string | null;
+  days: Weekday[];
+  startMinute: number;
+}
+
+/**
+ * The department's own event for this course (e.g. "COMP 301.001 - SN011 (Instructor D)"), if a room
+ * calendar has one: on the meeting's new or old room calendar, during the term, on a day it meets. The
+ * one at the old start time wins. Updating it beats adding a second event next to it.
+ */
+async function findDepartmentCopy(client: CalendarClient, m: MeetingWithCourse, rooms: Room[], previous?: PreviousSlot): Promise<LocatedEvent | undefined> {
+  const calendarOf = (roomId: string | null | undefined) => rooms.find((r) => r.id === roomId)?.googleCalendarId ?? null;
+  const calendars = [...new Set([calendarOf(previous?.roomId), calendarOf(m.roomId)].filter((c): c is string => Boolean(c)))];
+  const days = new Set([...m.days, ...(previous?.days ?? [])]);
+  const timeMin = m.startDate.toISOString();
+  const timeMax = new Date(m.endDate.getTime() + 86_400_000).toISOString();
+  const found: (LocatedEvent & { start: number })[] = [];
+  for (const calendarId of calendars) {
+    for (const event of await client.listEvents(calendarId, { timeMin, timeMax, expandRecurring: false })) {
+      if (managedKey(event) || event.status === "cancelled") continue;
+      const parsed = parseCourseTitle(event.summary ?? "");
+      const slot = eventToSlot(event);
+      if (!parsed || !slot || parsed.code !== m.course.code || (parsed.section !== null && parsed.section !== m.course.section)) continue;
+      if (!slot.days.some((d) => days.has(d)) || slot.endDate < m.startDate || slot.startDate > m.endDate) continue;
+      found.push({ calendarId, event, start: slot.startMinute });
+    }
+  }
+  const want = previous?.startMinute ?? m.startMinute;
+  return found.sort((a, b) => Math.abs(a.start - want) - Math.abs(b.start - want))[0];
+}
+
+/** Keeps the department's title, with the room in it changed: "COMP 301.001 - SN011 (…)" -> "… - SN014 (…)". */
+function retitle(summary: string, newRoom: string | null): string {
+  const room = parseCourseTitle(summary)?.room;
+  if (!room || !newRoom) return summary;
+  const pattern = new RegExp(room.replace(/^([A-Z]+)(\d+)$/i, "$1[\\s-]*$2"), "i");
+  return summary.replace(pattern, newRoom);
+}
+
+/**
+ * Creates, updates, or moves the event on the room calendar for each meeting (all meetings if omitted).
+ * When the app has no event for a meeting yet but the department does, that event is updated in place
+ * (and marked as taken over) rather than adding a duplicate. Department events are never deleted.
+ */
+export async function pushMeetingsToCalendar(
+  meetingIds?: string[],
+  options: { previous?: Map<string, PreviousSlot>; dryRun?: boolean } = {},
+): Promise<PushResult> {
   const client = getCalendarClient();
   if (!client.canWrite) {
     throw new ServiceError("Writing to Google Calendar is turned off (GOOGLE_CALENDAR_WRITE is not true).");
   }
+  const dry = Boolean(options.dryRun);
   const rooms = await prisma.room.findMany();
   const [meetings, managed] = await Promise.all([
-    prisma.meeting.findMany({ where: meetingIds ? { id: { in: meetingIds } } : undefined, include: { course: true, room: true } }),
+    prisma.meeting.findMany({ where: meetingIds ? { id: { in: meetingIds } } : undefined, include: { course: true, room: true }, orderBy: { course: { code: "asc" } } }),
     listManagedEvents(client, rooms),
   ]);
-  const result: PushResult = { mode: client.mode, created: [], updated: [], moved: [], removed: [], unchanged: 0, skipped: [], failures: [] };
+  const result: PushResult = { mode: client.mode, created: [], updated: [], moved: [], removed: [], unchanged: 0, skipped: [], failures: [], adopted: [] };
 
   for (const m of meetings) {
     const label = courseLabel(m.course);
     const target = m.room?.googleCalendarId ?? null;
-    const existing = findEventFor(m, managed);
-    const desired = meetingToEvent(toEventMeeting(m));
+    let existing = findEventFor(m, managed);
+    let adopted = existing ? isAdopted(existing.event) : false;
     try {
+      if (!existing) {
+        existing = await findDepartmentCopy(client, m, rooms, options.previous?.get(m.id));
+        adopted = Boolean(existing);
+      }
+      const desired = meetingToEvent(toEventMeeting(m));
+      if (adopted && existing) {
+        // Keep the department's own title and description; only when and where change.
+        desired.summary = retitle(existing.event.summary ?? desired.summary!, m.room?.name ?? null);
+        desired.description = existing.event.description ?? undefined;
+        desired.extendedProperties = { private: { managedBy: MANAGED_BY, scheduleKey: scheduleKey(m), adopted: "true" } };
+      }
+      // A department event already at the right time in the right room is left exactly as it is.
+      const inPlace = adopted && existing && existing.calendarId === target && sameSlot(existing.event, m);
+      const takeOver = () => {
+        if (adopted && existing && !isAdopted(existing.event)) result.adopted.push(`${label} ("${existing.event.summary}")`);
+      };
       let eventId: string | null | undefined = existing?.event.id;
       if (!target) {
-        if (existing) {
-          await client.deleteEvent(existing.calendarId, existing.event.id!);
+        if (existing && !adopted) {
+          if (!dry) await client.deleteEvent(existing.calendarId, existing.event.id!);
           result.removed.push(label);
+          eventId = null;
         } else {
-          result.skipped.push(`${label}: ${m.room ? `${m.room.name} has no calendar` : "no room"}`);
+          result.skipped.push(`${label}: ${m.room ? `${m.room.name} has no calendar` : "no room in our buildings"}${existing ? " (the department's event was left as it is)" : ""}`);
+          if (!existing) eventId = null;
         }
-        eventId = null;
+      } else if (inPlace) {
+        result.unchanged++;
+        eventId = isAdopted(existing!.event) ? eventId : m.googleEventId;
       } else if (existing && existing.calendarId !== target) {
-        await client.deleteEvent(existing.calendarId, existing.event.id!);
-        eventId = (await client.insertEvent(target, desired)).id;
+        if (!dry) {
+          await client.moveEvent(existing.calendarId, existing.event.id!, target);
+          eventId = (await client.updateEvent(target, existing.event.id!, desired)).id;
+        }
+        takeOver();
         result.moved.push(label);
       } else if (!existing) {
-        eventId = (await client.insertEvent(target, desired)).id;
+        if (!dry) eventId = (await client.insertEvent(target, desired)).id;
         result.created.push(label);
-      } else if (eventDifferences(existing.event, desired).length) {
-        eventId = (await client.updateEvent(target, existing.event.id!, desired)).id;
+      } else if (adopted ? !sameSlot(existing.event, m) : eventDifferences(existing.event, desired).length) {
+        if (!dry) eventId = (await client.updateEvent(target, existing.event.id!, desired)).id;
+        takeOver();
         result.updated.push(label);
       } else {
         result.unchanged++;
       }
-      await prisma.meeting.update({ where: { id: m.id }, data: { googleEventId: eventId ?? null, lastSyncedAt: new Date() } });
+      if (!dry) await prisma.meeting.update({ where: { id: m.id }, data: { googleEventId: eventId ?? null, lastSyncedAt: new Date() } });
     } catch (err) {
       result.failures.push(`${label}: ${(err as Error).message}`);
     }
   }
   return result;
+}
+
+/** The event happens when the meeting does: same weekdays, start and end (dates aren't compared). */
+function sameSlot(event: CalendarEvent, m: { days: Weekday[]; startMinute: number; endMinute: number }): boolean {
+  const slot = eventToSlot(event);
+  return Boolean(slot) && slot!.startMinute === m.startMinute && slot!.endMinute === m.endMinute && [...slot!.days].sort().join() === [...m.days].sort().join();
 }
 
 export function pushAllToCalendar(): Promise<PushResult> {
@@ -342,4 +427,32 @@ export async function listCalendarEvents(options: { room?: string; window?: { fr
     })),
   );
   return { mode: client.mode, window, perRoom };
+}
+
+/**
+ * Removes the events this app created for these meetings (when a planned section is deleted or goes back
+ * to Draft). Department events the app took over are left on the calendar.
+ */
+export async function removeMeetingEvents(
+  meetings: { id: string; externalId: string | null; googleEventId: string | null }[],
+  options: { dryRun?: boolean } = {},
+): Promise<{ removed: number; kept: number }> {
+  const client = getCalendarClient();
+  if (!client.canWrite || !meetings.length) return { removed: 0, kept: 0 };
+  const rooms = await prisma.room.findMany();
+  const managed = await listManagedEvents(client, rooms);
+  let removed = 0;
+  let kept = 0;
+  for (const m of meetings) {
+    const key = scheduleKey(m);
+    const event = (m.googleEventId ? managed.find((e) => e.event.id === m.googleEventId) : undefined) ?? managed.find((e) => managedKey(e.event) === key);
+    if (!event) continue;
+    if (isAdopted(event.event)) {
+      kept++;
+      continue;
+    }
+    if (!options.dryRun) await client.deleteEvent(event.calendarId, event.event.id!);
+    removed++;
+  }
+  return { removed, kept };
 }

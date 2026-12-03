@@ -108,6 +108,13 @@ thing. Edit those JSON files to try other scenarios.
     `GOOGLE_CALENDAR_MODE="live"`. Calendar events like "COMP 562 - FB009 (…)" are recognized as the same
     course, so they don't count as conflicts.
 
+How a calendar event is matched to a course: its title must name the course — "COMP 301", "COMP301",
+"COMP 301.001 - SN011 (…)", "COMP 301-001", or 25Live-style "COMP 301 001 0243" (anything else after the
+course number, like "COMP 301 Office Hours", makes it a different event). An event like that in the
+course's room at the course's time is the calendar's copy. One on a day the course meets but at another
+time (same room) or in another room (same time) is reported as **"Calendar doesn't match 25Live"**, not
+as a room conflict, so the department can fix the calendar.
+
 Scenarios built into the data:
 
 | What | Where it shows up |
@@ -118,6 +125,8 @@ Scenarios built into the data:
 | COMP 421 has 48 students in FB008 (21 seats) | `problems` (too small) |
 | COMP 560 has no room in 25Live | `problems` (unassigned) |
 | COMP 210's event sits on SN014's calendar, but 25Live says FB009 | `calendar diff` → `push` moves it |
+| The department's "COMP 301 001" event says Mon/Wed 2:00–3:15; 25Live says 1:25–2:40 | `problems` (calendar doesn't match 25Live) |
+| The department's own "COMP 455.001 - FB007" event | Move COMP 455 in the planner as Confirmed: that event is updated and moved |
 | SN011/SN014/SN115 calendar names disagree with `config/rooms.json` on seats | warning on `pull` |
 
 ### Rooms
@@ -146,8 +155,19 @@ meeting of a section: course, title, instructor, cap (the section's enrollment c
 - **Rooms**: one of our rooms; blank, meaning the Registrar assigns a campus classroom (not a problem); or
   a **pre-assigned campus room** such as Carroll 0111, typed in. We can't see a campus room's other
   bookings, so it is only checked against our own sections in it.
-- **Table or week calendar**: both edit the same plan. On the calendar, click a section to edit it or drag
-  across empty time to add one there.
+- **Table, week calendar, or rooms by time**: all three edit the same plan. On the calendar, click a
+  section to edit it or drag across empty time to add one. On rooms by time (one day, every room), drag a
+  section to another time or room, or drag across a room's empty time to add one; either opens the edit
+  dialog with the new place filled in and checked, so nothing moves until you save.
+- **Google Calendar**: a section that is Confirmed or further along goes on its room's Google Calendar when
+  it is added, moved, or leaves Draft; Drafts never do, and one going back to Draft comes off. If the
+  department already has its own event for the course on the room calendar (e.g. "COMP 301.001 - SN011
+  (…)"), that event is updated (and moved to the new room's calendar) instead of adding a second one; the
+  app never deletes the department's events. Needs `GOOGLE_CALENDAR_WRITE=true` with a live calendar;
+  the demo (`npm run dev:demo`) writes to its fake calendar, so this can be tried safely.
+  **Update Google Calendar…** does the same for a whole term at once (e.g. after **Import from sheet…**,
+  which never writes to the calendar itself): it first lists what would be added, moved, or changed, and
+  applies it only when you confirm. Department events already at the right time are left untouched.
 - **Import from sheet…**: copy the planning sheet's rows (with the header row: Course Num, Sec, Meeting
   pattern, Instructor, Room, Cap, TODO, Status) and paste them in. The dialog shows what would be added
   or updated before anything is saved; a row with a conflict comes in as a Draft. Nothing is deleted.

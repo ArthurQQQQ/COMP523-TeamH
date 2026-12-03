@@ -38,3 +38,5 @@ export const ImportBody = z.object({
 export const RequestBody = z.object({ ids: z.array(z.string()).min(1).max(500), markRequested: z.boolean().optional() });
 
 export const DeleteTermBody = z.object({ term });
+
+export const TermCalendarBody = z.object({ term, dryRun: z.boolean().optional() });
