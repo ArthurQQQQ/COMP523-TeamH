@@ -273,6 +273,40 @@ describe("Chinese conversational scheduling Agent", () => {
     expect(result.conflicts?.items[0].sides.map((side) => side.externalId)).toEqual(["R-1001", "gcal-colloquium"]);
   });
 
+  it("offers checked alternatives to faculty for one verified course during conflict review", async () => {
+    const d = dependencies();
+    const review: ConflictReview = {
+      generatedAt: "2026-12-05T00:00:00Z",
+      counts: { overlap: 1, possibleDuplicate: 0, sourceDisagreement: 0 },
+      omittedItems: 0,
+      items: [],
+    };
+    d.reviewCourseConflicts.mockResolvedValue(review);
+    const getCourseConflictOptions = vi.fn<NonNullable<PlanningAssistantDependencies["getCourseConflictOptions"]>>()
+      .mockResolvedValue({
+        course: { id: "course-1", code: "COMP 790", section: "001", term: "2027SP", classNumber: "00123", title: "Special topic", enrollment: 20 },
+        original: { meetingId: "meeting-1", roomId: "room-1", roomName: "FB009", days: ["MON"], startMinute: 540, endMinute: 590, startDate: "2027-01-11", endDate: "2027-01-11" },
+        checkedDates: ["2027-01-11"], overlapDates: ["2027-01-11"], checkedDateCount: 1,
+        checkedRoomCount: 1, eligibleRoomCount: 1, omittedAlternativeCount: 0,
+        alternatives: [{ roomId: "room-2", roomName: "SN014", capacity: 120, spareSeats: 100, building: "Sitterson Hall", sameBuilding: false }],
+        coverage: "loaded_records_only", requiresLiveRecheck: true, readOnly: true,
+      });
+    const m = model(
+      response(tool("search_courses", { query: "00123", term: "2027SP" })),
+      response(tool("review_conflicts", { courseIds: ["course-1"] })),
+      response(tool("ask_clarification", { reason: "room_schedule" })),
+    );
+    const result = await runPlanningAssistant({ action: "chat", message: "Explain conflicts for Class Number 00123 in 2027SP." }, {
+      ...d, capability: "faculty-read", model: m, getCourseConflictOptions,
+    });
+    expect(getCourseConflictOptions).toHaveBeenCalledExactlyOnceWith("course-1", review);
+    expect(d.previewStoredCourses).not.toHaveBeenCalled();
+    expect(d.findPlanningInstructors).not.toHaveBeenCalled();
+    expect(result.clarification).toBeUndefined();
+    expect(result.conflictOptions?.alternatives[0].roomName).toBe("SN014");
+    expect(m.complete.mock.calls[2][0].find((turn) => turn.tool_call_id === "review_conflicts")?.content).toContain('"room":"SN014"');
+  });
+
   it("reports an unclassified stored-course validation failure without inventing a translated cause", async () => {
     const d = dependencies();
     d.previewStoredCourses.mockRejectedValue(new ServiceError("某个未经分类的验证错误。", 400));

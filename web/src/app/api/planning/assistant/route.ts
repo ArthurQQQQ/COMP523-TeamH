@@ -13,6 +13,7 @@ import { lookupTeachingHistory } from "@/services/teaching-history";
 import { searchAgentHistoricalEvidence, searchPublishedHistoricalEvidence } from "@/services/historical-evidence";
 import { previewHistoricalCourse } from "@/services/historical-preview";
 import { queryRoomAvailability } from "@/services/room-availability";
+import { getCourseConflictOptions } from "@/services/course-conflict-options";
 
 const headers = { "Cache-Control": "no-store" };
 const forbidden = () => Response.json({ error: "Sign in with an authorized Faculty or scheduling staff account to use the assistant." }, { status: 403, headers });
@@ -55,6 +56,7 @@ export async function POST(request: Request) {
       findPlanningInstructors: staff ? findPlanningInstructors : undefined,
       previewStoredCourses: staff ? previewStoredCourses : undefined,
       reviewCourseConflicts,
+      getCourseConflictOptions,
       lookupTeachingHistory: staff ? lookupTeachingHistory : undefined,
       searchHistoricalEvidence: staff ? searchAgentHistoricalEvidence : searchPublishedHistoricalEvidence,
       previewHistoricalCourse: staff ? previewHistoricalCourse : undefined,

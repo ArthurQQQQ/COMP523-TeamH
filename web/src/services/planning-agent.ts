@@ -17,6 +17,7 @@ import { runConversationalAssistant, responseLanguage } from "./conversational-p
 import { groundRoomSchedule } from "./availability-agent-tools";
 import type { RoomAvailabilityEvidence, RoomAvailabilityQuery } from "@/lib/room-availability";
 import type { TeachingHistoryResult } from "./teaching-history";
+import type { CourseConflictOptions } from "./course-conflict-options";
 
 const Csv = z.string().min(1).max(100_000).refine((text) => new TextEncoder().encode(text).length <= 100_000);
 export const PlanningAssistantBody = z.object({ message: z.string().trim().min(1).max(4000), csv: Csv.optional(), action: z.enum(["plan", "search", "conflicts", "rooms", "history", "chat"]).optional(), term: z.string().regex(/^\d{4}(SP|SU|FA|S1|S2)$/).optional(), policy: z.enum(["balanced", "continuity", "teaching-continuity", "historical-evidence"]).optional(), history: z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().trim().min(1).max(4000) }).strict()).max(12).optional() }).strict();
@@ -46,6 +47,7 @@ export interface PlanningAssistantDependencies {
   findPlanningInstructors?: (query: string) => Promise<PlanningInstructorCatalog>;
   previewStoredCourses?: (courseIds: string[], policy?: "balanced" | "continuity" | "teaching-continuity" | "historical-evidence") => Promise<SemesterPreview>;
   reviewCourseConflicts?: (courseIds?: string[]) => Promise<ConflictReview>;
+  getCourseConflictOptions?: (courseId: string, conflicts: ConflictReview) => Promise<CourseConflictOptions | undefined>;
   searchHistoricalEvidence?: (input: HistoricalEvidenceQuery) => Promise<HistoricalEvidenceResult>;
   previewHistoricalCourse?: (input: HistoricalPreviewInput) => Promise<SemesterPreview>;
   queryRoomAvailability?: (query: RoomAvailabilityQuery) => Promise<RoomAvailabilityEvidence>;

@@ -4,6 +4,7 @@ import type { SemesterPreview } from "@/services/semester-planning";
 import type { CourseSearchResult, RoomStatistics } from "./scheduling-records";
 import type { ConflictReview } from "./conflict-evidence";
 import type { TeachingHistoryResult } from "@/services/teaching-history";
+import type { CourseConflictOptions } from "@/services/course-conflict-options";
 
 export interface PlanningAssistantInput {
   message: string;
@@ -35,6 +36,7 @@ export interface PlanningAssistantResult {
   preview: SemesterPreview | null;
   courses?: CourseSearchResult;
   conflicts?: ConflictReview;
+  conflictOptions?: CourseConflictOptions;
   roomStats?: RoomStatistics;
   clarification?: AgentClarification;
   terms?: PlanningTermCatalog;

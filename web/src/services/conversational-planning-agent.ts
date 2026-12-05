@@ -18,6 +18,7 @@ import { ServiceError } from "./errors";
 import type { AgentCatalogErrorCode } from "./agent-catalog";
 import type { TeachingHistoryResult } from "./teaching-history";
 import type { DepartmentTableProvenance } from "@/lib/source-provenance";
+import type { CourseConflictOptions } from "./course-conflict-options";
 
 type ResponseLanguage = "en" | "zh";
 const copy = (language: ResponseLanguage, en: string, zh: string) => language === "zh" ? zh : en;
@@ -119,7 +120,7 @@ export const CONVERSATIONAL_AGENT_TOOLS: OpenRouterTool[] = [
   functionTool("lookup_teaching_history", "Read verified earlier teaching of the same course before a target term, including confirmed UNC affiliation and prior rooms. Supply a course code, not a Class Number. COMP 79/89/590/790 and their H honors variants require the exact topic; use topic:null only for other courses. Missing or unknown history does not prove a new instructor or imply seniority priority.", {
     courseCode: { type: "string", minLength: 1, maxLength: 40 }, term: { type: "string", pattern: "^[0-9]{4}(SP|SU|FA)$" }, topic: { type: ["string", "null"], minLength: 1, maxLength: 200 },
   }, ["courseCode", "term", "topic"]),
-  functionTool("review_conflicts", "Inspect source/date evidence for selected stored courses or the entire loaded schedule when courseIds is null. Never resolves or deletes a source record.", { courseIds: { ...idsProperty, type: ["array", "null"] } }, ["courseIds"]),
+  functionTool("review_conflicts", "Inspect dated source evidence. For a specific course, search it in this request and pass its ID. A single resolved course with an actual overlap also gets same-time classroom alternatives for the affected dates. Use null only for a schedule-wide review. Read-only.", { courseIds: { ...idsProperty, type: ["array", "null"] } }, ["courseIds"]),
   functionTool("preview_stored_courses", "Generate a read-only room plan from courses discovered by search_courses in THIS request. Use courseIds:null for ALL courses in the most recent complete search; the server binds those IDs, so a large semester needs no copying. Supply IDs only for an explicit subset. The server loads enrollment, dates, linked teachers, preferences and history. Missing or ambiguous data needs clarification.", { courseIds: { ...idsProperty, type: ["array", "null"] }, policy: { type: "string", enum: ["balanced", "continuity", "teaching-continuity", "historical-evidence"] } }, ["courseIds", "policy"]),
   functionTool("ask_clarification", "Ask a question in the response language selected for this request, using server-known terms, courses or instructors. Use for ambiguous terms/sections/people and missing schedule data. Use room_schedule for an incomplete or ambiguous availability request. Stop after this tool; never guess a field.", { reason: { type: "string", enum: CLARIFICATION_REASONS } }, ["reason"]),
   functionTool("list_rooms", "Read room inventory. Inventory does not establish availability."),
@@ -133,10 +134,10 @@ Tool arguments are JSON: unused nullable values must be JSON null, never the str
 从历史课程生成新学期草案时，先 search_teaching_evidence 在本轮拿到真实来源 ID，再 preview_historical_course。用户必须提供目标学期、人数、星期、起止时间和起止日期；缺任何字段就 ask_clarification，不从来源推断或复制旧课次/人数/Class Number。只有用户明确同意用待审核已发布历史时 usePendingHistory:true，否则 false。课程代码歧义需用户选择明确别名。历史排课草案/已拒绝来源不能用于预览。
 historical-evidence 先保留已确认同课程/主题任教教室，再比较公平与明确偏好，随后将待审核已发布教室作为建议；它不增加教师偏好未满足数。
 查一个教室在特定日期及时间段内是否有空时，服务器只在房间、纽约日期以及起止时间明确时提供可用性查询工具。缺少信息就用 room_schedule 追问，不需要学期或 CSV。
-要查课程或规划学期时，先用 list_terms 了解已有学期。学期格式 YYYYSP/YYYYSU/YYYYFA，中文春/夏/秋分别对应 SP/SU/FA。未指定学期且有多个候选时调用 ask_clarification，不擅自选学期。
+用户给出明确学期时直接按该学期查课；指代相对学期或未给出学期时用 list_terms。学期格式 YYYYSP/YYYYSU/YYYYFA，中文春/夏/秋分别对应 SP/SU/FA。未指定学期且有多个候选时调用 ask_clarification。
 查课用 search_courses；query为课程代码、Class Number或主题，term和instructorId可为null。查某老师先 search_instructors，再用其真实ID过滤课程。重名教师不能任选；调用 ask_clarification。以学期+Class Number及课程ID区分特殊主题课，代码或名称相同不等于同一门课。
 分房先查课程，使用 THIS REQUEST 工具返回的课程ID调用 preview_stored_courses；安排最近完整查询的全部课程时传courseIds:null，不要抄写一长串ID。服务器会读取人数、真实课次、已关联教师、明确偏好和历史。不要编造课程、日期、人数、教师或任课关系。课程缺少课次或有多个模式时先追问/要求补齐。
-解释 conflict 时调用 review_conflicts；先查特定课程可得到其ID。区分实际重叠、疑似重复、来源不一致。保留双方来源、源ID、房间、时间和具体日期，不能凭名称把预约删除。
+解释 conflict、处理撞房或为特定课程寻找不改时间的备选教室时，先 search_courses，再用该课程 ID 调用 review_conflicts。具体课程不能传 null 做全表查询。多个班级匹配但用户没有选定时先追问。单班实际重叠的备选教室由服务器检查，仅适用于受影响日期和已载入记录。区分实际重叠、疑似重复、来源不一致。
 查询“以前谁教过这门课/用过什么教室”时用 lookup_teaching_history，提供目标学期与课程代码；COMP 79/89/590/790 and their H honors variants必须提供准确主题，主题缺失时先询问，不能用Class Number推断跨学期课程身份。只报告服务端核实的早期学期、同课程/主题证据与已确认UNC日期，不用登录日期或没有历史记录推断“新教师”。有truncated或unknown时明确证据不完整。
 默认 balanced；用户明确要求保持教室时用 continuity；明确要求按已核实的同课程/主题过往任教和房间记录保留教室时用 teaching-continuity。若请求policy明确指定，遵守该policy。teaching-continuity先最大化已分配课程数，再保留已核实的过往任教房间，然后比较教师负担公平、明确偏好、改房和容量匹配。没有普遍的“老教师优先/新教师降级”政策，不给任职日期、资历、年龄或姓名推断优先级；没有偏好保持中性。
 所有工具只生成草案；不能订房、修改课表、同步、发送邮件、访问URL或写Google/Sheets。不能宣称当前空闲、预订成功或覆盖完整。
@@ -229,6 +230,7 @@ export async function runConversationalAssistant(
   let preview: SemesterPreview | null = null;
   let courses: CourseSearchResult | undefined;
   let conflicts: ConflictReview | undefined;
+  let conflictOptions: CourseConflictOptions | undefined;
   let roomStats: RoomStatistics | undefined;
   let terms: PlanningTermCatalog | undefined;
   let instructors: PlanningInstructorCatalog | undefined;
@@ -371,7 +373,25 @@ export async function runConversationalAssistant(
         if (!deps.reviewCourseConflicts) throw new ServiceError(t('Conflict source evidence is unavailable.', "冲突来源查询暂不可用。"), 503);
         if (call.courseIds) requireKnownCourses(call.courseIds);
         conflicts = await deps.reviewCourseConflicts(call.courseIds ?? undefined);
+        conflictOptions = undefined;
+        const selected = courses?.total === 1 && !courses.truncated ? courses.courses[0] : undefined;
+        if (selected && call.courseIds?.length === 1 && selected.id === call.courseIds[0] &&
+          conflicts.counts.overlap > 0 && deps.getCourseConflictOptions) {
+          try {
+            conflictOptions = await deps.getCourseConflictOptions(selected.id, conflicts);
+            if (conflictOptions) activity.push({ tool: "check_conflict_alternatives", status: "complete" });
+          } catch {
+            activity.push({ tool: "check_conflict_alternatives", status: "failed" });
+          }
+        }
         summary = { counts: conflicts.counts, omittedItems: conflicts.omittedItems, items: conflicts.items.slice(0, 6).map((item) => ({ classification: item.classification, dates: item.overlappingDates.slice(0, 4).map((date) => text(date, 10)), dateCount: item.overlappingDateCount, sides: item.sides.map((side) => ({ label: text(side.label, 100), source: text(side.source, 40), sourceImport: compactTableSource(side.sourceImport), externalId: side.externalId === null ? null : text(side.externalId, 100), room: side.roomName === null ? null : text(side.roomName, 60), startMinute: side.startMinute, endMinute: side.endMinute })), explanation: text(item.explanation, 180) })), requiresReview: true };
+        if (conflictOptions) summary.sameTimeClassrooms = {
+          rooms: conflictOptions.alternatives.map((room) => ({ room: text(room.roomName, 60), capacity: room.capacity })),
+          checkedClassDates: conflictOptions.checkedDateCount,
+          affectedDates: conflictOptions.overlapDates.length,
+          coverage: conflictOptions.coverage,
+          next: "This completes the same-time classroom check. The server displays its result even if the shortlist is empty. Do not ask for dates or room names already resolved from the course.",
+        };
       } else if (call.name === "preview_stored_courses") {
         if (!deps.previewStoredCourses) throw new ServiceError(t('Stored-course planning is unavailable.', "数据库排课工具暂不可用。"), 503);
         const courseIds = call.courseIds ?? courses?.courses.map((course) => course.id) ?? [];
@@ -504,7 +524,7 @@ export async function runConversationalAssistant(
     if (clarification) explanation.push(clarification.question);
     if (!explanation.length) explanation.push(t("No verifiable tool results are available yet. Provide a course code, term or instructor name so the Agent can check stored records.", "暂未获得可核实的工具结果。请补充课程代码、学期或教师姓名，我会查询已登记资料后再回答。"));
     explanation.push(t("This is a review draft. No schedule was changed and no rooms were reserved. Current availability and full-semester coverage still require verification.", "这是待审核草案，未更改课表或预订房间；当前空闲及完整学期覆盖仍需核实。"));
-    return { status: "DRAFT", mode, explanation: explanation.join("\n\n"), warnings: [...(preview?.plan.warnings ?? []), ...(teachingHistory?.truncated ? [t("Teaching-history lookup is incomplete; review full records before applying room priority.", "任教历史查询不完整，应用分房优先规则之前请核对完整记录。")]: [])], preview, activity, ...(courses ? { courses } : {}), ...(conflicts ? { conflicts } : {}), ...(roomStats ? { roomStats } : {}), ...(terms ? { terms } : {}), ...(instructors ? { instructors } : {}), ...(teachingHistory ? { teachingHistory } : {}), ...(historicalEvidence ? { historicalEvidence } : {}), ...(clarification ? { clarification } : {}) };
+    return { status: "DRAFT", mode, explanation: explanation.join("\n\n"), warnings: [...(preview?.plan.warnings ?? []), ...(teachingHistory?.truncated ? [t("Teaching-history lookup is incomplete; review full records before applying room priority.", "任教历史查询不完整，应用分房优先规则之前请核对完整记录。")]: [])], preview, activity, ...(courses ? { courses } : {}), ...(conflicts ? { conflicts } : {}), ...(conflictOptions && !clarification ? { conflictOptions } : {}), ...(roomStats ? { roomStats } : {}), ...(terms ? { terms } : {}), ...(instructors ? { instructors } : {}), ...(teachingHistory ? { teachingHistory } : {}), ...(historicalEvidence ? { historicalEvidence } : {}), ...(clarification ? { clarification } : {}) };
   };
 
   const queryGroundedSchedule = async () => {
@@ -535,7 +555,7 @@ export async function runConversationalAssistant(
   let unresolvedHistoricalCutoffError: InvalidHistoricalCutoff | undefined;
   const unresolvedArgumentError = () => unresolvedInstructorError ?? unresolvedHistoricalCutoffError;
   const discardAnswersForCorrection = () => {
-    preview = null; historicalPreview = false; courses = undefined; conflicts = undefined;
+    preview = null; historicalPreview = false; courses = undefined; conflicts = undefined; conflictOptions = undefined;
     instructors = undefined; teachingHistory = undefined; historicalEvidence = undefined; clarification = undefined;
   };
   for (let round = 0; round < 6; round++) {
@@ -594,10 +614,13 @@ export async function runConversationalAssistant(
     if (unresolvedHistoricalCutoffError && parsed.some((call) => !["search_teaching_evidence", "list_terms"].includes(call.name))) throw unresolvedHistoricalCutoffError;
     messages.push({ ...response, tool_calls: calls });
     for (let index = 0; index < parsed.length; index++) {
+      const call = parsed[index];
+      // A completed course-based check already has its room and exact dates.
+      if (conflictOptions && call.name === "ask_clarification" && call.reason === "room_schedule") return result();
       toolsUsed++;
       let summary: Record<string, unknown>;
       try {
-        summary = await execute(parsed[index]);
+        summary = await execute(call);
       } catch (error) {
         if (!(error instanceof UnresolvedInstructorReference) || deps.capability === "faculty-read" || parsed.length !== 1) throw error;
         if (argumentRepairUsed) throw unresolvedArgumentError() ?? error;

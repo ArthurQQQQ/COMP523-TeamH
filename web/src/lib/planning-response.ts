@@ -126,11 +126,29 @@ export function isSemesterPreview(value: unknown): value is SemesterPreview {
       date(item.from) && date(item.to) && item.from <= item.to && item.status === "unknown" && text(item.reason));
 }
 
+function conflictOptions(value: unknown): boolean {
+  if (!record(value) || !record(value.course) || !record(value.original) || !Array.isArray(value.alternatives)) return false;
+  const { course, original, alternatives, overlapDates, checkedDates } = value;
+  if (!text(course.code) || typeof course.section !== "string" || !text(course.term) ||
+    !(course.classNumber === null || text(course.classNumber)) || !count(course.enrollment) || course.enrollment === 0 ||
+    !text(original.roomName) || !count(original.startMinute) || !count(original.endMinute) ||
+    original.startMinute >= original.endMinute || original.endMinute > 1440 ||
+    !Array.isArray(checkedDates) || checkedDates.length > 366 || checkedDates.length !== value.checkedDateCount ||
+    !checkedDates.every(date) || !Array.isArray(overlapDates) || !overlapDates.length ||
+    !overlapDates.every((day) => date(day) && checkedDates.includes(day)) ||
+    !count(value.checkedRoomCount) || !count(value.omittedAlternativeCount) ||
+    value.coverage !== "loaded_records_only" || value.requiresLiveRecheck !== true || value.readOnly !== true) return false;
+  return alternatives.length <= 3 && alternatives.every((room) => record(room) &&
+    text(room.roomId) && text(room.roomName) && count(room.capacity) && room.capacity >= (course.enrollment as number) &&
+    (room.building === null || text(room.building)) && typeof room.sameBuilding === "boolean");
+}
+
 export function isPlanningAssistantResult(value: unknown): value is PlanningAssistantResult {
   return record(value) && validAssistantEvidence(value) && value.status === "DRAFT" && (value.mode === "tools" || value.mode === "model") &&
     (value.historicalEvidence === undefined || isHistoricalEvidenceResult(value.historicalEvidence)) &&
     (value.teachingHistory === undefined || teachingHistory(value.teachingHistory)) &&
     (value.availability === undefined || RoomAvailabilityEvidenceSchema.safeParse(value.availability).success) &&
+    (value.conflictOptions === undefined || conflictOptions(value.conflictOptions)) &&
     (value.clarification === undefined || (record(value.clarification) && ["term", "course_selection", "instructor_selection", "missing_schedule", "room_schedule"].includes(value.clarification.reason as string) && text(value.clarification.question) && Array.isArray(value.clarification.choices) && value.clarification.choices.every((choice) => record(choice) && text(choice.label) && text(choice.value)))) &&
     (value.terms === undefined || (record(value.terms) && Array.isArray(value.terms.terms) && value.terms.terms.every((term) => record(term) && text(term.term) && count(term.count)))) &&
     (value.instructors === undefined || (record(value.instructors) && Array.isArray(value.instructors.instructors) && value.instructors.instructors.every((instructor) => record(instructor) && text(instructor.id) && text(instructor.name) && strings(instructor.preferredRoomIds) && (instructor.preferredRoomNames === undefined || strings(instructor.preferredRoomNames)) && (instructor.preferredBuilding === null || text(instructor.preferredBuilding)) && strings(instructor.requiredFeatures) && count(instructor.historyMisses)))) &&
