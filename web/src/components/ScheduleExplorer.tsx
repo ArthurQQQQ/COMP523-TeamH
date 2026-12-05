@@ -617,7 +617,7 @@ export default function ScheduleExplorer({
         rooms={rooms}
         busyByRoom={busyByRoom}
         range={range}
-        enrollmentOf={(id) => items.find((i) => i.id === id)?.edit.enrollment ?? 0}
+        itemOf={(id) => items.find((item) => item.id === id)}
         onClose={() => setResolving(null)}
         onDone={done}
         onReplace={(state) => {

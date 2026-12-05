@@ -121,6 +121,23 @@ async function expectResolved(page: Page, request: APIRequestContext, fixture: F
   await expect(page.locator('details.problems-panel li').filter({ hasText: fixture.keep.title })).toHaveCount(0);
 }
 
+test('shows loaded Google Calendar source evidence before a staff decision', async ({ page, request, baseURL }, info) => {
+  const fixture = await ownConflict(request, baseURL, info);
+  try {
+    const eventLink = 'https://calendar.google.com/calendar/event?eid=fictional-source-evidence';
+    await fixture.db.roomReservation.update({ where: { id: fixture.other.id }, data: {
+      source: 'GOOGLE_CALENDAR', htmlLink: eventLink, lastSyncedAt: new Date('2026-12-05T18:00:00Z'),
+    } });
+    const dialog = await openResolution(page, fixture);
+    const googleSide = dialog.getByText(fixture.other.title, { exact: true }).locator('..');
+    await expect(googleSide.getByText('Google Calendar', { exact: true })).toBeVisible();
+    await expect(googleSide.getByText('Last synced', { exact: true })).toBeVisible();
+    await expect(googleSide.getByRole('link', { name: 'Open in Google Calendar' })).toHaveAttribute('href', eventLink);
+    await expect(dialog.getByText('Booked in this app', { exact: true })).toBeVisible();
+    expect(await fixture.db.roomReservation.count({ where: { id: { in: fixture.ownIds }, status: 'ACTIVE' } })).toBe(2);
+  } finally { await fixture.cleanup(); }
+});
+
 test('keeping one fictional booking cancels only the conflicting booking', async ({ page, request, baseURL }, info) => {
   const fixture = await ownConflict(request, baseURL, info);
   try {
