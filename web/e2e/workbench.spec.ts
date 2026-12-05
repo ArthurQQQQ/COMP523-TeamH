@@ -42,7 +42,12 @@ test("semester preview preserves unresolved requests, exports and database state
   expect(exported.coverage).toEqual(preview.coverage);
   expect(exported.coverage.length).toBe(before.rooms.length * preview.plan.summary.requested);
   const after = await (await request.get("/api/schedule")).json();
-  expect(after).toEqual(before);
+  // The API does not promise database row order. Compare every record and field by unique ID.
+  const orderedMeetings = (rows: { id: string }[]) => {
+    expect(new Set(rows.map((row) => row.id)).size).toBe(rows.length);
+    return [...rows].sort((a, b) => a.id.localeCompare(b.id));
+  };
+  expect({ ...after, meetings: orderedMeetings(after.meetings) }).toEqual({ ...before, meetings: orderedMeetings(before.meetings) });
 });
 
 test("draft recovery is explicit and clear removes browser data", async ({ page }) => {

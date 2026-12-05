@@ -60,12 +60,27 @@ test("the composer waits for connection readiness before accepting a draft", asy
   });
   const panel = await openChat(page);
   const input = panel.getByLabel("Your request", { exact: true });
+  const tools = panel.locator("details.assistant-tools");
   try {
     await expect(input).toBeDisabled();
     await expect(panel.getByRole("button", { name: "Find a course", exact: true })).toBeDisabled();
     await expect(panel.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
+    await expect(tools).toHaveAttribute("inert", "");
+    // An actual pointer click must not open the native disclosure before React is ready.
+    await tools.locator(":scope > summary").scrollIntoViewIfNeeded();
+    const summary = await tools.locator(":scope > summary").boundingBox();
+    expect(summary).not.toBeNull();
+    await page.mouse.click(summary!.x + summary!.width / 2, summary!.y + summary!.height / 2);
+    await expect(tools).not.toHaveAttribute("open", "");
   } finally { release(); }
   await expect(input).toBeEnabled();
+  await expect(tools).not.toHaveAttribute("inert", "");
+  await tools.locator(":scope > summary").click();
+  const task = panel.getByLabel("Assistant task", { exact: true });
+  await task.selectOption("history");
+  await expect(task).toHaveValue("history");
+  await expect(tools).toHaveAttribute("open", "");
+  await task.selectOption("chat");
   const question = "请查 2026FA 的 COMP 211";
   await input.fill(question);
   await expect(input).toHaveValue(question);
