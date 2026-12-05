@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { ConflictGroup, ConflictSideInfo } from "@/lib/schedule-data";
 import { roomAvailability, type BusySlot } from "@/lib/room-search";
 import { formatDays, formatTimeRange } from "@/lib/scheduling";
@@ -31,6 +31,7 @@ export default function ResolveDialog({
   onReplace: (state: BookingDialogState) => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const headingId = useId();
   const [keepIndex, setKeepIndex] = useState<0 | 1 | null>(null);
   const [moveTo, setMoveTo] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
@@ -115,6 +116,7 @@ export default function ResolveDialog({
   return (
     <dialog
       ref={ref}
+      aria-labelledby={headingId}
       onClose={onClose}
       onClick={(e) => e.target === e.currentTarget && onClose()}
       className="m-auto w-[min(44rem,calc(100vw-2rem))] rounded-lg p-0 shadow-xl backdrop:bg-black/40"
@@ -122,7 +124,7 @@ export default function ResolveDialog({
       <div className="space-y-4 p-5 text-sm text-zinc-800">
         <div className="flex items-start justify-between gap-4">
           <div>
-            <h2 className="text-lg font-semibold text-zinc-900">{group.duplicate ? `Booked twice in ${group.roomName}` : `Conflict in ${group.roomName}`}</h2>
+            <h2 id={headingId} className="text-lg font-semibold text-zinc-900">{group.duplicate ? `Booked twice in ${group.roomName}` : `Conflict in ${group.roomName}`}</h2>
             <p className="text-zinc-500">
               {formatDays(group.days)} {group.time} · {when}
             </p>

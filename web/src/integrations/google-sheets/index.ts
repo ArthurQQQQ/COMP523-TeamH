@@ -12,9 +12,11 @@ export interface SheetClient {
   mode: "mock" | "live";
   /** Where the rows go, for messages ("Events tab of …", a file path). */
   target: string;
-  /** Replaces the whole table, header row first. */
-  writeTable(rows: string[][]): Promise<void>;
+  /** Replaces the whole table, header row first. `kind` picks the tab: the events list or the term plan. */
+  writeTable(rows: string[][], kind?: SheetKind): Promise<void>;
 }
+
+export type SheetKind = "events" | "plan";
 
 export function sheetsEnabled(): boolean {
   return integrationMode("SHEETS_MODE") !== "off";
@@ -26,8 +28,8 @@ export function getSheetClient(): SheetClient | null {
   return mode === "live" ? liveSheetClient() : mockSheetClient();
 }
 
-export function mockSheetPath(): string {
-  return path.resolve(process.cwd(), process.env.MOCK_DATA_DIR || ".mock-data", "events-sheet.csv");
+export function mockSheetPath(kind: SheetKind = "events"): string {
+  return path.resolve(process.cwd(), process.env.MOCK_DATA_DIR || ".mock-data", `${kind}-sheet.csv`);
 }
 
 function mockSheetClient(): SheetClient {
@@ -35,9 +37,10 @@ function mockSheetClient(): SheetClient {
   return {
     mode: "mock",
     target: file,
-    async writeTable(rows) {
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, toCsv(rows));
+    async writeTable(rows, kind = "events") {
+      const target = mockSheetPath(kind);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, toCsv(rows));
     },
   };
 }
@@ -45,13 +48,14 @@ function mockSheetClient(): SheetClient {
 function liveSheetClient(): SheetClient {
   const spreadsheetId = process.env.GOOGLE_SHEET_ID;
   if (!spreadsheetId) throw new ServiceError("SHEETS_MODE=live needs GOOGLE_SHEET_ID in .env (the long ID in the sheet's URL).");
-  const tab = process.env.GOOGLE_SHEET_TAB || "Events";
+  const tabs: Record<SheetKind, string> = { events: process.env.GOOGLE_SHEET_TAB || "Events", plan: process.env.GOOGLE_SHEET_PLAN_TAB || "Plan" };
   const sheets = google.sheets({ version: "v4", auth: authorizedClient() });
 
   return {
     mode: "live",
-    target: `"${tab}" tab of spreadsheet ${spreadsheetId}`,
-    async writeTable(rows) {
+    target: `"${tabs.events}" and "${tabs.plan}" tabs of spreadsheet ${spreadsheetId}`,
+    async writeTable(rows, kind = "events") {
+      const tab = tabs[kind];
       // Write to our own tab, so nothing else in the client's spreadsheet is touched.
       const meta = await sheets.spreadsheets.get({ spreadsheetId, fields: "sheets.properties.title" });
       if (!meta.data.sheets?.some((s) => s.properties?.title === tab)) {

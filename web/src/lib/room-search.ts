@@ -141,6 +141,10 @@ export interface BusySlot {
   /** Inclusive YYYY-MM-DD dates. */
   startDate: string;
   endDate: string;
+  /** Nonempty exact exported occurrences override the recurring weekdays. */
+  meetingDates?: string[];
+  /** Dates on which a recurring occupancy does not take place. */
+  excludedDates?: string[];
 }
 
 export interface Window {
@@ -172,17 +176,18 @@ const MIN_WINDOW = 30;
 export function roomAvailability(
   busy: BusySlot[],
   q: SearchQuery,
-  range: { from: string; to: string },
+  range: { from: string; to: string; excludedDates?: string[] },
   hours: Window = OPEN_HOURS,
 ): RoomAvailability | null {
   if (!hasTimeQuery(q)) return null;
 
-  const dates = q.date ? [q.date] : datesOn(q.days, range.from, range.to);
+  const dates = q.date ? [q.date] : datesOn(q.days, range.from, range.to, range.excludedDates);
   const busyIntervals: (Window & { label: string })[] = [];
   for (const date of dates) {
     const weekday = weekdayOfDate(date);
     for (const b of busy) {
-      if (b.startDate <= date && date <= b.endDate && b.days.includes(weekday)) {
+      const occurs = b.meetingDates?.length ? b.meetingDates.includes(date) : b.days.includes(weekday);
+      if (b.startDate <= date && date <= b.endDate && occurs && !b.excludedDates?.includes(date)) {
         busyIntervals.push({ start: b.startMinute, end: b.endMinute, label: b.label });
       }
     }
@@ -242,13 +247,14 @@ function complement(busy: Window[], hours: Window): Window[] {
   return free.filter((w) => w.end > w.start);
 }
 
-function datesOn(days: Weekday[], from: string, to: string): string[] {
+function datesOn(days: Weekday[], from: string, to: string, excludedDates?: string[]): string[] {
   const out: string[] = [];
+  const excluded = new Set(excludedDates);
   const d = new Date(`${from}T00:00:00Z`);
   const end = new Date(`${to}T00:00:00Z`);
   while (d <= end) {
     const iso = d.toISOString().slice(0, 10);
-    if (days.includes(weekdayOfDate(iso))) out.push(iso);
+    if (days.includes(weekdayOfDate(iso)) && !excluded.has(iso)) out.push(iso);
     d.setUTCDate(d.getUTCDate() + 1);
   }
   return out;

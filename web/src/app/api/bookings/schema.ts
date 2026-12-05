@@ -15,4 +15,4 @@ export const BookingBody = z.object({
   endMinute: z.number().int().min(1).max(1440),
   /** Only check for conflicts. */
   dryRun: z.boolean().optional(),
-});
+}).strict();

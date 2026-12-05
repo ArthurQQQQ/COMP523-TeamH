@@ -1,0 +1,11 @@
+# Annual CSV input
+
+The user selected CSV-only input with one annual entry point. Add a staff-only **Yearly CSV import** panel under Courses: choose calendar year, upload the existing ITS Reservations by Date CSV, preview its dates/terms/rooms/counts/omissions, then explicitly import that exact reviewed file. English, existing Apple tokens, mobile controls at least 44px. A new file or year invalidates preview.
+
+Reuse the existing CSV parser and transactional 25Live identity reconciliation through an in-memory file client. Do not invoke the sync route, source API, Google Calendar writes or Sheets. Never prune absent records or overwrite local edits. The chosen year labels the snapshot and must match row dates; it does not certify full-year coverage. Record actor, file name, SHA-256, year and summary in existing AccessAudit inside the import transaction. Re-upload is permitted and preserves source identities; keep prior years. Retain source term identities for separate summer sessions rather than collapsing them. No teacher, employment date, preference or room score may be inferred from occupancy.
+
+Support UTF-8 CSV up to 10 MB and 50,000 data rows, validate syntax/headers/row dates/times/head counts before any write, reject an empty or entirely unschedulable file. Required columns follow existing ITS format. Use bounded 22 MB JSON body reading (including JSON escaping) and exact fields, authorization before read, a content digest to bind import to preview, and concise private errors. No raw CSV in logs/audit, no server filesystem path input. Show recent successful import metadata; do not claim a complete audit beyond the returned bound.
+
+Approaches: environment file paths exist but require deployment changes each year; the user chose a web input port. A new generic CSV mapper adds unnecessary configuration. Use the existing ITS format with a review/confirm workflow. Calendar year and conservative preserve behavior are implementer defaults stated to the user.
+
+Validation refinement from review: reject contradictory topic titles for a source term/Class Number, aggregate maximum enrollment across occurrences and source patterns, reject activity slug collisions, and reject unsupported extra course setup/takedown holds until separate booking rows represent them. Non-course events continue to use their full room holds.

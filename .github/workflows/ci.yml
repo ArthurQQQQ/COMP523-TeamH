@@ -23,3 +23,48 @@ jobs:
       - run: npx tsc --noEmit
       - run: npm run lint
       - run: npm test
+      - run: npm run build -- --webpack
+
+  # Browser tests (Playwright) against a demo database with dummy data only.
+  e2e:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: comp523
+          POSTGRES_PASSWORD: comp523
+          POSTGRES_DB: scheduling_demo
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://comp523:comp523@localhost:5432/scheduling_demo?schema=public
+      COMP523_DEMO_DATABASE_URL: postgresql://comp523:comp523@localhost:5432/scheduling_demo?schema=public
+      GOOGLE_CALENDAR_MODE: mock
+      TWENTYFIVE_LIVE_MODE: mock
+      TWENTYFIVE_LIVE_FIXTURE: demo
+      SHEETS_MODE: "off"
+      AUTH_SECRET: ci-only-not-a-secret
+      AUTH_DEV_ADMIN: ci@example.edu
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npx prisma migrate deploy
+      - run: npm run db:seed
+      - run: npx playwright install --with-deps chromium firefox webkit
+      - run: npx playwright test
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: playwright-report
+          path: web/playwright-report/
+          retention-days: 14

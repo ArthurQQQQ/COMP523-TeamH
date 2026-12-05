@@ -1,7 +1,8 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
+  // Keep the local demo's bottom navigation usable on narrow screens.
+  devIndicators: false,
 };
 
 export default nextConfig;

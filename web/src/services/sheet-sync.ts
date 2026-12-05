@@ -2,8 +2,10 @@
 import { getSheetClient } from "@/integrations/google-sheets";
 import { prisma } from "@/lib/prisma";
 import { buildSheetRows } from "@/lib/sheet-rows";
+import { buildPlanRows } from "@/lib/plan";
 import { courseLabel } from "./labels";
 import { standaloneReservations } from "./occupancy";
+import { loadPlanRows } from "./plan-rows";
 
 export interface SheetSyncResult {
   ok: boolean;
@@ -59,8 +61,12 @@ export async function syncSheet(): Promise<SheetSyncResult> {
         updatedAt: r.updatedAt,
       })),
     );
-    await client.writeTable(rows);
-    return { ok: true, message: `Spreadsheet updated (${rows.length - 1} rows, ${client.mode}).` };
+    await client.writeTable(rows, "events");
+    const plan = buildPlanRows(
+      (await loadPlanRows()).map((r) => ({ ...r, inLive: Boolean(r.live) })),
+    );
+    await client.writeTable(plan, "plan");
+    return { ok: true, message: `Spreadsheet updated (${rows.length - 1} events, ${plan.length - 1} plan rows, ${client.mode}).` };
   } catch (err) {
     return { ok: false, message: `Spreadsheet not updated: ${(err as Error).message}` };
   }

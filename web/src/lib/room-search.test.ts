@@ -72,6 +72,16 @@ describe("roomAvailability", () => {
     expect(a).toMatchObject({ fits: true, dates: 1 });
   });
 
+  it("keeps missing and cancelled occurrences free in the loaded schedule", () => {
+    const source = { ...weekly, meetingDates: ["2026-10-07", "2026-10-14"], excludedDates: ["2026-10-14"] };
+    expect(roomAvailability([source], { ...EMPTY_QUERY, date: "2026-10-14", startMinute: 805, duration: 60 }, range))
+      .toMatchObject({ fits: true });
+    expect(roomAvailability([source], { ...EMPTY_QUERY, date: "2026-10-12", startMinute: 805, duration: 60 }, range))
+      .toMatchObject({ fits: true });
+    expect(roomAvailability([source], { ...EMPTY_QUERY, date: "2026-10-07", startMinute: 805, duration: 60 }, range))
+      .toMatchObject({ fits: false, blockers: ["COMP 301"] });
+  });
+
   it("returns null without a day or date", () => {
     expect(roomAvailability([weekly], { ...EMPTY_QUERY, minCapacity: 50 }, range)).toBeNull();
   });

@@ -1,0 +1,5 @@
+ALTER TYPE "DataSource" ADD VALUE 'DEPARTMENT_TABLE';
+ALTER TYPE "ExternalSystem" ADD VALUE 'DEPARTMENT_TABLE';
+
+ALTER TABLE "Meeting" ADD COLUMN "sourceImport" JSONB;
+ALTER TABLE "RoomReservation" ADD COLUMN "sourceImport" JSONB;

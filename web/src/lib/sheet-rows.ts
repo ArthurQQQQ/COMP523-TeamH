@@ -49,7 +49,7 @@ export interface SheetBooking {
   updatedAt: Date;
 }
 
-const SOURCE: Record<string, string> = { LOCAL: "This app", TWENTYFIVE_LIVE: "25Live", GOOGLE_CALENDAR: "Google Calendar" };
+const SOURCE: Record<string, string> = { LOCAL: "This app", TWENTYFIVE_LIVE: "25Live", GOOGLE_CALENDAR: "Google Calendar", DEPARTMENT_TABLE: "Department table snapshot" };
 
 /** Google gives each occurrence of a repeating event an ID like "<series>_20261005T130000Z". */
 export function seriesId(externalId: string): string {

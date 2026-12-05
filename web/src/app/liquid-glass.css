@@ -1,0 +1,239 @@
+/* Functional layers float over opaque scheduling content. Keep this after globals.css. */
+:root[data-appearance="light"] { color-scheme: light; }
+:root {
+  --glass-tint: rgb(255 255 255 / 66%);
+  --glass-popover: rgb(255 255 255 / 88%);
+  --glass-rim: rgb(255 255 255 / 86%);
+  --glass-highlight: rgb(255 255 255 / 68%);
+  --glass-shade: rgb(121 151 184 / 10%);
+  --glass-well: rgb(113 137 166 / 9%);
+  --glass-selected: rgb(255 255 255 / 85%);
+  --glass-ambient-blue: rgb(105 176 252 / 14%);
+  --glass-ambient-teal: rgb(108 213 200 / 10%);
+  --glass-shadow: 0 10px 32px rgb(34 58 88 / 10%), 0 2px 6px rgb(34 58 88 / 5%), inset 0 1px 0 var(--glass-highlight), inset 0 -1px 0 var(--glass-shade);
+}
+
+:root[data-appearance="dark"] {
+  --glass-tint: rgb(29 37 51 / 64%);
+  --glass-popover: rgb(26 32 43 / 92%);
+  --glass-rim: rgb(222 237 255 / 22%);
+  --glass-highlight: rgb(238 247 255 / 18%);
+  --glass-shade: rgb(0 0 0 / 24%);
+  --glass-well: rgb(0 0 0 / 18%);
+  --glass-selected: rgb(194 221 255 / 17%);
+  --glass-ambient-blue: rgb(58 128 218 / 20%);
+  --glass-ambient-teal: rgb(86 105 182 / 12%);
+  --glass-shadow: 0 10px 36px rgb(0 0 0 / 25%), 0 2px 6px rgb(0 0 0 / 14%), inset 0 1px 0 var(--glass-highlight), inset 0 -1px 0 var(--glass-shade);
+}
+
+.planner-app {
+  background: radial-gradient(ellipse 70% 380px at 12% 0, var(--glass-ambient-blue), transparent 75%), radial-gradient(ellipse 60% 440px at 90% 90px, var(--glass-ambient-teal), transparent 76%), var(--canvas);
+}
+
+/* Solid defaults also work when the browser does not support backdrop filters. */
+.workspace-topbar,
+.mobile-navigation,
+.workspace-more-menu,
+.source-details > div,
+.assistant-composer,
+.planner-app dialog {
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  box-shadow: var(--glass-shadow);
+}
+
+.workspace-topbar {
+  position: sticky;
+  top: 12px;
+  margin: 12px 24px 0;
+  padding-inline: 20px;
+  border-radius: 24px;
+}
+#task-content { scroll-margin-top: 108px; }
+
+.desktop-navigation > .workspace-navigation {
+  padding: 4px;
+  border: 1px solid var(--glass-shade);
+  border-radius: 18px;
+  background: var(--glass-well);
+}
+
+.workspace-navigation a,
+.workspace-more > summary {
+  border-radius: 14px;
+  transition: background-color 160ms, box-shadow 160ms, color 160ms;
+}
+
+.workspace-navigation a[aria-current="page"],
+.workspace-more > summary[aria-current="page"],
+.workspace-more[open] > summary {
+  background: var(--glass-selected);
+  color: var(--accent);
+  box-shadow: inset 0 1px 0 var(--glass-highlight), 0 2px 5px var(--glass-shade);
+}
+
+.workspace-more-menu,
+.source-details > div { border-radius: 20px; }
+.assistant-composer { border-radius: 22px; }
+.assistant-composer:focus-within {
+  border-color: var(--accent);
+  box-shadow: var(--glass-shadow), 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.assistant-task-guide { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 8px; padding-bottom: 10px; border-bottom: 1px solid var(--rule); }
+.assistant-task-guide p { flex: 1; min-width: 0; color: var(--secondary); font-size: 12px; line-height: 1.6; }
+.assistant-task-guide strong { display: block; margin-bottom: 3px; color: var(--ink); font-size: 13px; font-weight: 600; }
+.assistant-task-guide .ui-button { flex-shrink: 0; padding-inline: 8px; }
+.assistant-prompt[aria-pressed="true"] { border-color: var(--accent); background: var(--pale-blue); }
+
+.calendar-view-toggle { border-radius: 12px; background: var(--fill); }
+.calendar-view-toggle button { border-radius: 8px; }
+.calendar-view-toggle button[aria-pressed="true"] {
+  box-shadow: inset 0 1px 0 var(--glass-highlight), 0 2px 5px var(--glass-shade);
+}
+.planner-app dialog { border-radius: 24px; }
+.planner-app dialog::backdrop { background: rgb(8 19 34 / 36%); }
+
+/* FullCalendar 7's classic palette uses its own color-scheme marker and tokens. */
+.schedule-calendar[data-color-scheme="dark"] {
+  --fc-classic-background: var(--paper);
+  --fc-classic-faint: var(--fill);
+  --fc-classic-muted: var(--fill);
+  --fc-classic-strong: var(--rule);
+  --fc-classic-foreground: var(--ink);
+  --fc-classic-faint-foreground: var(--secondary);
+  --fc-classic-muted-foreground: var(--secondary);
+  --fc-classic-border: var(--rule);
+  --fc-classic-strong-border: var(--secondary);
+  --fc-classic-button: var(--fill);
+  --fc-classic-button-border: var(--rule);
+  --fc-classic-button-strong: var(--glass-selected);
+  --fc-classic-button-strong-border: var(--accent);
+  --fc-classic-button-foreground: var(--ink);
+  --fc-classic-button-outline: var(--accent);
+}
+
+/* Keep the team's planner controls and status badges legible on dark material. */
+:root[data-appearance="dark"] .planner-app :is(.bg-zinc-100, .hover\:bg-zinc-50:hover, .hover\:bg-zinc-100:hover) { background-color: var(--fill); }
+:root[data-appearance="dark"] .planner-app :is(.bg-sky-100, .hover\:bg-sky-50:hover) { background-color: var(--pale-blue); }
+:root[data-appearance="dark"] .planner-app :is(.text-sky-800, .text-sky-900) { color: #b9d9ff; }
+:root[data-appearance="dark"] .planner-app :is(.bg-amber-50, .bg-amber-100) { background-color: var(--warning-bg); }
+:root[data-appearance="dark"] .planner-app :is(.text-amber-800, .text-amber-900) { color: var(--warning-ink); }
+:root[data-appearance="dark"] .planner-app :is(.bg-emerald-50, .bg-emerald-100) { background-color: var(--success-bg); }
+:root[data-appearance="dark"] .planner-app :is(.text-emerald-700, .text-emerald-900) { color: var(--success); }
+:root[data-appearance="dark"] .planner-app .bg-red-50 { background-color: var(--error-bg); }
+:root[data-appearance="dark"] .planner-app :is(.text-red-700, .text-red-800) { color: var(--error-ink); }
+.term-planner-entry { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 20px; padding: 20px; border: 1px solid var(--rule); border-radius: 18px; background: var(--paper); }
+.term-planner-entry h2 { font-size: 18px; font-weight: 600; }
+.term-planner-entry p { margin-top: 5px; color: var(--secondary); font-size: 13px; }
+.batch-planning-details > summary { display: flex; align-items: center; min-height: 44px; margin-bottom: 14px; color: var(--secondary); font-size: 13px; }
+.term-planner-workspace { display: grid; gap: 24px; padding: 0 28px 28px; }
+.term-planner-content, .term-planner-assistant { min-width: 0; }
+.term-planner-content table { min-width: 940px; }
+.term-planner-content { padding: 20px; border: 1px solid var(--rule); border-radius: 20px; background: var(--paper); }
+.term-planner-assistant { scroll-margin-top: 108px; }
+.term-planner-assistant .assistant-panel { padding: 20px; }
+.term-planner-assistant .assistant-title h1 { font-size: 24px; }
+.term-planner-assistant .assistant-header { padding: 0 0 16px; flex-wrap: wrap; }
+.term-planner-assistant .assistant-toolbar { justify-content: flex-start; }
+.term-planner-assistant .assistant-body { padding: 0; }
+.term-planner-assistant .assistant-intro { font-size: 13px; }
+.term-planner-assistant .assistant-prompts { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+.term-planner-assistant .assistant-prompt { padding-inline: 10px; }
+.term-planner-assistant .assistant-prompt strong { font-size: 12px; }
+.term-planner-assistant .assistant-composer-row { flex-wrap: wrap; }
+.term-planner-assistant .assistant-message-field { flex-basis: 100%; }
+.term-planner-assistant .assistant-send { margin-left: auto; }
+
+@media (min-width: 1100px) {
+  .workspace-body:is(.active-calendar,.active-semester) { display: grid; grid-template-columns: minmax(0,1fr) 350px; }
+  .workspace-body:is(.active-calendar,.active-semester) .assistant-dock { display: block; position: sticky; top: 108px; }
+  .workspace-body:not(.active-assistant) .assistant-panel { padding: 20px; border: 1px solid var(--rule); border-radius: 24px; background: var(--paper); }
+  .workspace-body:not(.active-assistant) .assistant-header { padding: 0 0 16px; flex-wrap: wrap; }
+  .workspace-body:not(.active-assistant) .assistant-title h1 { font-size: 24px; }
+  .workspace-body:not(.active-assistant) .assistant-intro { font-size: 13px; }
+  .workspace-body:not(.active-assistant) .assistant-body { padding: 0; }
+  .workspace-body:not(.active-assistant) .assistant-toolbar { width: 100%; justify-content: flex-start; }
+  .workspace-body:not(.active-assistant) .assistant-prompts { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+  .workspace-body:not(.active-assistant) .assistant-prompt { padding: 10px; min-height: 44px; }
+  .workspace-body:not(.active-assistant) .assistant-prompt strong { font-size: 12px; }
+  .workspace-body:not(.active-assistant) .assistant-composer-row { flex-wrap: wrap; }
+  .workspace-body:not(.active-assistant) .assistant-message-field { flex-basis: 100%; }
+  .term-planner-workspace { grid-template-columns: minmax(0,1fr) 350px; align-items: start; }
+  .term-planner-assistant { position: sticky; top: 108px; }
+}
+
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .workspace-topbar,
+  .mobile-navigation,
+  .assistant-composer {
+    background: linear-gradient(145deg, var(--glass-highlight), transparent 38%, var(--glass-shade)), var(--glass-tint);
+    border-color: var(--glass-rim);
+    -webkit-backdrop-filter: blur(24px) saturate(155%);
+    backdrop-filter: blur(24px) saturate(155%);
+  }
+  .workspace-more-menu,
+  .source-details > div,
+  .planner-app dialog {
+    background: linear-gradient(145deg, var(--glass-highlight), transparent 38%), var(--glass-popover);
+    border-color: var(--glass-rim);
+    -webkit-backdrop-filter: blur(28px) saturate(140%);
+    backdrop-filter: blur(28px) saturate(140%);
+  }
+}
+
+@media (max-width: 800px) {
+  .workspace-topbar { top: 10px; margin: 10px 12px 0; min-height: 60px; padding: 8px 14px; border-radius: 20px; }
+  .workspace-brand strong { font-size: 15px; }
+  #task-content { scroll-margin-top: 90px; }
+  .mobile-navigation {
+    inset: auto 12px calc(12px + env(safe-area-inset-bottom, 0px));
+    width: auto;
+    max-width: 440px;
+    margin-inline: auto;
+    padding: 3px;
+    border-radius: 26px;
+  }
+  .mobile-navigation .workspace-navigation { padding: 2px; gap: 3px; }
+  .mobile-navigation .workspace-navigation a,
+  .mobile-navigation .workspace-more > summary { border-radius: 20px; }
+  .mobile-navigation .workspace-navigation a[aria-current="page"] {
+    background: var(--glass-selected);
+    box-shadow: inset 0 1px 0 var(--glass-highlight), 0 2px 5px var(--glass-shade);
+  }
+  .mobile-navigation .workspace-more-menu { bottom: calc(100% + 16px); }
+  .planner-app { padding-bottom: calc(106px + env(safe-area-inset-bottom, 0px)); }
+  .assistant-composer { padding: 14px; border-radius: 22px; }
+  .term-planner-workspace { padding: 0 12px 24px; }
+  .term-planner-content { padding: 12px; }
+  .term-planner-entry { align-items: flex-start; flex-direction: column; }
+  .term-planner-app .workspace-topbar { flex-wrap: wrap; gap: 4px 12px; }
+  .term-planner-app .workspace-topbar > nav { order: 3; flex-basis: 100%; gap: 2px; }
+  .term-planner-app .workspace-topbar > nav a { flex: 1; min-width: 0; padding-inline: 8px; font-size: 12px; }
+  .term-planner-app .workspace-account { margin-left: auto; min-width: 0; font-size: 11px; }
+  .term-planner-assistant { scroll-margin-top: 140px; }
+}
+
+/* Last in the cascade: never restore glass after an accessibility preference. */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .planner-app { background: var(--canvas); }
+  .workspace-topbar,
+  .mobile-navigation,
+  .workspace-more-menu,
+  .source-details > div,
+  .assistant-composer,
+  .planner-app dialog {
+    background: var(--paper);
+    border-color: var(--rule);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    box-shadow: 0 2px 8px rgb(0 0 0 / 10%);
+  }
+  .desktop-navigation > .workspace-navigation { background: var(--fill); }
+  .workspace-navigation a[aria-current="page"],
+  .mobile-navigation .workspace-navigation a[aria-current="page"],
+  .workspace-more > summary[aria-current="page"],
+  .workspace-more[open] > summary { background: var(--pale-blue); box-shadow: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .workspace-navigation a, .workspace-more > summary { transition: none; }
+}
