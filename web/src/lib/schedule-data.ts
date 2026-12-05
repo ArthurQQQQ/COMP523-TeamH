@@ -1,5 +1,5 @@
 import { courseLabel } from "@/services/labels";
-import { loadOccupants, standaloneReservations, type Occupant } from "@/services/occupancy";
+import { calendarMismatches, loadOccupants, standaloneReservations, type Occupant } from "@/services/occupancy";
 import { prisma } from "./prisma";
 import { checkCapacity, findConflicts, formatTimeRange, sharedMeetingDates, WEEKDAYS, type Weekday } from "./scheduling";
 
@@ -34,7 +34,50 @@ export async function getSchedule(term?: string) {
   const conflictGroups = groupConflicts(conflicts, new Map(occupants.map((o) => [o.id, o])));
   const unassigned = meetings.filter((m) => !m.roomId).map((m) => ({ meetingId: m.id, label: courseLabel(m.course) }));
 
-  return { rooms, meetings, reservations, conflicts, conflictGroups, capacityIssues, unassigned, lastSyncs };
+  // The calendar has a course at another time or room than 25Live. Calendar bookings are one row per
+  // date, so one wrong weekly event shows up once per week: report each (course, event) pair once.
+  // Checked against every term's meetings, since calendar rows aren't tied to a term.
+  const allMeetings = term ? await prisma.meeting.findMany({ include: { course: true, room: true } }) : meetings;
+  const mismatchMap = new Map<string, CalendarMismatch>();
+  for (const { reservation: r, meeting: m } of calendarMismatches(allReservations, allMeetings)) {
+    const key = [m.id, r.roomId, r.title, r.startMinute, r.endMinute].join("|");
+    const found = mismatchMap.get(key);
+    if (found) {
+      found.calendarDays = WEEKDAYS.filter((d) => found.calendarDays.includes(d) || r.days.includes(d));
+      found.reservationIds.push(r.id);
+      continue;
+    }
+    mismatchMap.set(key, {
+      meetingId: m.id,
+      label: courseLabel(m.course),
+      calendarTitle: r.title,
+      calendarRoom: r.room.name,
+      calendarDays: r.days,
+      calendarTime: formatTimeRange(r.startMinute, r.endMinute),
+      scheduleRoom: m.room?.name ?? null,
+      scheduleDays: m.days,
+      scheduleTime: formatTimeRange(m.startMinute, m.endMinute),
+      reservationIds: [r.id],
+    });
+  }
+  const mismatches = [...mismatchMap.values()].filter((x) => !term || meetings.some((m) => m.id === x.meetingId));
+
+  return { rooms, meetings, reservations, conflicts, conflictGroups, capacityIssues, unassigned, calendarMismatches: mismatches, lastSyncs };
+}
+
+/** Google Calendar has a course at a different time or room than our schedule (25Live). */
+export interface CalendarMismatch {
+  meetingId: string;
+  label: string;
+  calendarTitle: string;
+  calendarRoom: string;
+  calendarDays: Weekday[];
+  calendarTime: string;
+  scheduleRoom: string | null;
+  scheduleDays: Weekday[];
+  scheduleTime: string;
+  /** Every date's row of the calendar event. */
+  reservationIds: string[];
 }
 
 export interface ConflictSideInfo {

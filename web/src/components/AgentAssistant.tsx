@@ -7,6 +7,8 @@ import { formatTimeRange } from "@/lib/scheduling";
 import { downloadReview } from "@/lib/planning-export";
 import { CourseResults, ConflictResults, RoomStats, PlanningInsights, TeachingHistoryResults, HistoricalEvidenceResults } from "./AssistantEvidence";
 import { RoomAvailabilityEvidence } from "./RoomAvailabilityEvidence";
+import { withWorkspaceTerm, workspaceTermPrefix } from "@/lib/agent-workspace-context";
+import { termLabel } from "@/lib/plan";
 import { groundRoomSchedule } from "@/services/availability-agent-tools";
 
 type Connection = { mode: "tools" | "model"; model: string | null };
@@ -117,7 +119,7 @@ export function AssistantAnswer({ result }: { result: PlanningAssistantResult })
     {!result.availability && (hasStructuredResult || warnings.length > 0 || result.activity.length > 0) && <details className="assistant-evidence assistant-result-details"><summary className={focusStyle}>Details</summary>{supportingDetails}</details>}
   </div>;
 }
-export default function AgentAssistant({ canEdit, canUseAgent = canEdit, canPlan = canEdit }: { canEdit: boolean; canUseAgent?: boolean; canPlan?: boolean }) {
+export default function AgentAssistant({ canEdit, canUseAgent = canEdit, canPlan = canEdit, contextTerm }: { canEdit: boolean; canUseAgent?: boolean; canPlan?: boolean; contextTerm?: string }) {
   const [message, setMessage] = useState("");
   const [csv, setCsv] = useState("");
   const [action, setAction] = useState<Task>("chat");
@@ -146,7 +148,8 @@ export default function AgentAssistant({ canEdit, canUseAgent = canEdit, canPlan
   const draftRequest = action === "chat" && guide && message.trim() ? `${guide.prefix}: ${message.trim()}` : message;
   const canChat = connection?.mode === "model" || (connection?.mode === "tools" && isAvailabilityMessage(draftRequest, turns));
   const messageLimit = (action === "search" || action === "history") ? 200 : MAX_MESSAGE_LENGTH;
-  const inputLimit = action === "chat" && guide ? messageLimit - guide.prefix.length - 2 : messageLimit;
+  const contextReserve = action === "chat" && !turns.length ? workspaceTermPrefix(contextTerm).length : 0;
+  const inputLimit = messageLimit - (action === "chat" && guide ? guide.prefix.length + 2 : 0) - contextReserve;
 
   useEffect(() => {
     if (!canUseAgent) return;
@@ -200,7 +203,8 @@ export default function AgentAssistant({ canEdit, canUseAgent = canEdit, canPlan
   async function send(override?: string) {
     if (!canUseAgent || !connection || loading) return;
     // Choices already carry the next reply. Only a typed first request receives the selected task.
-    const requestText = (override ?? draftRequest).trim();
+    const rawRequest = (override ?? draftRequest).trim();
+    const requestText = action === "chat" ? withWorkspaceTerm(rawRequest, contextTerm, turns.length > 0) : rawRequest;
     invalidate();
     if (action === "chat" && connection.mode !== "model" && !isAvailabilityMessage(requestText, turns)) {
       setError("AI is not configured. Connect a model and try again, or use the manual tools below.");
@@ -257,7 +261,7 @@ export default function AgentAssistant({ canEdit, canUseAgent = canEdit, canPlan
 
   return <section aria-labelledby="agent-assistant-heading" className="assistant-panel view-panel min-w-0">
     <header className="assistant-header">
-      <div className="assistant-title"><h1 id="agent-assistant-heading" aria-label="Scheduling assistant">{turns.length || pendingMessage || action !== "chat" ? "Assistant" : "How can I help?"}</h1>{!turns.length && !pendingMessage && action === "chat" && <p className="assistant-intro">{canPlan ? "Find courses, check conflicts, or plan rooms." : "Find courses, rooms and conflicts."}</p>}</div>
+      <div className="assistant-title">{contextTerm && <p className="assistant-term-context">Workspace term · <strong>{termLabel(contextTerm)}</strong></p>}<h1 id="agent-assistant-heading" aria-label="Scheduling assistant">{turns.length || pendingMessage || action !== "chat" ? "Assistant" : "How can I help?"}</h1>{!turns.length && !pendingMessage && action === "chat" && <p className="assistant-intro">{canPlan ? "Find courses, check conflicts, or plan rooms." : "Find courses, rooms and conflicts."}</p>}</div>
       <div className="assistant-toolbar"><span className="assistant-connection-label" data-state={connectionError ? "error" : connection?.mode ?? "pending"}>{modeLabel}</span>{canUseAgent && (turns.length > 0 || pendingMessage) && <button type="button" onClick={resetConversation} disabled={!turns.length && !pendingMessage} className="ui-button ui-button-subtle assistant-new-conversation">New conversation</button>}</div>
     </header>
     {!canUseAgent ? <p className="assistant-access-message">Sign in with an authorized Faculty or scheduling staff account to use the assistant.</p> : <div className="assistant-body">
@@ -283,7 +287,7 @@ export default function AgentAssistant({ canEdit, canUseAgent = canEdit, canPlan
         <div aria-live="polite" aria-atomic="false">{loading && <p role="status" className="assistant-loading"><span aria-hidden="true"/>Reading course records and checking scheduling tools…</p>}{error && <p id="agent-request-error" role="alert" className="notice notice-error">{error}</p>}</div>
         {action === "chat" && guide && <div className="assistant-task-guide"><p id="agent-task-guide" role="status"><strong>{guide.label}</strong><span>{guide.hint}</span></p><button type="button" aria-label="Use free-form chat" onClick={() => { invalidate(); setGuide(null); messageField.current?.focus(); }} className="ui-button ui-button-subtle">Clear task</button></div>}
         {action === "plan" && <label className="block text-sm font-medium">Allocation policy<select aria-label="Assistant allocation policy" name="allocationPolicy" value={policy} onChange={(event) => { invalidate(); setPolicy(event.target.value as typeof policy); }} className="ui-field mt-2"><option value="balanced">Balanced preferences</option><option value="continuity">Preserve room continuity</option><option value="teaching-continuity">Verified teaching continuity</option><option value="historical-evidence">Historical evidence (pending advisory)</option></select></label>}
-        {(action === "search" || action === "history") && <label className="block text-sm font-medium">{action === "history" ? "Before term (optional)" : "Term (optional)"}<input aria-label="Assistant search term" name="searchTerm" autoComplete="off" value={term} pattern="[0-9]{4}(SP|SU|FA)" placeholder="For example, 2026FA" onChange={(event) => { invalidate(); setTerm(event.target.value); }} className="ui-field mt-2"/></label>}
+        {(action === "search" || action === "history") && <label className="block text-sm font-medium">{action === "history" ? "Before term (optional)" : "Term (optional)"}<input aria-label="Assistant search term" name="searchTerm" autoComplete="off" value={term} pattern={action === "history" ? "[0-9]{4}(SP|SU|FA)" : "[0-9]{4}(SP|SU|FA|S1|S2)"} placeholder="For example, 2026FA" onChange={(event) => { invalidate(); setTerm(event.target.value); }} className="ui-field mt-2"/></label>}
         <div className="assistant-composer-row">
           {action !== "rooms" && action !== "conflicts" && <div className="assistant-message-field"><label htmlFor="agent-message" className={`assistant-composer-label ${action === "chat" ? "sr-only" : ""}`}>{action === "chat" && turns.length ? "Continue the conversation" : "Your request"}</label><textarea ref={messageField} aria-label="Your request" id="agent-message" name="request" autoComplete="off" value={message} rows={action === "chat" ? 2 : 3} maxLength={inputLimit} onChange={(event) => updateMessage(event.target.value)} placeholder={action === "chat" ? guide?.placeholder ?? (turns.length ? "Ask a follow-up…" : "Ask about courses, rooms or conflicts…") : action === "history" ? "Course code, topic or instructor name" : action === "search" ? "Course code, Class Number or topic" : "Add a note (optional)"} aria-describedby={`agent-input-help${guide ? " agent-task-guide" : ""}${error ? " agent-request-error" : ""}`} className="ui-field"/></div>}
           <button type="submit" aria-label={loading ? "Analyzing…" : action === "chat" ? "Send" : action === "plan" ? "Generate room proposals" : action === "search" ? "Search courses" : action === "history" ? "Search teaching history" : action === "conflicts" ? "Review conflicts" : "Show room statistics"} disabled={loading || !connection || (action === "chat" && !canChat) || (action === "plan" && !csv.trim()) || (requiresMessage && !message.trim())} className="ui-button ui-button-primary assistant-send">{loading ? "Analyzing…" : action === "chat" ? <>Send<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 13V3m-4 4 4-4 4 4" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg></> : action === "plan" ? "Generate room proposals" : action === "search" ? "Search courses" : action === "history" ? "Search teaching history" : action === "conflicts" ? "Review conflicts" : "Show room statistics"}</button>

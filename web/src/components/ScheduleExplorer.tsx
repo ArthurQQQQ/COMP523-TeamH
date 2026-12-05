@@ -21,6 +21,7 @@ import {
 import { formatTimeRange, type Weekday } from "@/lib/scheduling";
 import BookingDialog, { type BookingDialogState } from "./BookingDialog";
 import ProblemsPanel, { type CapacityProblem } from "./ProblemsPanel";
+import type { CalendarMismatch } from "@/lib/schedule-data";
 import ResolveDialog from "./ResolveDialog";
 import RoomTimeline from "./RoomTimeline";
 import type { CalendarItem } from "./ScheduleCalendar";
@@ -66,6 +67,7 @@ export default function ScheduleExplorer({
   canBook = canEdit,
   conflictGroups,
   capacityIssues,
+  calendarMismatches = [],
 }: {
   rooms: ExplorerRoom[];
   items: CalendarItem[];
@@ -73,6 +75,7 @@ export default function ScheduleExplorer({
   canBook?: boolean;
   conflictGroups: ConflictGroup[];
   capacityIssues: CapacityProblem[];
+  calendarMismatches?: CalendarMismatch[];
   /** Dates checked for "every week" searches (inclusive, YYYY-MM-DD). */
   range: { from: string; to: string };
 }) {
@@ -251,7 +254,7 @@ export default function ScheduleExplorer({
   return (
     <ScheduleActionsContext.Provider value={actions}>
     <div className="space-y-4">
-      <ProblemsPanel conflicts={conflictGroups} capacityIssues={capacityIssues} canEdit={canEdit} onResolve={setResolving} />
+      <ProblemsPanel conflicts={conflictGroups} capacityIssues={capacityIssues} calendarMismatches={calendarMismatches} canEdit={canEdit} onResolve={setResolving} />
       {messages.length > 0 && (
         <div role="status" className="flex items-start justify-between gap-3 rounded border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-900">
           <ul className="space-y-0.5">

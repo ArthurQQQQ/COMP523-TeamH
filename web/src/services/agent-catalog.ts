@@ -10,6 +10,7 @@ import { reviewScheduleConflicts } from "./conflict-review";
 import { ServiceError } from "./errors";
 import { historyFactIdentity } from "@/lib/course-history-identity";
 import { departmentTableProvenance } from "@/lib/source-provenance";
+import { planDifferences, readLive } from "@/lib/plan";
 
 
 export type AgentCatalogErrorCode = "selection" | "query" | "instructor_query" | "courses_missing" | "mixed_terms" | "ambiguous_identity" | "missing_meetings" | "multiple_meetings" | "missing_dates" | "invalid_schedule" | "conflict_courses_missing" | "conflicts_truncated";
@@ -21,7 +22,7 @@ const Selection = z.array(z.string().trim().min(1).max(160)).min(1).max(100)
   .refine((ids) => new Set(ids).size === ids.length, "Select distinct courses.");
 const Query = z.object({
   query: z.string().trim().max(200).nullish(),
-  term: z.string().regex(/^\d{4}(SP|SU|FA)$/).nullish(),
+  term: z.string().regex(/^\d{4}(SP|SU|FA|S1|S2)$/).nullish(),
   instructorId: z.string().trim().min(1).max(160).nullish(),
 }).strict();
 
@@ -70,9 +71,19 @@ export async function queryStoredCourses(input: { query?: string | null; term?: 
       id: course.id, term: course.term, classNumber: course.classNumber, code: course.code, section: course.section, title: course.title,
       instructor: course.instructor?.name ?? course.instructorName, instructorId: course.instructorId, enrollment: course.expectedEnrollment,
       aliases: course.sourceIdentities.map((a) => ({ term: a.term, classNumber: a.classNumber, code: a.code, section: a.section, source: a.system })),
-      meetings: course.meetings.map((m) => ({ room: m.room?.name ?? null, days: m.days, startMinute: m.startMinute, endMinute: m.endMinute,
-        from: toDateString(m.startDate), to: toDateString(m.endDate), source: m.source, exactDates: m.meetingDates.length,
-        ...(m.sourceImport ? { sourceImport: departmentTableProvenance(m.sourceImport) } : {}) })),
+      meetings: course.meetings.map((m) => {
+        const roomName = m.room?.name ?? m.campusRoom ?? null;
+        const live = readLive(m.live);
+        const differences = planDifferences({ roomName, days: m.days, startMinute: m.startMinute, endMinute: m.endMinute,
+          startDate: toDateString(m.startDate), endDate: toDateString(m.endDate) }, live);
+        return { room: roomName, days: m.days, startMinute: m.startMinute, endMinute: m.endMinute,
+          from: toDateString(m.startDate), to: toDateString(m.endDate), source: m.source, exactDates: m.meetingDates.length,
+          campusRoom: m.roomId ? null : m.campusRoom ?? null,
+          ...(m.planStatus ? { planStatus: m.planStatus } : {}),
+          liveComparison: !live ? "unrecorded" as const : differences.length ? "differs" as const : "matches" as const,
+          liveDifferences: differences,
+          ...(m.sourceImport ? { sourceImport: departmentTableProvenance(m.sourceImport) } : {}) };
+      }),
     })),
   };
 }

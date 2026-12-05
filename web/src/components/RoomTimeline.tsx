@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useSyncExternalStore } from "react";
+import { useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from "react";
 import { buildingName, OPEN_HOURS } from "@/lib/room-search";
 import { formatTimeRange, WEEKDAYS, type Weekday } from "@/lib/scheduling";
 import DetailDialog from "./DetailDialog";
@@ -10,9 +10,21 @@ import type { CalendarItem } from "./ScheduleCalendar";
 
 export interface TimelineRoom {
   name: string;
-  capacity: number;
+  /** Unknown for rooms outside our buildings. */
+  capacity: number | null;
   category: string | null;
 }
+
+/** Where something was dropped, or the empty stretch someone dragged across. */
+export interface TimelineDrop {
+  roomName: string;
+  day: Weekday;
+  startMinute: number;
+  endMinute: number;
+}
+
+const SNAP = 5;
+const snap = (minute: number) => Math.round(minute / SNAP) * SNAP;
 
 const SPAN = OPEN_HOURS.end - OPEN_HOURS.start;
 const HOURS = Array.from({ length: SPAN / 60 + 1 }, (_, i) => OPEN_HOURS.start + i * 60);
@@ -31,10 +43,22 @@ export default function RoomTimeline({
   days,
   date: fixedDate,
   highlight,
+  initialDate,
+  onItemClick,
+  onMove,
+  onSlotSelect,
 }: {
   rooms: TimelineRoom[];
   items: CalendarItem[];
-  onSelectRoom: (room: string) => void;
+  onSelectRoom?: (room: string) => void;
+  /** Start here instead of today (e.g. a term that hasn't started). */
+  initialDate?: string;
+  /** Instead of the detail dialog. */
+  onItemClick?: (id: string) => void;
+  /** Lets people drag a booking to another time or room. */
+  onMove?: (id: string, to: TimelineDrop) => void;
+  /** Lets people drag across empty time in a room. */
+  onSlotSelect?: (slot: TimelineDrop) => void;
   /** Only step through these weekdays (e.g. a search for Wednesdays). */
   days?: Weekday[];
   /** Show this date and hide the day controls. */
@@ -44,13 +68,17 @@ export default function RoomTimeline({
 }) {
   // Render in the browser only: "today" depends on the viewer's clock and time zone.
   const isClient = useSyncExternalStore(noopSubscribe, () => true, () => false);
-  const [viewDate, setViewDate] = useState(() => (isClient ? localToday() : ""));
+  const [viewDate, setViewDate] = useState(() => (isClient ? initialDate || localToday() : ""));
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  // A booking being dragged (ghost shown at its new place) and an empty stretch being selected.
+  const [drag, setDrag] = useState<{ id: string; roomName: string; startMinute: number; duration: number; moved: boolean } | null>(null);
+  const [selection, setSelection] = useState<{ roomName: string; from: number; to: number } | null>(null);
+  const origin = useRef<{ x: number; y: number; startMinute: number; width: number } | null>(null);
   if (!isClient) return <div className="min-h-[600px]" />;
 
   const allowed = days?.length ? days : SCHOOL_DAYS;
   const today = localToday();
-  const date = fixedDate ?? nextAllowed(viewDate || today, allowed, 0);
+  const date = fixedDate ?? nextAllowed(viewDate || initialDate || today, allowed, 0);
   const step = (dir: 1 | -1) => setViewDate(nextAllowed(addDays(date, dir), allowed, dir));
   const weekday = weekdayOf(date);
 
@@ -59,11 +87,62 @@ export default function RoomTimeline({
   const byRoom = new Map<string, CalendarItem[]>();
   for (const i of onDay) byRoom.set(i.roomName!, [...(byRoom.get(i.roomName!) ?? []), i]);
 
+  const known = ["Classroom", "Conference Room"];
+  const otherCategories = [...new Set(rooms.map((r) => r.category).filter((c): c is string => Boolean(c) && !known.includes(c!)))];
   const groups = [
     { label: "Classrooms", rooms: rooms.filter((r) => r.category === "Classroom") },
     { label: "Conference rooms", rooms: rooms.filter((r) => r.category === "Conference Room") },
-    { label: "Other rooms", rooms: rooms.filter((r) => r.category !== "Classroom" && r.category !== "Conference Room") },
+    { label: "Other rooms", rooms: rooms.filter((r) => !r.category) },
+    ...otherCategories.map((c) => ({ label: c, rooms: rooms.filter((r) => r.category === c) })),
   ].filter((g) => g.rooms.length);
+
+  // Minutes from a pointer position over a room's track.
+  const minuteAt = (clientX: number, track: Element) => {
+    const rect = track.getBoundingClientRect();
+    return OPEN_HOURS.start + ((clientX - rect.left) / rect.width) * SPAN;
+  };
+  const roomAt = (clientX: number, clientY: number) => document.elementFromPoint(clientX, clientY)?.closest("[data-room]")?.getAttribute("data-room") ?? null;
+
+  const startDrag = (e: ReactPointerEvent<HTMLButtonElement>, item: CalendarItem) => {
+    if (!onMove || e.button !== 0) return;
+    const track = e.currentTarget.closest("[data-room]")!;
+    origin.current = { x: e.clientX, y: e.clientY, startMinute: item.startMinute, width: track.getBoundingClientRect().width };
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setDrag({ id: item.id, roomName: item.roomName!, startMinute: item.startMinute, duration: item.endMinute - item.startMinute, moved: false });
+  };
+  const moveDrag = (e: ReactPointerEvent) => {
+    if (!drag || !origin.current) return;
+    const dx = e.clientX - origin.current.x;
+    const moved = drag.moved || Math.abs(dx) > 4 || Math.abs(e.clientY - origin.current.y) > 4;
+    const start = Math.min(Math.max(snap(origin.current.startMinute + (dx / origin.current.width) * SPAN), OPEN_HOURS.start), OPEN_HOURS.end - drag.duration);
+    setDrag({ ...drag, moved, startMinute: start, roomName: roomAt(e.clientX, e.clientY) ?? drag.roomName });
+  };
+  const endDrag = (item: CalendarItem) => {
+    const d = drag;
+    setDrag(null);
+    origin.current = null;
+    if (!d || !d.moved) return onItemClick ? onItemClick(item.id) : setSelectedId(item.id);
+    if (d.roomName !== item.roomName || d.startMinute !== item.startMinute) {
+      onMove?.(item.id, { roomName: d.roomName, day: weekday, startMinute: d.startMinute, endMinute: d.startMinute + d.duration });
+    }
+  };
+
+  const startSelect = (e: ReactPointerEvent<HTMLDivElement>, roomName: string) => {
+    if (!onSlotSelect || e.button !== 0 || e.target !== e.currentTarget) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const m = snap(minuteAt(e.clientX, e.currentTarget));
+    setSelection({ roomName, from: m, to: m });
+  };
+  const moveSelect = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!selection) return;
+    setSelection({ ...selection, to: Math.min(Math.max(snap(minuteAt(e.clientX, e.currentTarget)), OPEN_HOURS.start), OPEN_HOURS.end) });
+  };
+  const endSelect = () => {
+    const s = selection;
+    setSelection(null);
+    if (!s || Math.abs(s.to - s.from) < 15) return;
+    onSlotSelect?.({ roomName: s.roomName, day: weekday, startMinute: Math.min(s.from, s.to), endMinute: Math.max(s.from, s.to) });
+  };
 
   const nowMinute = date === today ? minutesNow() : null;
   const pct = (minute: number) => `${((Math.min(Math.max(minute, OPEN_HOURS.start), OPEN_HOURS.end) - OPEN_HOURS.start) / SPAN) * 100}%`;
@@ -120,16 +199,45 @@ export default function RoomTimeline({
                 const laneCount = Math.max(1, ...lanes.map((l) => l.lane + 1));
                 return (
                   <div key={room.name} className="timeline-layout grid grid-cols-[9.5rem_1fr] border-b border-zinc-100 last:border-b-0">
-                    <button
-                      type="button"
-                      onClick={() => onSelectRoom(room.name)}
-                      className="timeline-room-name"
-                      title={`Show ${room.name}'s week`}
+                    {onSelectRoom ? (
+                      <button
+                        type="button"
+                        onClick={() => onSelectRoom(room.name)}
+                        className="timeline-room-name text-left"
+                        title={`Show ${room.name}'s week`}
+                      >
+                        <span className="font-medium text-zinc-900 underline-offset-2 hover:underline">{room.name}</span>
+                        {room.capacity != null && <span className="text-xs tabular-nums text-zinc-500">{room.capacity} seats</span>}
+                      </button>
+                    ) : (
+                      <div className="timeline-room-name">
+                        <span className="font-medium text-zinc-900">{room.name}</span>
+                        {room.capacity != null && <span className="text-xs tabular-nums text-zinc-500">{room.capacity} seats</span>}
+                      </div>
+                    )}
+                    <div
+                      data-room={room.name}
+                      className={`relative ${onSlotSelect ? "cursor-crosshair" : ""} ${drag?.moved && drag.roomName === room.name ? "bg-sky-50" : ""}`}
+                      style={{ height: Math.max(45, laneCount * LANE_HEIGHT + 10), touchAction: onSlotSelect || onMove ? "none" : undefined }}
+                      onPointerDown={(e) => startSelect(e, room.name)}
+                      onPointerMove={moveSelect}
+                      onPointerUp={endSelect}
                     >
-                      <span className="font-medium text-zinc-900 underline-offset-2 hover:underline">{room.name}</span>
-                      <span className="text-xs tabular-nums text-zinc-500">{room.capacity} seats</span>
-                    </button>
-                    <div className="relative" style={{ height: Math.max(45, laneCount * LANE_HEIGHT + 10) }}>
+                      {selection?.roomName === room.name && selection.from !== selection.to && (
+                        <div
+                          className="pointer-events-none absolute inset-y-1 rounded border-2 border-dashed border-sky-500 bg-sky-100/70"
+                          style={{ left: pct(Math.min(selection.from, selection.to)), width: `calc(${pct(Math.max(selection.from, selection.to))} - ${pct(Math.min(selection.from, selection.to))})` }}
+                        />
+                      )}
+                      {drag?.moved && drag.roomName === room.name && (
+                        <div
+                          className="pointer-events-none absolute z-10 overflow-hidden whitespace-nowrap rounded border-2 border-dashed border-sky-600 bg-sky-200/80 px-1.5 text-xs leading-[18px] text-sky-900"
+                          style={{ left: pct(drag.startMinute), width: `calc(${pct(drag.startMinute + drag.duration)} - ${pct(drag.startMinute)})`, top: 5, height: LANE_HEIGHT - 4 }}
+                        >
+                          {formatTimeRange(drag.startMinute, drag.startMinute + drag.duration)}
+                        </div>
+                      )}
+
                       {HOURS.map((h) => (
                         <div key={h} className="absolute inset-y-0 border-l border-zinc-100" style={{ left: pct(h) }} />
                       ))}
@@ -146,7 +254,16 @@ export default function RoomTimeline({
                         <button
                           key={item.id}
                           type="button"
-                          onClick={() => setSelectedId(item.id)}
+                          onClick={onMove ? undefined : () => (onItemClick ? onItemClick(item.id) : setSelectedId(item.id))}
+                          onPointerDown={(e) => startDrag(e, item)}
+                          onPointerMove={moveDrag}
+                          onPointerUp={() => onMove && endDrag(item)}
+                          onKeyDown={(e) => {
+                            if (!onMove || (e.key !== "Enter" && e.key !== " ")) return;
+                            e.preventDefault();
+                            if (onItemClick) onItemClick(item.id);
+                            else setSelectedId(item.id);
+                          }}
                           title={`${item.label} · ${formatTimeRange(item.startMinute, item.endMinute)}`}
                           aria-label={`${item.label}, ${room.name}, ${longDate(date)}, ${formatTimeRange(item.startMinute, item.endMinute)}${item.problem ? `, ${item.problem === "conflict" ? "room conflict" : "room too small"}` : ""}`}
                           className={`absolute overflow-hidden whitespace-nowrap rounded px-1.5 text-left text-xs leading-[22px] text-white shadow-sm hover:brightness-110 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
@@ -154,6 +271,8 @@ export default function RoomTimeline({
                           }`}
                           style={{
                             background: sourceColor(item),
+                            opacity: drag?.moved && drag.id === item.id ? 0.35 : undefined,
+                            cursor: onMove ? "grab" : undefined,
                             left: pct(item.startMinute),
                             width: `max(4px, calc(${pct(item.endMinute)} - ${pct(item.startMinute)} - 2px))`,
                             top: 5 + lane * LANE_HEIGHT,
@@ -175,7 +294,10 @@ export default function RoomTimeline({
       </div>
       <div className="space-y-1">
         <Legend />
-        <p className="text-xs text-zinc-500">{buildingNote(rooms)} Click a room for its week, or a booking for its details.</p>
+        <p className="text-xs text-zinc-500">
+          {buildingNote(rooms)}{" "}
+          {onMove ? "Drag a section to another time or room, drag across empty time to add one, or click a section to edit it." : "Click a room for its week, or a booking for its details."}
+        </p>
       </div>
 
       <DetailDialog item={items.find((i) => i.id === selectedId) ?? null} onClose={() => setSelectedId(null)} />

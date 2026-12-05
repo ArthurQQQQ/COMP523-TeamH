@@ -27,4 +27,6 @@ export interface CalendarClient {
   insertEvent(calendarId: string, event: CalendarEvent): Promise<CalendarEvent>;
   updateEvent(calendarId: string, eventId: string, event: CalendarEvent): Promise<CalendarEvent>;
   deleteEvent(calendarId: string, eventId: string): Promise<void>;
+  /** Moves an event to another calendar (another room), keeping the event itself. */
+  moveEvent(calendarId: string, eventId: string, destinationId: string): Promise<CalendarEvent>;
 }

@@ -1,3 +1,4 @@
+import { openBatchRoomProposals } from "./workspace-helpers";
 import { test, expect, type APIRequestContext, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { PrismaClient } from "@prisma/client";
 import { randomUUID } from "node:crypto";
@@ -79,6 +80,7 @@ async function saveRoom(page: Page, panel: Locator, fields: { capacity: number; 
 
 async function draftForFeature(page: Page, feature: string): Promise<SemesterPreview> {
   await page.goto("/#semester-planning");
+  await openBatchRoomProposals(page);
   await page.getByLabel("Course CSV", { exact: true }).fill([
     "id,title,enrollment,days,start,end,startDate,endDate,requiredFeatures",
     `fictional-room-request,Fictional room-record acceptance,24,M,09:00,09:50,2027-01-25,2027-01-25,${feature}`,

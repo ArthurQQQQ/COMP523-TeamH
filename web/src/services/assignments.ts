@@ -52,13 +52,18 @@ export async function assignMeeting(
   if (!observed) throw new ServiceError("Meeting not found.", 404);
   const targetRoom = changes.roomId === undefined ? observed.roomId : changes.roomId;
   const lockedRooms = [observed.roomId, targetRoom];
-  const result = options.dryRun
-    ? await checkAndSaveAssignment(prisma, observed, meetingId, changes, options)
+  const previousSlot = (meeting: CurrentMeeting) => ({
+    roomId: meeting.roomId, days: meeting.days, startMinute: meeting.startMinute, endMinute: meeting.endMinute,
+    startDate: meeting.startDate, endDate: meeting.endDate,
+    meetingDates: meeting.meetingDates, excludedDates: meeting.excludedDates,
+  });
+  const { result, previous } = options.dryRun
+    ? { result: await checkAndSaveAssignment(prisma, observed, meetingId, changes, options), previous: previousSlot(observed) }
     : await withRoomOccupancyWrite(lockedRooms, async (database) => {
       const current = await database.meeting.findUnique({ where: { id: meetingId }, include: { course: true, room: true } });
       if (!current) throw new ServiceError("Meeting not found.", 404);
       if (!lockedRooms.includes(current.roomId)) throw new ServiceError("This course moved while it was being edited. Reload it before saving.", 409);
-      return checkAndSaveAssignment(database, current, meetingId, changes, options);
+      return { result: await checkAndSaveAssignment(database, current, meetingId, changes, options), previous: previousSlot(current) };
     }, { kind: "meeting", id: meetingId });
   if (!result.saved) return result;
 
@@ -67,10 +72,17 @@ export async function assignMeeting(
     result.calendarSync = { ok: true, message: "Saved here. Google Calendar writes are off, so the room calendars were not changed." };
   } else if (options.syncCalendar !== false) {
     try {
-      const push = await pushMeetingsToCalendar([meetingId]);
+      const push = await pushMeetingsToCalendar([meetingId], {
+        previous: new Map([[meetingId, previous]]),
+      });
       result.calendarSync = push.failures.length
         ? { ok: false, message: push.failures[0] }
-        : { ok: true, message: `${push.created.length ? "Created" : "Updated"} the Google Calendar event (${push.mode}).` };
+        : {
+            ok: true,
+            message: push.adopted.length
+              ? `Updated the department's Google Calendar event for it (${push.mode}).`
+              : `${push.created.length ? "Created" : "Updated"} the Google Calendar event (${push.mode}).`,
+          };
     } catch (err) {
       result.calendarSync = { ok: false, message: `Saved, but the Google Calendar update failed: ${(err as Error).message}` };
     }

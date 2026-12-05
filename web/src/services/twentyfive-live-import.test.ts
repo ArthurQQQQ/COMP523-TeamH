@@ -61,7 +61,10 @@ describe("25Live identity import boundary", () => {
   it("persists stable section identities and exact exported occurrences", async () => {
     await importFrom25Live();
     expect(db.course.create).toHaveBeenCalledWith({ data: expect.objectContaining({ term: "2026FA", classNumber: "01234" }) });
-    expect(db.meeting.create).toHaveBeenCalledWith({ data: expect.objectContaining({ meetingDates: ["2026-08-17", "2026-12-02"] }) });
+    expect(db.meeting.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+      meetingDates: ["2026-08-17", "2026-12-02"], planStatus: "IN_25LIVE",
+      live: expect.objectContaining({ roomName: "SN014", startMinute: 540 }),
+    }) });
     expect(db.courseSourceIdentity.upsert).toHaveBeenCalledWith(expect.objectContaining({
       create: expect.objectContaining({ externalId: "class:2026FA:01234", courseId: "course-1", classNumber: "01234" }),
     }));
@@ -87,6 +90,40 @@ describe("25Live identity import boundary", () => {
     expect(aliases).toContain("reservation:2026FA:25live:01234:FB009:1000");
     expect(aliases).toContain("reservation:2026FA:25live:2026FA:01234:SN014:0900:0950");
     expect(result.updated).toEqual(["COMP 790-001"]);
+  });
+
+  it("lands a requested plan only from the identified 25Live snapshot, retaining exact dates", async () => {
+    db.course.findMany.mockResolvedValue([course]);
+    db.meeting.findFirst.mockResolvedValue({ id: "local-plan" });
+    const stored = { id: "local-plan", externalId: source.reservation_id, roomId: "room-1", room: { name: "SN014" },
+      source: "LOCAL", planStatus: "CHANGE_REQUESTED", days: ["MON", "WED"], startMinute: 540, endMinute: 590,
+      startDate: new Date("2026-08-17"), endDate: new Date("2026-12-02"), meetingDates: [], excludedDates: [] };
+    db.meeting.findMany.mockImplementation(async (query: { where: { courseId?: string } }) => query.where.courseId ? [stored] : []);
+    const result = await importFrom25Live();
+    expect(result.landed).toEqual(["COMP 790-001"]);
+    expect(result.keptLocal).toEqual([]);
+    expect(db.meeting.update).toHaveBeenCalledWith({ where: { id: "local-plan" }, data: expect.objectContaining({
+      source: "TWENTYFIVE_LIVE", planStatus: "IN_25LIVE", meetingDates: source.meeting_dates,
+    }) });
+    expect(db.changeLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ field: "status", oldValue: "CHANGE_REQUESTED", newValue: "IN_25LIVE" }) });
+  });
+
+  it("links an unambiguous plan-only row while keeping its unsatisfied local plan", async () => {
+    db.course.findMany.mockResolvedValue([{ ...course, title: "Local topic", expectedEnrollment: 41 }]);
+    db.meeting.findFirst.mockResolvedValue({ id: "local-plan" });
+    const stored = { id: "local-plan", externalId: null, roomId: "room-1", room: { name: "SN014" },
+      source: "LOCAL", planStatus: "CONFIRMED", days: ["MON", "WED"], startMinute: 660, endMinute: 710,
+      startDate: new Date("2026-08-17"), endDate: new Date("2026-12-02"), meetingDates: [], excludedDates: [] };
+    db.meeting.findMany.mockImplementation(async (query: { where: { courseId?: string } }) => query.where.courseId ? [stored] : []);
+    const result = await importFrom25Live();
+    expect(result.matchedPlans).toEqual(["COMP 790-001"]);
+    expect(result.keptLocal).toEqual(["COMP 790-001"]);
+    expect(result.landed).toEqual([]);
+    expect(db.meeting.create).not.toHaveBeenCalled();
+    expect(db.meeting.update).toHaveBeenCalledWith({ where: { id: "local-plan" }, data: {
+      externalId: source.reservation_id, live: expect.objectContaining({ startMinute: 540 }), lastSyncedAt: expect.any(Date),
+    } });
+    expect(db.course.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ title: "Local topic", expectedEnrollment: 41 }) }));
   });
 
   it("keeps every combined Class Number aligned to the same course", async () => {
@@ -142,6 +179,8 @@ describe("annual CSV import isolation", () => {
     expect(mocks.recordSync).toHaveBeenCalledWith('DEPARTMENT_TABLE',expect.any(Function),expect.any(Function));
     expect(db.meeting.create).toHaveBeenCalledWith({data:expect.objectContaining({source:'DEPARTMENT_TABLE',sourceImport:{kind:'department_table',filename:'department.csv',digest:'a'.repeat(64),importedAt:'2026-12-02T15:00:00.000Z',sourceRowNumbers:[2,4]}})});
     expect(db.courseSourceIdentity.upsert.mock.calls.every(([input])=>input.create.system==='DEPARTMENT_TABLE')).toBe(true);
+    expect(db.meeting.create.mock.calls[0][0].data.planStatus).toBe("DRAFT");
+    expect(db.meeting.create.mock.calls[0][0].data).not.toHaveProperty("live");
     expect(db.meeting.findMany).toHaveBeenLastCalledWith(expect.objectContaining({where:expect.objectContaining({source:'DEPARTMENT_TABLE'})}));
   });
   it("rejects a department import with missing source metadata or row mapping", async () => {
@@ -164,7 +203,8 @@ describe("annual CSV import isolation", () => {
     db.meeting.findMany.mockImplementation(async (query: {where:{courseId?:string}}) => query.where.courseId ? [{id:"local",externalId:source.reservation_id,roomId:"room-1",source:"LOCAL",days:["MON","WED"],startMinute:540,endMinute:590,startDate:new Date("2026-08-17T00:00:00Z"),endDate:new Date("2026-12-02T00:00:00Z"),meetingDates:["2026-08-17","2026-12-02"],excludedDates:[]}] : []);
     const result=await importTwentyFiveLiveClient(supplied(), {overwrite:false,prune:false}, {calendarYear:2026});
     expect(db.course.update).toHaveBeenCalledWith(expect.objectContaining({data:expect.objectContaining({title:"Locally corrected topic",expectedEnrollment:41})}));
-    expect(db.meeting.update).not.toHaveBeenCalled();
+    expect(db.meeting.update).toHaveBeenCalledOnce();
+    expect(Object.keys(db.meeting.update.mock.calls[0][0].data).sort()).toEqual(["externalId", "lastSyncedAt", "live"]);
     expect(result.keptLocal).toEqual(["COMP 790-001"]);
   });
   it("retains the largest same-course enrollment across distinct meeting patterns", async () => {

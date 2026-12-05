@@ -39,14 +39,18 @@ test('the primary home shows Calendar first and retains Assistant jobs under the
   await expect(page.getByRole('heading', { name: 'Scheduling assistant', level: 1 })).toBeVisible();
 });
 
-test('the server-rendered home is Calendar before JavaScript hydration', async ({ browser, baseURL }) => {
-  const context = await browser.newContext({ baseURL, javaScriptEnabled: false });
+test('the server-rendered desktop home keeps Calendar active beside the Agent before hydration', async ({ browser, baseURL }) => {
+  const context = await browser.newContext({ baseURL, javaScriptEnabled: false, viewport: { width: 1280, height: 900 } });
   try {
     const page = await context.newPage();
     await page.goto('/');
     await expect(page.getByRole('heading', { name: 'Room calendar', level: 1 })).toBeVisible();
     await expect(page.getByRole('region', { name: 'Room schedule', exact: true })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Scheduling assistant', level: 1 })).toBeHidden();
+    await expect(page.getByRole('navigation', { name: 'Workspace navigation', exact: true }).getByRole('link', { name: 'Calendar', exact: true })).toHaveAttribute('aria-current', 'page');
+    await expect(page.locator('#semester-planning')).toBeHidden();
+    await expect(page.locator('#courses')).toBeHidden();
+    await expect(page.getByRole('complementary', { name: 'Agent workspace', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Scheduling assistant', level: 1 })).toBeVisible();
   } finally { await context.close(); }
 });
 

@@ -1,6 +1,7 @@
 import { findConflictEvidence, type ConflictReview, type ConflictSourceRecord } from "@/lib/conflict-evidence";
 import { prisma } from "@/lib/prisma";
 import { courseLabel } from "./labels";
+import { campusRoomKey } from "@/lib/plan";
 
 /** Read all source records, including possible mirrors omitted from the calendar view. */
 export async function reviewScheduleConflicts(): Promise<ConflictReview> {
@@ -11,8 +12,9 @@ export async function reviewScheduleConflicts(): Promise<ConflictReview> {
   const records: ConflictSourceRecord[] = [
     ...meetings.map((meeting) => ({
       ...meeting,
+      roomId: meeting.roomId ?? (meeting.campusRoom?.trim() ? campusRoomKey(meeting.campusRoom) : null),
       label: courseLabel(meeting.course), kind: "course" as const,
-      roomName: meeting.room?.name ?? null,
+      roomName: meeting.room?.name ?? meeting.campusRoom ?? null,
       term: meeting.course.term, classNumber: meeting.course.classNumber,
       code: meeting.course.code, section: meeting.course.section,
       canonicalMeetingId: meeting.googleEventId ? `google:${meeting.googleEventId}` : null,
@@ -24,5 +26,9 @@ export async function reviewScheduleConflicts(): Promise<ConflictReview> {
         : reservation.googleEventId ? `google:${reservation.googleEventId}` : null,
     })),
   ];
-  return findConflictEvidence(records);
+  const review = findConflictEvidence(records);
+  if (meetings.some((meeting) => !meeting.roomId && meeting.campusRoom?.trim())) {
+    review.scopeNote = "Campus-room conflicts compare recorded course sections only. Other campus bookings and current availability are unknown.";
+  }
+  return review;
 }

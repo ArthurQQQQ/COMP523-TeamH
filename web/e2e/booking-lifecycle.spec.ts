@@ -48,6 +48,35 @@ function addDays(date: string, days: number) {
   return result.toISOString().slice(0, 10);
 }
 
+// A previous interrupted run may leave its own UUID row behind. Select a free,
+// bounded summer date through real read-only checks instead of deleting that row.
+async function freeLifecycleDate(request: APIRequestContext, baseline: string, repeating: boolean) {
+  const schedule = await (await request.get('/api/schedule')).json();
+  const roomId = (name: string) => schedule.rooms.find((room: { name: string }) => room.name === name)?.id;
+  expect(roomId('FB009')).toBeTruthy();
+  expect(roomId('SN011')).toBeTruthy();
+  for (let week = 0; week < 9; week++) {
+    const startDate = addDays(baseline, week * 7);
+    const endDate = repeating ? addDays(startDate, 14) : startDate;
+    const days = [['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'][new Date(`${startDate}T00:00:00Z`).getUTCDay()]];
+    const checks = await Promise.all([
+      { roomId: roomId('FB009'), startMinute: 840, endMinute: 900 },
+      { roomId: roomId('SN011'), startMinute: 915, endMinute: 975 },
+    ].map((slot) => request.post('/api/bookings', { data: {
+      ...slot, title: 'Fictional lifecycle read-only date check', startDate, endDate, days, dryRun: true,
+    } })));
+    const results = await Promise.all(checks.map(async (response) => {
+      expect(response.ok()).toBe(true);
+      const result = await response.json();
+      expect(result.booking).toBeNull();
+      expect(Array.isArray(result.conflicts)).toBe(true);
+      return result;
+    }));
+    if (results.every((result) => result.conflicts.length === 0)) return startDate;
+  }
+  throw new Error('No free lifecycle slot found within the nine-week disposable summer test window.');
+}
+
 for (const repeating of [false, true]) {
   test(`${repeating ? 'weekly series' : 'one-time booking'} can be created, edited, and cancelled through the UI`, async ({ page, request, baseURL }) => {
     test.setTimeout(45_000);
@@ -65,7 +94,7 @@ for (const repeating of [false, true]) {
       firefox: ['2027-06-08', '2027-07-06'],
       webkit: ['2027-06-09', '2027-07-07'],
     }[project]!;
-    const firstDate = dates[repeating ? 1 : 0];
+    const firstDate = await freeLifecycleDate(request, dates[repeating ? 1 : 0], repeating);
     const lastDate = repeating ? addDays(firstDate, 14) : firstDate;
     const occurrenceDates = repeating ? [firstDate, addDays(firstDate, 7), lastDate] : [firstDate];
     const weekday = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'][new Date(`${firstDate}T00:00:00Z`).getUTCDay()];

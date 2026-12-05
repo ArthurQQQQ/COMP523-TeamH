@@ -12,7 +12,7 @@ import { syncRoomsFromCalendars } from "./google-calendar-sync";
 function calendar(summary: string): CalendarClient {
   return {
     mode: "mock", canWrite: false, listCalendars: async () => [{ id: "room-calendar", summary }],
-    listEvents: vi.fn(), insertEvent: vi.fn(), updateEvent: vi.fn(), deleteEvent: vi.fn(),
+    listEvents: vi.fn(), insertEvent: vi.fn(), updateEvent: vi.fn(), deleteEvent: vi.fn(), moveEvent: vi.fn(),
   };
 }
 

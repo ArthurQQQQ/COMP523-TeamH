@@ -36,6 +36,15 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs());
 
 describe("Agent catalogue tools", () => {
+  it("reads the team's saved campus-room plan status and literal 25Live differences", async () => {
+    const f = fixture();
+    db.course.findMany.mockResolvedValue([{ ...f.course, term: "2027S1", meetings: [{ ...f.course.meetings[0], roomId: null, room: null, campusRoom: "Carroll 0111", planStatus: "DRAFT", live: {
+      roomName: "FB009", days: ["MON"], startMinute: 540, endMinute: 600, startDate: "2026-10-05", endDate: "2026-10-19",
+    } }] }]);
+    const result = await queryStoredCourses({ query: "COMP790", term: "2027S1" });
+    expect(result.courses[0].meetings[0]).toMatchObject({ room: "Carroll 0111", campusRoom: "Carroll 0111", planStatus: "DRAFT", liveComparison: "differs", liveDifferences: [{ field: "room", live: "FB009", planned: "Carroll 0111" }] });
+    expect(db.course.findMany.mock.calls[0][0].where.term).toBe("2027S1");
+  });
   it("retains department table identity and projects only its source envelope", async () => {
     const f = fixture();
     const sourceImport = { kind: "department_table", filename: "fictional-department.csv", digest: "a".repeat(64), sourceRowNumbers: [2, 3], importedAt: "2026-12-02T18:00:00.000Z" };

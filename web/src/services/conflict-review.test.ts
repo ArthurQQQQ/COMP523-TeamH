@@ -7,6 +7,19 @@ vi.mock("@/lib/prisma", () => ({ prisma: {
 import { reviewScheduleConflicts } from "./conflict-review";
 
 describe("reviewScheduleConflicts", () => {
+  it("compares known campus-room sections by normalized name and exact dates without claiming other bookings", async () => {
+    const timing = { days: ["MON"], startMinute: 540, endMinute: 590, startDate: new Date("2026-08-17"), endDate: new Date("2026-08-31"), excludedDates: [], source: "LOCAL", externalId: null, roomId: null, room: null, googleEventId: null };
+    database.meetings.mockResolvedValue([
+      { ...timing, id: "campus-a", campusRoom: "Carroll 0111", meetingDates: ["2026-08-17", "2026-08-24"], course: { code: "COMP 211", section: "001", term: "2026FA", classNumber: "01111" } },
+      { ...timing, id: "campus-b", campusRoom: "carroll-0111", meetingDates: ["2026-08-24", "2026-08-31"], course: { code: "COMP 301", section: "001", term: "2026FA", classNumber: "02222" } },
+    ]);
+    database.reservations.mockResolvedValue([]);
+    const result = await reviewScheduleConflicts();
+    expect(result.counts.overlap).toBe(1);
+    expect(result.items[0].overlappingDates).toEqual(["2026-08-24"]);
+    expect(result.items[0].sides.map((side) => side.roomId)).toEqual(["campus:CARROLL0111", "campus:CARROLL0111"]);
+    expect(result.scopeNote).toContain("Other campus bookings and current availability are unknown");
+  });
   beforeEach(() => {
     vi.clearAllMocks();
     const timing = { days: ["MON"], startMinute: 540, endMinute: 590,

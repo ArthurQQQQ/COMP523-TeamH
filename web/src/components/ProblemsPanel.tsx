@@ -1,6 +1,7 @@
 "use client";
 
-import type { ConflictGroup } from "@/lib/schedule-data";
+import type { CalendarMismatch, ConflictGroup } from "@/lib/schedule-data";
+import { formatDays } from "@/lib/scheduling";
 
 export interface CapacityProblem {
   meetingId: string;
@@ -14,18 +15,21 @@ export interface CapacityProblem {
 export default function ProblemsPanel({
   conflicts,
   capacityIssues,
+  calendarMismatches = [],
   canEdit,
   onResolve,
 }: {
   conflicts: ConflictGroup[];
   capacityIssues: CapacityProblem[];
+  /** The same class at another time or room in Google Calendar than in 25Live. */
+  calendarMismatches?: CalendarMismatch[];
   canEdit: boolean;
   onResolve: (group: ConflictGroup) => void;
 }) {
-  if (!conflicts.length && !capacityIssues.length) return null;
+  if (!conflicts.length && !capacityIssues.length && !calendarMismatches.length) return null;
   return (
     <details className="problems-panel">
-      <summary><span className="issue-summary-label"><span className="issue-symbol" aria-hidden="true">!</span>{conflicts.length + capacityIssues.length} issues need review</span><span className="issue-summary-action">Review issues</span></summary>
+      <summary><span className="issue-summary-label"><span className="issue-symbol" aria-hidden="true">!</span>{conflicts.length + capacityIssues.length + calendarMismatches.length} issues need review</span><span className="issue-summary-action">Review issues</span></summary>
       <ul>
         {conflicts.map((g) => (
           <li key={g.key} className="flex flex-wrap items-center justify-between gap-2">
@@ -35,6 +39,11 @@ export default function ProblemsPanel({
                 Resolve
               </button>
             )}
+          </li>
+        ))}
+        {calendarMismatches.map((m) => (
+          <li key={`${m.meetingId}|${m.reservationIds[0]}`}>
+            <span><strong>Calendar doesn&apos;t match 25Live for {m.label}</strong>Google Calendar has &ldquo;{m.calendarTitle}&rdquo; {formatDays(m.calendarDays)} {m.calendarTime} in {m.calendarRoom}; 25Live has {formatDays(m.scheduleDays)} {m.scheduleTime} in {m.scheduleRoom ?? "no room"}. Both source schedules remain visible for conflict checking.</span>
           </li>
         ))}
         {capacityIssues.map((c) => (

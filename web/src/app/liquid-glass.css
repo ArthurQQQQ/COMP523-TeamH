@@ -13,19 +13,17 @@
   --glass-shadow: 0 10px 32px rgb(34 58 88 / 10%), 0 2px 6px rgb(34 58 88 / 5%), inset 0 1px 0 var(--glass-highlight), inset 0 -1px 0 var(--glass-shade);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root:not([data-appearance="light"]) {
-    --glass-tint: rgb(35 42 54 / 64%);
-    --glass-popover: rgb(32 37 46 / 90%);
-    --glass-rim: rgb(222 237 255 / 22%);
-    --glass-highlight: rgb(238 247 255 / 21%);
-    --glass-shade: rgb(0 0 0 / 24%);
-    --glass-well: rgb(0 0 0 / 18%);
-    --glass-selected: rgb(194 221 255 / 17%);
-    --glass-ambient-blue: rgb(58 128 218 / 25%);
-    --glass-ambient-teal: rgb(52 162 167 / 14%);
-    --glass-shadow: 0 10px 36px rgb(0 0 0 / 25%), 0 2px 6px rgb(0 0 0 / 14%), inset 0 1px 0 var(--glass-highlight), inset 0 -1px 0 var(--glass-shade);
-  }
+:root[data-appearance="dark"] {
+  --glass-tint: rgb(29 37 51 / 64%);
+  --glass-popover: rgb(26 32 43 / 92%);
+  --glass-rim: rgb(222 237 255 / 22%);
+  --glass-highlight: rgb(238 247 255 / 18%);
+  --glass-shade: rgb(0 0 0 / 24%);
+  --glass-well: rgb(0 0 0 / 18%);
+  --glass-selected: rgb(194 221 255 / 17%);
+  --glass-ambient-blue: rgb(58 128 218 / 20%);
+  --glass-ambient-teal: rgb(86 105 182 / 12%);
+  --glass-shadow: 0 10px 36px rgb(0 0 0 / 25%), 0 2px 6px rgb(0 0 0 / 14%), inset 0 1px 0 var(--glass-highlight), inset 0 -1px 0 var(--glass-shade);
 }
 
 .planner-app {
@@ -95,6 +93,75 @@
 .planner-app dialog { border-radius: 24px; }
 .planner-app dialog::backdrop { background: rgb(8 19 34 / 36%); }
 
+/* FullCalendar 7's classic palette uses its own color-scheme marker and tokens. */
+.schedule-calendar[data-color-scheme="dark"] {
+  --fc-classic-background: var(--paper);
+  --fc-classic-faint: var(--fill);
+  --fc-classic-muted: var(--fill);
+  --fc-classic-strong: var(--rule);
+  --fc-classic-foreground: var(--ink);
+  --fc-classic-faint-foreground: var(--secondary);
+  --fc-classic-muted-foreground: var(--secondary);
+  --fc-classic-border: var(--rule);
+  --fc-classic-strong-border: var(--secondary);
+  --fc-classic-button: var(--fill);
+  --fc-classic-button-border: var(--rule);
+  --fc-classic-button-strong: var(--glass-selected);
+  --fc-classic-button-strong-border: var(--accent);
+  --fc-classic-button-foreground: var(--ink);
+  --fc-classic-button-outline: var(--accent);
+}
+
+/* Keep the team's planner controls and status badges legible on dark material. */
+:root[data-appearance="dark"] .planner-app :is(.bg-zinc-100, .hover\:bg-zinc-50:hover, .hover\:bg-zinc-100:hover) { background-color: var(--fill); }
+:root[data-appearance="dark"] .planner-app :is(.bg-sky-100, .hover\:bg-sky-50:hover) { background-color: var(--pale-blue); }
+:root[data-appearance="dark"] .planner-app :is(.text-sky-800, .text-sky-900) { color: #b9d9ff; }
+:root[data-appearance="dark"] .planner-app :is(.bg-amber-50, .bg-amber-100) { background-color: var(--warning-bg); }
+:root[data-appearance="dark"] .planner-app :is(.text-amber-800, .text-amber-900) { color: var(--warning-ink); }
+:root[data-appearance="dark"] .planner-app :is(.bg-emerald-50, .bg-emerald-100) { background-color: var(--success-bg); }
+:root[data-appearance="dark"] .planner-app :is(.text-emerald-700, .text-emerald-900) { color: var(--success); }
+:root[data-appearance="dark"] .planner-app .bg-red-50 { background-color: var(--error-bg); }
+:root[data-appearance="dark"] .planner-app :is(.text-red-700, .text-red-800) { color: var(--error-ink); }
+.term-planner-entry { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 20px; padding: 20px; border: 1px solid var(--rule); border-radius: 18px; background: var(--paper); }
+.term-planner-entry h2 { font-size: 18px; font-weight: 600; }
+.term-planner-entry p { margin-top: 5px; color: var(--secondary); font-size: 13px; }
+.batch-planning-details > summary { display: flex; align-items: center; min-height: 44px; margin-bottom: 14px; color: var(--secondary); font-size: 13px; }
+.term-planner-workspace { display: grid; gap: 24px; padding: 0 28px 28px; }
+.term-planner-content, .term-planner-assistant { min-width: 0; }
+.term-planner-content table { min-width: 940px; }
+.term-planner-content { padding: 20px; border: 1px solid var(--rule); border-radius: 20px; background: var(--paper); }
+.term-planner-assistant { scroll-margin-top: 108px; }
+.term-planner-assistant .assistant-panel { padding: 20px; }
+.term-planner-assistant .assistant-title h1 { font-size: 24px; }
+.term-planner-assistant .assistant-header { padding: 0 0 16px; flex-wrap: wrap; }
+.term-planner-assistant .assistant-toolbar { justify-content: flex-start; }
+.term-planner-assistant .assistant-body { padding: 0; }
+.term-planner-assistant .assistant-intro { font-size: 13px; }
+.term-planner-assistant .assistant-prompts { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+.term-planner-assistant .assistant-prompt { padding-inline: 10px; }
+.term-planner-assistant .assistant-prompt strong { font-size: 12px; }
+.term-planner-assistant .assistant-composer-row { flex-wrap: wrap; }
+.term-planner-assistant .assistant-message-field { flex-basis: 100%; }
+.term-planner-assistant .assistant-send { margin-left: auto; }
+
+@media (min-width: 1100px) {
+  .workspace-body:is(.active-calendar,.active-semester) { display: grid; grid-template-columns: minmax(0,1fr) 350px; }
+  .workspace-body:is(.active-calendar,.active-semester) .assistant-dock { display: block; position: sticky; top: 108px; }
+  .workspace-body:not(.active-assistant) .assistant-panel { padding: 20px; border: 1px solid var(--rule); border-radius: 24px; background: var(--paper); }
+  .workspace-body:not(.active-assistant) .assistant-header { padding: 0 0 16px; flex-wrap: wrap; }
+  .workspace-body:not(.active-assistant) .assistant-title h1 { font-size: 24px; }
+  .workspace-body:not(.active-assistant) .assistant-intro { font-size: 13px; }
+  .workspace-body:not(.active-assistant) .assistant-body { padding: 0; }
+  .workspace-body:not(.active-assistant) .assistant-toolbar { width: 100%; justify-content: flex-start; }
+  .workspace-body:not(.active-assistant) .assistant-prompts { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+  .workspace-body:not(.active-assistant) .assistant-prompt { padding: 10px; min-height: 44px; }
+  .workspace-body:not(.active-assistant) .assistant-prompt strong { font-size: 12px; }
+  .workspace-body:not(.active-assistant) .assistant-composer-row { flex-wrap: wrap; }
+  .workspace-body:not(.active-assistant) .assistant-message-field { flex-basis: 100%; }
+  .term-planner-workspace { grid-template-columns: minmax(0,1fr) 350px; align-items: start; }
+  .term-planner-assistant { position: sticky; top: 108px; }
+}
+
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .workspace-topbar,
   .mobile-navigation,
@@ -136,6 +203,14 @@
   .mobile-navigation .workspace-more-menu { bottom: calc(100% + 16px); }
   .planner-app { padding-bottom: calc(106px + env(safe-area-inset-bottom, 0px)); }
   .assistant-composer { padding: 14px; border-radius: 22px; }
+  .term-planner-workspace { padding: 0 12px 24px; }
+  .term-planner-content { padding: 12px; }
+  .term-planner-entry { align-items: flex-start; flex-direction: column; }
+  .term-planner-app .workspace-topbar { flex-wrap: wrap; gap: 4px 12px; }
+  .term-planner-app .workspace-topbar > nav { order: 3; flex-basis: 100%; gap: 2px; }
+  .term-planner-app .workspace-topbar > nav a { flex: 1; min-width: 0; padding-inline: 8px; font-size: 12px; }
+  .term-planner-app .workspace-account { margin-left: auto; min-width: 0; font-size: 11px; }
+  .term-planner-assistant { scroll-margin-top: 140px; }
 }
 
 /* Last in the cascade: never restore glass after an accessibility preference. */

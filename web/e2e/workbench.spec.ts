@@ -1,3 +1,4 @@
+import { openBatchRoomProposals } from "./workspace-helpers";
 import { test, expect } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 
@@ -22,6 +23,7 @@ test("workbench exposes truthful source and assistant status", async ({ page }) 
 test("semester preview preserves unresolved requests, exports and database state", async ({ page, request }) => {
   const before = await (await request.get("/api/schedule")).json();
   await page.goto("/#semester-planning");
+  await openBatchRoomProposals(page);
   await page.getByLabel("Course CSV", { exact: true }).fill(csv);
   const response = page.waitForResponse((r) => r.url().includes("/api/planning/semester") && r.request().method() === "POST");
   await page.getByRole("button", { name: "Generate read-only draft" }).click();
@@ -45,8 +47,10 @@ test("semester preview preserves unresolved requests, exports and database state
 
 test("draft recovery is explicit and clear removes browser data", async ({ page }) => {
   await page.goto("/#semester-planning");
+  await openBatchRoomProposals(page);
   await page.getByLabel("Course CSV", { exact: true }).fill(csv);
   await page.reload();
+  await openBatchRoomProposals(page);
   await expect(page.getByLabel("Course CSV", { exact: true })).toHaveValue("");
   await page.getByRole("button", { name: "Restore saved draft" }).click();
   await expect(page.getByLabel("Course CSV", { exact: true })).toHaveValue(csv);
@@ -63,6 +67,7 @@ test("draft recovery is explicit and clear removes browser data", async ({ page 
 
 test("editing CSV invalidates an existing proposal", async ({ page }) => {
   await page.goto("/#semester-planning");
+  await openBatchRoomProposals(page);
   await page.getByLabel("Course CSV", { exact: true }).fill(csv);
   await page.getByRole("button", { name: "Generate read-only draft" }).click();
   await expect(page.getByRole("heading", { name: "Your review draft" })).toBeVisible();
@@ -84,6 +89,7 @@ test("a late preview response cannot replace edited input", async ({ page, reque
     try { await route.fulfill({ json: payload }); } finally { finished(); }
   });
   await page.goto("/#semester-planning");
+  await openBatchRoomProposals(page);
   await page.getByLabel("Course CSV", { exact: true }).fill(csv);
   await page.getByRole("button", { name: "Generate read-only draft" }).click();
   await started;
@@ -99,6 +105,7 @@ test("ITS file-mode previews stay visible and clearly identify the snapshot", as
   payload.sources.twentyFiveLiveMode = "file";
   await page.route("**/api/planning/semester", (route) => route.fulfill({ json: payload }));
   await page.goto("/#semester-planning");
+  await openBatchRoomProposals(page);
   await page.getByLabel("Course CSV", { exact: true }).fill(csv);
   await page.getByRole("button", { name: "Generate read-only draft" }).click();
   await expect(page.getByRole("heading", { name: "Your review draft" })).toBeVisible();
@@ -174,6 +181,7 @@ test("mobile layout keeps workbench and assistant within the viewport", async ({
 
 test("task navigation preserves the draft and supports browser history", async ({ page }) => {
   await page.goto("/#semester-planning");
+  await openBatchRoomProposals(page);
   await page.getByLabel("Course CSV", { exact: true }).fill(csv);
   await page.getByRole("navigation", { name: "Workspace navigation", exact: true }).getByText("More", { exact: true }).click();
   await page.getByRole("link", { name: "Courses", exact: true }).click();
@@ -184,13 +192,15 @@ test("task navigation preserves the draft and supports browser history", async (
   await expect(page.getByLabel("Course CSV", { exact: true })).toBeVisible();
 });
 
-test("skip link focuses the current task without changing its view", async ({ page }) => {
+test("skip link focuses the current task without expanding optional batch tools", async ({ page }) => {
   await page.goto("/#semester-planning");
+  await expect(page.getByRole("link", { name: "Open term planner", exact: true })).toBeVisible();
   const skip = page.getByRole("link", { name: "Skip to workspace" });
   await skip.focus();
   await skip.press("Enter");
   await expect(page).toHaveURL(/#semester-planning$/);
-  await expect(page.getByLabel("Course CSV", { exact: true })).toBeVisible();
+  await expect(page.getByText("Batch room proposals", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("Course CSV", { exact: true })).toBeHidden();
   await expect(page.locator("#task-content")).toBeFocused();
 });
 

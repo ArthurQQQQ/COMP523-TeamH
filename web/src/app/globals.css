@@ -429,34 +429,34 @@ input, textarea, select { accent-color: var(--accent); }
   .assistant-panel details > summary { min-height: 44px; }
   .assistant-panel .notice > summary { min-height: 36px; }
 }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-appearance="light"]) {
-    --paper: #1c1c1e; --canvas: #111113; --fill: #2c2c2e;
-    --ink: #fafafd; --secondary: #c0c0c8; --rule: #3e3e44;
-    --purple: #c2a5ff; --purple-bg: #322642; --success: #8adfa6; --success-bg: #1e3326;
-    --accent: #64a8ff; --accent-hover: #438ee8; --pale-blue: #1c2b40;
-    --nav-glass: rgb(28 28 30 / 90%); --toolbar-glass: rgb(28 28 30 / 92%);
-    --warning-bg: #332b1c; --warning-ink: #e6bf78; --warning-rule: #5d4b2c;
-    --error-bg: #3c2423; --error-ink: #ffb4ab; --error-rule: #6b3d37;
-    --shadow-panel: 0 4px 24px rgb(0 0 0 / 10%);
-  }
-  :root:not([data-appearance="light"]) :is(.ui-button-primary) { background: #0a65ce; border-color: #0a65ce; color: #fff; }
-  :root:not([data-appearance="light"]) :is(.ui-button-primary:hover) { background: #0756b4; border-color: #0756b4; }
-  :root:not([data-appearance="light"]) :is(.calendar-panel .fc-button-primary) { background-color: #0a65ce !important; border-color: #0a65ce !important; color: #fff !important; }
-  :root:not([data-appearance="light"]) :is(.calendar-panel .fc-button-primary:not(:disabled):hover) { background-color: #0756b4 !important; border-color: #0756b4 !important; }
-  :root:not([data-appearance="light"]) :is(.planner-app .bg-white, .planner-app dialog) { background-color: var(--paper); color: var(--ink); }
-  :root:not([data-appearance="light"]) :is(.planner-app :is(.bg-zinc-50, .bg-gray-50, .bg-slate-50)) { background-color: var(--fill); }
-  :root:not([data-appearance="light"]) :is(.planner-app :is(.text-zinc-900, .text-zinc-800, .text-slate-900)) { color: var(--ink); }
-  :root:not([data-appearance="light"]) :is(.planner-app :is(.text-zinc-500, .text-zinc-600, .text-zinc-700, .text-gray-500, .text-gray-600, .text-slate-600)) { color: var(--secondary); }
-  :root:not([data-appearance="light"]) :is(.planner-app :is(.border-zinc-200, .border-zinc-300, .border-gray-200, .divide-zinc-200 > :not(:last-child))) { border-color: var(--rule); }
-  :root:not([data-appearance="light"]) :is(.planner-app [class~="text-[#182c35]"]) { color: var(--ink); }
-  :root:not([data-appearance="light"]) :is(.planner-app [class~="text-[#617583]"]) { color: var(--secondary); }
-  :root:not([data-appearance="light"]) :is(.planner-app [class~="text-[#247da5]"]) { color: var(--accent); }
-  :root:not([data-appearance="light"]) :is(.planner-app [class~="bg-[#edf6fb]"]) { background-color: var(--pale-blue); }
-  :root:not([data-appearance="light"]) :is(.planner-app [class~="border-[#dfe7eb]"]) { border-color: var(--rule); }
+/* Explicit product appearance remains dark on light-system devices too. */
+:root[data-appearance="dark"] {
+  color-scheme: dark;
+  --paper: #171b22; --canvas: #0b0d12; --fill: #252b35;
+  --ink: #f5f7fc; --secondary: #b6bfce; --rule: #3a4352;
+  --purple: #c2a5ff; --purple-bg: #322642; --success: #8adfa6; --success-bg: #1e3326;
+  --accent: #88bcff; --accent-hover: #438ee8; --pale-blue: #1c2b40;
+  --nav-glass: rgb(28 28 30 / 90%); --toolbar-glass: rgb(28 28 30 / 92%);
+  --warning-bg: #332b1c; --warning-ink: #e6bf78; --warning-rule: #5d4b2c;
+  --error-bg: #3c2423; --error-ink: #ffb4ab; --error-rule: #6b3d37;
+  --shadow-panel: 0 4px 24px rgb(0 0 0 / 10%);
 }
+:root[data-appearance="dark"] :is(.ui-button-primary) { background: #0a65ce; border-color: #0a65ce; color: #fff; }
+:root[data-appearance="dark"] :is(.ui-button-primary:hover) { background: #0756b4; border-color: #0756b4; }
+:root[data-appearance="dark"] :is(.calendar-panel .fc-button-primary) { background-color: #0a65ce !important; border-color: #0a65ce !important; color: #fff !important; }
+:root[data-appearance="dark"] :is(.calendar-panel .fc-button-primary:not(:disabled):hover) { background-color: #0756b4 !important; border-color: #0756b4 !important; }
+:root[data-appearance="dark"] :is(.planner-app .bg-white, .planner-app dialog) { background-color: var(--paper); color: var(--ink); }
+:root[data-appearance="dark"] :is(.planner-app :is(.bg-zinc-50, .bg-gray-50, .bg-slate-50)) { background-color: var(--fill); }
+:root[data-appearance="dark"] :is(.planner-app :is(.text-zinc-900, .text-zinc-800, .text-slate-900)) { color: var(--ink); }
+:root[data-appearance="dark"] :is(.planner-app :is(.text-zinc-500, .text-zinc-600, .text-zinc-700, .text-gray-500, .text-gray-600, .text-slate-600)) { color: var(--secondary); }
+:root[data-appearance="dark"] :is(.planner-app :is(.border-zinc-100, .border-zinc-200, .border-zinc-300, .border-gray-200, .divide-zinc-200 > :not(:last-child))) { border-color: var(--rule); }
+:root[data-appearance="dark"] :is(.planner-app [class~="text-[#182c35]"]) { color: var(--ink); }
+:root[data-appearance="dark"] :is(.planner-app [class~="text-[#617583]"]) { color: var(--secondary); }
+:root[data-appearance="dark"] :is(.planner-app [class~="text-[#247da5]"]) { color: var(--accent); }
+:root[data-appearance="dark"] :is(.planner-app [class~="bg-[#edf6fb]"]) { background-color: var(--pale-blue); }
+:root[data-appearance="dark"] :is(.planner-app [class~="border-[#dfe7eb]"]) { border-color: var(--rule); }
 @media (prefers-contrast: more) {
-  :root { --secondary: var(--ink); --rule: #85858a; --nav-glass: var(--canvas); --toolbar-glass: var(--paper); }
+  :root, :root[data-appearance="dark"] { --secondary: var(--ink); --rule: #85858a; --nav-glass: var(--canvas); --toolbar-glass: var(--paper); }
   .ui-button { border-color: currentColor; }
 }
 @media (prefers-reduced-transparency: reduce) {

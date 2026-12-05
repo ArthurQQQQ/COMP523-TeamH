@@ -56,6 +56,8 @@ export interface ConflictReview {
   counts: { overlap: number; possibleDuplicate: number; sourceDisagreement: number };
   items: ConflictEvidence[];
   omittedItems: number;
+  /** Scope limitation for locally compared campus classrooms outside the configured inventory. */
+  scopeNote?: string;
 }
 
 const normalizeTitle = (value: string) => value.trim().replace(/\s+/g, " ").toLowerCase();

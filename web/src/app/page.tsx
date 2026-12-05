@@ -1,4 +1,5 @@
 import { devAdmin, requireWorkspaceAccess, signIn, signOut, workspaceSignInProviders } from "@/auth";
+import Link from "next/link";
 import type { CalendarItem } from "@/components/ScheduleCalendar";
 import ScheduleExplorer from "@/components/ScheduleExplorer";
 import SemesterPlanner from "@/components/SemesterPlanner";
@@ -72,7 +73,7 @@ export default async function Home() {
     </section></main>;
   }
   const schedule = await getSchedule();
-  const { rooms, meetings, reservations, conflicts, conflictGroups, capacityIssues, lastSyncs } = schedule;
+  const { rooms, meetings, reservations, conflicts, conflictGroups, capacityIssues, calendarMismatches, lastSyncs } = schedule;
   const dev = devAdmin();
   const canEdit = access.role === "ADMIN" || access.role === "SCHEDULER";
   const canUseAgent = canEdit || access.role === "FACULTY";
@@ -266,12 +267,13 @@ export default async function Home() {
           canBook={canBook}
           conflictGroups={conflictGroups}
           capacityIssues={capacityIssues.map((c) => ({ meetingId: c.meetingId, label: c.label, roomName: c.roomName, capacity: c.capacity, expectedEnrollment: c.expectedEnrollment }))}
+          calendarMismatches={calendarMismatches}
           rooms={rooms.map((r) => ({ id: r.id, name: r.name, capacity: r.capacity, category: r.category }))}
           items={items}
           range={searchRange(items)}
         />
       </section>}
-      semester={canEdit ? <SemesterPlanner canEdit={canEdit} /> : null}
+      semester={canEdit ? <><div className="term-planner-entry"><div><h2>Term planner</h2><p>Edit sections, compare 25Live and review calendar updates.</p></div><Link href="/planner" className="ui-button ui-button-primary">Open term planner</Link></div><details className="batch-planning-details"><summary>Batch room proposals</summary><SemesterPlanner canEdit={canEdit}/></details></> : null}
       assistant={canUseAgent ? <AgentAssistant canEdit={canEdit} canUseAgent={canUseAgent} canPlan={canEdit}/> : null}
       courses={access.role === "VIEWER" ? null : <>{canEdit && <HistoryWorkspace canEdit={canEdit}/>}{canEdit && <AnnualCsvImportPanel initialYear={Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", year: "numeric" }).format(new Date()))}/>}{canManageAccess && <AdminAccessPanel/>}{(access.role === "FACULTY" || (canEdit && access.instructorId)) && <FacultyAccountPanel/>}{canEdit && <SchedulingRecords/>}{(canEdit || (access.role === "FACULTY" && access.instructorId)) && <RoomEvaluationPanel canConfirm={canEdit}/>} {canEdit && <TableTabs tabs={[
         { id: "cs-rooms", label: `CS rooms (${meetings.length})`, content: <section className="course-panel view-panel"><div className="panel-heading"><h2>Loaded course meetings</h2><p>Review room assignments, enrollment and source data.</p></div>

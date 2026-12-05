@@ -1,3 +1,4 @@
+import { openBatchRoomProposals } from "./workspace-helpers";
 import { test, expect, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import { randomInt, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -55,6 +56,7 @@ test("all four semester policies execute through the UI and CSV retains teacher 
     [unassignedId, largeTitle, 10001, "M", "07:00", "07:50", "2027-02-22", "2027-02-22", "2027SP", teacher.id, "COMP790", largeTitle],
   ]);
   await page.goto("/#semester-planning");
+  await openBatchRoomProposals(page);
   await page.getByLabel("Course CSV", { exact: true }).fill(csv);
 
   // Catches a selector that silently falls back to balanced, dropped unresolved rows,

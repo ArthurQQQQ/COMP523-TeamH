@@ -1,6 +1,8 @@
 import { test, expect, type Page } from "@playwright/test";
 
-// Prerequisite: apply the bundled pending history to the isolated demo database.
+// Prerequisite: an operator imports the pending history into the isolated demo database.
+// The archive is not distributed in the repository or seeded by CI.
+test.skip(process.env.COMP523_HISTORY_E2E !== "true", "Requires an operator-imported 336-record archive in the disposable demo database; enable COMP523_HISTORY_E2E=true after import.");
 // These cases read real server records and drafts; they never call a model provider.
 test.use({ video: { mode: "on", size: { width: 1280, height: 720 } } });
 

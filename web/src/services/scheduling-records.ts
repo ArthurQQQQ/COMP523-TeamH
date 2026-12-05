@@ -104,7 +104,7 @@ export async function roomStatistics(): Promise<RoomStatistics> {
 
 export async function searchCourses(query: string, term?: string): Promise<CourseSearchResult> {
   const q = query.trim();
-  if (!q || q.length > 200 || (term && !/^\d{4}(SP|SU|FA)$/.test(term))) throw new ServiceError("Enter a course code, topic or Class Number, with an optional term such as 2026FA.", 400);
+  if (!q || q.length > 200 || (term && !/^\d{4}(SP|SU|FA|S1|S2)$/.test(term))) throw new ServiceError("Enter a course code, topic or Class Number, with an optional term such as 2026FA.", 400);
   const identity = /^([a-z]{2,8})\s*(\d{1,4}[a-z]?)(?:[.\-\s]+(\d{1,4}))?$/i.exec(q);
   const codeVariants = identity ? [`${identity[1].toUpperCase()} ${identity[2].toUpperCase()}`, `${identity[1].toUpperCase()}${identity[2].toUpperCase()}`] : [];
   const codeFilters = codeVariants.map((code) => ({ code: { equals: code, mode: "insensitive" as const }, ...(identity?.[3] ? { section: identity[3] } : {}) }));

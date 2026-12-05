@@ -72,7 +72,7 @@ const text = (value: string, max = 100) => value.length > max ? `${value.slice(0
 const Empty = z.object({}).strict();
 const Id = z.string().trim().min(1).max(160);
 const Ids = z.array(Id).min(1).max(100).refine((ids) => new Set(ids).size === ids.length);
-const Search = z.object({ query: z.string().trim().min(1).max(200).nullish(), term: z.string().regex(/^\d{4}(SP|SU|FA)$/).nullish(), instructorId: Id.nullish() }).strict().refine((input) => Boolean(input.query || input.term || input.instructorId));
+const Search = z.object({ query: z.string().trim().min(1).max(200).nullish(), term: z.string().regex(/^\d{4}(SP|SU|FA|S1|S2)$/).nullish(), instructorId: Id.nullish() }).strict().refine((input) => Boolean(input.query || input.term || input.instructorId));
 const Instructor = z.object({ query: z.string().trim().min(1).max(160) }).strict();
 const TeachingHistory = z.object({
   courseCode: z.string().trim().min(1).max(40).refine((value) => /^[A-Z]{2,8}\d{1,4}[A-Z]?$/u.test(value.normalize("NFKC").replace(/\s+/gu, "").toUpperCase())),
@@ -88,7 +88,7 @@ const functionTool = (name: string, description: string, properties: Record<stri
 });
 const idsProperty = { type: "array", minItems: 1, maxItems: 100, items: { type: "string", maxLength: 160 } };
 const PUBLIC_COURSE_SEARCH_TOOL = functionTool("search_courses", "Read public stored courses by term and course code, Class Number, topic or instructor name in query. Use null for an unused query or term. No private instructor profile ID is needed or accepted by this tool definition.", {
-  query: { type: ["string", "null"], maxLength: 200 }, term: { type: ["string", "null"], pattern: "^[0-9]{4}(SP|SU|FA)$" },
+  query: { type: ["string", "null"], maxLength: 200 }, term: { type: ["string", "null"], pattern: "^[0-9]{4}(SP|SU|FA|S1|S2)$" },
 }, ["query", "term"]);
 const HISTORY_WITHOUT_CUTOFF_TOOL = functionTool("search_teaching_evidence", "Search stored historical schedules by course, topic or instructor. No explicit cutoff was requested; supply only query. Do not add beforeTerm or placeholder strings. Keep each source's published/draft kind and Pending review/Confirmed/Rejected status; history does not establish verified preferences or availability.", {
   query: { type: "string", minLength: 1, maxLength: 200 },
@@ -113,7 +113,7 @@ export const CONVERSATIONAL_AGENT_TOOLS: OpenRouterTool[] = [
   ...HISTORICAL_AGENT_TOOLS,
   functionTool("list_terms", "List stored academic terms and course counts. Read this when the user has not specified a term."),
   functionTool("search_courses", "Read stored courses by term, code, Class Number, topic or a previously resolved instructor ID. Use null for unused filters. Results include authoritative IDs and recorded schedule fields.", {
-    query: { type: ["string", "null"], maxLength: 200 }, term: { type: ["string", "null"], pattern: "^[0-9]{4}(SP|SU|FA)$" }, instructorId: { type: ["string", "null"], maxLength: 160 },
+    query: { type: ["string", "null"], maxLength: 200 }, term: { type: ["string", "null"], pattern: "^[0-9]{4}(SP|SU|FA|S1|S2)$" }, instructorId: { type: ["string", "null"], maxLength: 160 },
   }, ["query", "term", "instructorId"]),
   functionTool("search_instructors", "Find stored instructor profiles, explicit room preferences, equipment requirements and historical miss counts. Names can be ambiguous; ask the user instead of selecting a person arbitrarily.", { query: { type: "string", minLength: 1, maxLength: 160 } }, ["query"]),
   functionTool("lookup_teaching_history", "Read verified earlier teaching of the same course before a target term, including confirmed UNC affiliation and prior rooms. Supply a course code, not a Class Number. COMP 79/89/590/790 and their H honors variants require the exact topic; use topic:null only for other courses. Missing or unknown history does not prove a new instructor or imply seniority priority.", {
@@ -128,7 +128,7 @@ export const CONVERSATIONAL_AGENT_TOOLS: OpenRouterTool[] = [
 ];
 
 const SYSTEM = `你是计算机系的双语排课 Agent。理解中英文意图，主动调用只读工具获取真实记录，必要时追问；用户无需复制 CSV、数据库ID或重复填写已登记资料。
-Tool arguments are JSON: unused nullable values must be JSON null, never the strings "None" or "null", Python None, or undefined. Academic terms are complete YYYYSP/YYYYSU/YYYYFA values, never a bare year.
+Tool arguments are JSON: unused nullable values must be JSON null, never the strings "None" or "null", Python None, or undefined. Academic terms are complete codes, never a bare year. Stored-course search also accepts exact recorded YYYYS1/YYYYS2 summer-part codes; never collapse these into SU. Historical tools keep their advertised SP/SU/FA formats.
 查询公开历史课程表、过去任教人或房间时，先 search_teaching_evidence；它包含 Pending review 待审核来源、已确认/拒绝记录及历史排课草案，必须连同来源、状态报告。lookup_teaching_history 仅查询旧的已核实任教记录；公开历史来源不是已核实偏好、资历或当前空闲证据。
 从历史课程生成新学期草案时，先 search_teaching_evidence 在本轮拿到真实来源 ID，再 preview_historical_course。用户必须提供目标学期、人数、星期、起止时间和起止日期；缺任何字段就 ask_clarification，不从来源推断或复制旧课次/人数/Class Number。只有用户明确同意用待审核已发布历史时 usePendingHistory:true，否则 false。课程代码歧义需用户选择明确别名。历史排课草案/已拒绝来源不能用于预览。
 historical-evidence 先保留已确认同课程/主题任教教室，再比较公平与明确偏好，随后将待审核已发布教室作为建议；它不增加教师偏好未满足数。
@@ -366,7 +366,7 @@ export async function runConversationalAssistant(
         }
         courses = await deps.queryStoredCourses({ query: call.query, term: call.term, instructorId: call.instructorId });
         for (const course of courses.courses) { knownCourses.set(course.id, course); possibleTerms.add(course.term); }
-        summary = { total: courses.total, truncated: courses.truncated, courses: courses.courses.slice(0, 20).map((course) => ({ id: text(course.id, 160), term: text(course.term, 16), classNumber: course.classNumber === null ? null : text(course.classNumber, 32), code: text(course.code, 80), section: text(course.section, 16), title: text(course.title, 100), instructor: course.instructor === null ? null : text(course.instructor, 100), instructorId: course.instructorId === null ? null : text(course.instructorId, 160), enrollment: course.enrollment, meetings: course.meetings.slice(0, 4).map((meeting) => ({ room: meeting.room === null ? null : text(meeting.room, 40), days: meeting.days.slice(0, 7), startMinute: meeting.startMinute, endMinute: meeting.endMinute, from: text(meeting.from, 10), to: text(meeting.to, 10), source: text(meeting.source, 40), sourceImport: compactTableSource(meeting.sourceImport), exactDates: meeting.exactDates })) })) };
+        summary = { total: courses.total, truncated: courses.truncated, courses: courses.courses.slice(0, 20).map((course) => ({ id: text(course.id, 160), term: text(course.term, 16), classNumber: course.classNumber === null ? null : text(course.classNumber, 32), code: text(course.code, 80), section: text(course.section, 16), title: text(course.title, 100), instructor: course.instructor === null ? null : text(course.instructor, 100), instructorId: course.instructorId === null ? null : text(course.instructorId, 160), enrollment: course.enrollment, meetings: course.meetings.slice(0, 4).map((meeting) => ({ room: meeting.room === null ? null : text(meeting.room, 40), days: meeting.days.slice(0, 7), startMinute: meeting.startMinute, endMinute: meeting.endMinute, from: text(meeting.from, 10), to: text(meeting.to, 10), source: text(meeting.source, 40), sourceImport: compactTableSource(meeting.sourceImport), exactDates: meeting.exactDates, ...(meeting.planStatus ? { planStatus: meeting.planStatus } : {}), ...(meeting.campusRoom ? { campusRoom: text(meeting.campusRoom, 80), campusBookingsKnown: false } : {}), ...(meeting.liveComparison ? { liveComparison: meeting.liveComparison, liveDifferences: meeting.liveDifferences?.map((difference) => ({ field: difference.field, live: text(difference.live, 100), planned: text(difference.planned, 100) })) } : {}) })) })) };
       } else if (call.name === "review_conflicts") {
         if (!deps.reviewCourseConflicts) throw new ServiceError(t('Conflict source evidence is unavailable.', "冲突来源查询暂不可用。"), 503);
         if (call.courseIds) requireKnownCourses(call.courseIds);

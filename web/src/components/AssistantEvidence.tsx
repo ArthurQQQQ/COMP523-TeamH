@@ -8,6 +8,7 @@ import type { SemesterPreview } from "@/services/semester-planning";
 import type { TeachingHistoryResult } from "@/services/teaching-history";
 import { formatTimeRange } from "@/lib/scheduling";
 import { storedSourceLabel, type DepartmentTableProvenance } from "@/lib/source-provenance";
+import { PLAN_STATUS_LABEL } from "@/lib/plan";
 
 function SourceImportDetails({ value }: { value: DepartmentTableProvenance | null | undefined }) {
   if (!value) return null;
@@ -27,7 +28,11 @@ export function CourseResults({ result }: { result: CourseSearchResult }) {
       <p className="course-meta">{course.instructor ?? "Instructor unrecorded"}</p>
       <div className="course-meetings">{course.meetings.map((meeting, index) => <div key={index} className="course-meeting">
         <strong className="course-room">{meeting.room ?? "Unassigned"}</strong>
-        <div><p className="course-time">{meeting.days.join("/")} {formatTimeRange(meeting.startMinute, meeting.endMinute)}</p><p className="course-meta">{meeting.from} to {meeting.to}</p></div>
+        <div><p className="course-time">{meeting.days.join("/")} {formatTimeRange(meeting.startMinute, meeting.endMinute)}</p><p className="course-meta">{meeting.from} to {meeting.to}</p>
+          {meeting.planStatus && <p className="course-meta">Plan · {PLAN_STATUS_LABEL[meeting.planStatus]}</p>}
+          {meeting.campusRoom && <p className="course-meta">Campus room · other bookings unknown</p>}
+          {meeting.liveComparison && <p className="course-meta">25Live · {meeting.liveComparison === "unrecorded" ? "Comparison unrecorded" : meeting.liveComparison === "matches" ? "Room, days and time match; date coverage unverified" : meeting.liveDifferences?.map((difference) => `${difference.field}: ${difference.live} → ${difference.planned}`).join("; ") || "Recorded plan differs"}</p>}
+        </div>
       </div>)}</div>
       <details className="evidence-details"><summary>Identity and source aliases</summary><div className="evidence-details-body"><p className="break-all">Record ID {course.id}</p><ul>{course.meetings.map((meeting, index) => <li key={`meeting-${index}`}>{meeting.room ?? "Unassigned room"} · {meeting.days.join("/")} {formatTimeRange(meeting.startMinute, meeting.endMinute)} · {meeting.from} to {meeting.to} · {storedSourceLabel(meeting.source)} · {meeting.exactDates ? `${meeting.exactDates} recorded dates` : "weekly pattern"}<SourceImportDetails value={meeting.sourceImport}/></li>)}</ul><ul>{course.aliases.map((alias, index) => <li key={index}>{storedSourceLabel(alias.source)} · {alias.term} · {alias.code}.{alias.section} · {alias.classNumber ?? "Class Number unrecorded"}</li>)}</ul></div></details>
     </article>)}
@@ -38,6 +43,7 @@ export function CourseResults({ result }: { result: CourseSearchResult }) {
 export function ConflictResults({ result }: { result: ConflictReview }) {
   return <section aria-label="Conflict source evidence" className="evidence-conflicts evidence-section">
     <h3 className="evidence-heading">Conflict source review</h3>
+    {result.scopeNote && <p className="evidence-note">{result.scopeNote}</p>}
     <dl className="conflict-counts">
       <div className="conflict-count is-overlap" data-active={result.counts.overlap > 0}><dt>Overlaps</dt><dd>{result.counts.overlap}</dd></div>
       <div className="conflict-count is-duplicate" data-active={result.counts.possibleDuplicate > 0}><dt>Possible duplicates</dt><dd>{result.counts.possibleDuplicate}</dd></div>

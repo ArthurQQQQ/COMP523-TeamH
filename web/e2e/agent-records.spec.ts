@@ -1,3 +1,4 @@
+import { openBatchRoomProposals } from "./workspace-helpers";
 import { test, expect } from "@playwright/test";
 
 test("assistant searches course identity, reviews source evidence and summarizes rooms", async ({ page, request }) => {
@@ -105,6 +106,7 @@ test("fairness planning reads recorded preferences and exposes policy and teache
     `fair-b,Fictional B,20,M,09:00,09:50,2027-01-25,2027-01-25,2027SP,${teachers[1].id}`,
   ].join("\n");
   await page.goto("/#semester-planning");
+  await openBatchRoomProposals(page);
   await page.getByLabel("Course CSV", { exact: true }).fill(csv);
   await page.getByLabel("Semester allocation policy", { exact: true }).selectOption("balanced");
   const response = page.waitForResponse((r) => r.url().includes("/api/planning/semester") && r.request().method() === "POST");

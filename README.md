@@ -14,7 +14,7 @@ a read-only scheduling assistant. See [the workbench guide](docs/agent-workbench
 After unpacking a source archive, follow the handoff plan's local demo steps to reproduce the
 workbench with fictional data in a disposable PostgreSQL database.
 
-The current interface uses four task views and a responsive calendar-first workspace. The installed
+The current interface uses a dark Liquid Glass calendar workspace with a desktop Agent rail, four task views and the team’s latest term planner at `/planner`. The installed
 design/developer skills, review process and resulting changes are recorded in
 [Interface redesign](docs/INTERFACE_REDESIGN.md).
 
@@ -134,6 +134,13 @@ thing. Edit those JSON files to try other scenarios.
     `GOOGLE_CALENDAR_MODE="live"`. Calendar events like "COMP 562 - FB009 (…)" are recognized as the same
     course, so they don't count as conflicts.
 
+How a calendar event is matched to a course: its title must name the course — "COMP 301", "COMP301",
+"COMP 301.001 - SN011 (…)", "COMP 301-001", or 25Live-style "COMP 301 001 0243" (anything else after the
+course number, like "COMP 301 Office Hours", makes it a different event). An event like that in the
+course's room at the course's time is the calendar's copy. One on a day the course meets but at another
+time (same room) or in another room (same time) is reported as **"Calendar doesn't match 25Live"**, not
+as a room conflict, so the department can fix the calendar.
+
 Scenarios built into the data:
 
 | What | Where it shows up |
@@ -144,6 +151,8 @@ Scenarios built into the data:
 | COMP 421 has 48 students in FB008 (21 seats) | `problems` (too small) |
 | COMP 560 has no room in 25Live | `problems` (unassigned) |
 | COMP 210's event sits on SN014's calendar, but 25Live says FB009 | `calendar diff` → `push` moves it |
+| The department's "COMP 301 001" event says Mon/Wed 2:00–3:15; 25Live says 1:25–2:40 | `problems` (calendar doesn't match 25Live) |
+| The department's own "COMP 455.001 - FB007" event | Move COMP 455 in the planner as Confirmed: that event is updated and moved |
 | SN011/SN014/SN115 calendar names disagree with `config/rooms.json` on seats | warning on `pull` |
 
 ### Rooms
@@ -162,6 +171,51 @@ spaces (`SN011`), and lookups ignore spaces, hyphens and case.
   (`assign`) becomes `LOCAL`, and `import` leaves it alone unless you pass `--overwrite`.
 - **`push`** writes each course meeting as a weekly event on its room's calendar, tagged with a private
   `managedBy` property so `pull` doesn't count it twice. It moves the event if the room changed.
+
+## Term planner
+
+`/planner` (the "Term planner" button) replaces the department's planning spreadsheet. Each row is one
+meeting of a section: course, title, instructor, cap (the section's enrollment cap), days, time, room, a
+**status** and a **note**.
+
+- **Rooms**: one of our rooms; blank, meaning the Registrar assigns a campus classroom (not a problem); or
+  a **pre-assigned campus room** such as Carroll 0111, typed in. We can't see a campus room's other
+  bookings, so it is only checked against our own sections in it.
+- **Table, week calendar, or rooms by time**: all three edit the same plan. On the calendar, click a
+  section to edit it or drag across empty time to add one. On rooms by time (one day, every room), drag a
+  section to another time or room, or drag across a room's empty time to add one; either opens the edit
+  dialog with the new place filled in and checked, so nothing moves until you save.
+- **Google Calendar**: a section that is Confirmed or further along goes on its room's Google Calendar when
+  it is added, moved, or leaves Draft; Drafts never do, and one going back to Draft comes off. If the
+  department already has its own event for the course on the room calendar (e.g. "COMP 301.001 - SN011
+  (…)"), that event is updated (and moved to the new room's calendar) instead of adding a second one; the
+  app never deletes the department's events. Needs `GOOGLE_CALENDAR_WRITE=true` with a live calendar;
+  the demo (`npm run dev:demo`) writes to its fake calendar, so this can be tried safely.
+  **Update Google Calendar…** does the same for a whole term at once (e.g. after **Import from sheet…**,
+  which never writes to the calendar itself): it first lists what would be added, moved, or changed, and
+  applies it only when you confirm. Department events already at the right time are left untouched.
+- **Import from sheet…**: copy the planning sheet's rows (with the header row: Course Num, Sec, Meeting
+  pattern, Instructor, Room, Cap, TODO, Status) and paste them in. The dialog shows what would be added
+  or updated before anything is saved; a row with a conflict comes in as a Draft. Nothing is deleted.
+  The same from the CLI: `npm run cli -- plan import plan.csv --term "Spring 2027" --dry-run`.
+
+- **Checked as you type**: the add/edit dialog shows room conflicts, rooms that are too small, and how the
+  row differs from 25Live. A conflicting row can be saved as a Draft (rearranging often passes through
+  one) but not marked Confirmed or requested.
+- **Status**: Draft → Confirmed → 25Live change requested → In 25Live. "In 25Live" is set by the app
+  when 25Live has the row exactly as planned (room, days, time); dates are not compared.
+- **Request 25Live change**: we can't write to 25Live. Before the Registrar's change deadline, the
+  department edits the course in ConnectCarolina; after it, select rows and the app writes the request for
+  the [Classroom Scheduling Request form](https://unc-ch.formstack.com/forms/classroom_scheduling_request_form)
+  (copy, paste, then "Mark as requested").
+- **Comparing with 25Live**: every import stores what 25Live has for each meeting. A planned row that
+  25Live now has as planned turns "In 25Live" by itself; one that still differs keeps its plan. A section
+  added in the planner is linked to 25Live's copy once it appears, not added twice.
+- **New term plan…** copies an earlier term's sections into a new term as Drafts.
+- Sections that only exist in the plan can be deleted; 25Live's need a change request.
+- The plan is copied to a **Plan** tab of the events spreadsheet (`plan-sheet.csv` in mock mode), in the
+  planning sheet's own column layout first, then ours (term, title, room seats, 25Live differences,
+  problems). Edit the plan in the app, not in that tab: the tab is rewritten after every change.
 
 ## Annual CSV input
 
@@ -244,6 +298,7 @@ web/
   src/cli/                    `npm run cli`
   src/auth.ts                 Auth.js config + admin check
   src/app/page.tsx            main schedule view
+  src/app/planner/page.tsx    term planner
   src/app/api/
     schedule/                 GET    schedule, conflicts, capacity issues
     meetings/[id]/            PATCH  change room/time (admin); { dryRun: true } previews conflicts
@@ -264,6 +319,7 @@ web/
 | FR-12 | `cli schedule --room/--day/--course` |
 | FR-11 | `dryRun` option on the PATCH endpoint (drag-and-drop UI still to build) |
 | FR-13, NFR-9 | `ChangeLog` table, written on every change |
+| Term planning | `/planner`, `services/planner.ts`, `lib/plan.ts` (status, 25Live comparison, change requests) |
 | I-8 | "last synced" line in the header, from `SyncRun` |
 | NFR-4 | `Meeting.source` (LOCAL / TWENTYFIVE_LIVE / GOOGLE_CALENDAR) |
 | NFR-6, I-5 | `auth.ts`, verified identity + fresh `EmailAccessGrant` roles |
