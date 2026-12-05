@@ -58,6 +58,11 @@ export function liveCalendarClient(): CalendarClient {
       return (await calendar.events.update({ calendarId, eventId, requestBody: event })).data;
     },
 
+    async moveEvent(calendarId, eventId, destinationId) {
+      assertWritable();
+      return (await calendar.events.move({ calendarId, eventId, destination: destinationId })).data;
+    },
+
     async deleteEvent(calendarId, eventId) {
       assertWritable();
       await calendar.events.delete({ calendarId, eventId });

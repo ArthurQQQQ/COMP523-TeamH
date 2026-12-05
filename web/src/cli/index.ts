@@ -4,7 +4,7 @@ import { parseArgs } from "node:util";
 import fs from "node:fs";
 import { loginWithBrowser, mockCalendarPath, tokenPath } from "@/integrations/google-calendar";
 import { calendarWritesEnabled } from "@/integrations/google-calendar/oauth";
-import { twentyFiveLiveEnabled } from "@/integrations/twentyfive-live";
+import { twentyFiveLiveEnabled, twentyFiveLiveMode } from "@/integrations/twentyfive-live";
 import { integrationMode } from "@/integrations/types";
 import { eventToSlot, managedKey, roomResponse } from "@/lib/calendar-events";
 import { prisma } from "@/lib/prisma";
@@ -37,6 +37,8 @@ import { resetAll } from "@/services/reset";
 import { syncSheet } from "@/services/sheet-sync";
 import { mockSheetPath, sheetsEnabled } from "@/integrations/google-sheets";
 import { importFrom25Live } from "@/services/twentyfive-live-import";
+import { importPlanSheet } from "@/services/planner";
+import { parseTerm } from "@/lib/plan";
 import { bold, dim, green, heading, red, table, yellow } from "./format";
 
 try {
@@ -54,12 +56,17 @@ ${bold("Data sources")} ${dim("(dummy data by default — see GOOGLE_CALENDAR_MO
   google login              Sign in to Google (for GOOGLE_CALENDAR_MODE=live)
   google calendars          Which of your calendars are room calendars
   pull [--from D] [--to D]  Rooms + their events from the room calendars (default: this week + 16 weeks)
-  import [--overwrite]      Rooms and course meetings from 25Live
+  import [--overwrite] [--prune]
+                            Rooms, course meetings, and bookings from 25Live (--prune deletes
+                            old 25Live data the source no longer has, e.g. the dummy data)
   refresh                   pull + import
   push                      Write course meetings to their room calendars
   calendar [--room R]       Events on the room calendars (--from/--to, default: this week)
   calendar diff             Where the calendars disagree with the course schedule
-  sheet push                Rewrite the events spreadsheet from the schedule
+  sheet push                Rewrite the spreadsheet (Events and Plan tabs) from the schedule
+  plan import <file> --term T [--from D --to D] [--dry-run]
+                            Bring the planning sheet (CSV download or pasted rows) into a term's
+                            plan; --from/--to are the first and last class day for a new term
   watch [--every MIN]       Keep pulling from Google Calendar (default every 5 min) and update the spreadsheet
 
 ${bold("Schedule")}
@@ -93,6 +100,7 @@ type Options = {
   start?: string;
   end?: string;
   date?: string;
+  term?: string;
   "min-capacity"?: string;
   every?: string;
   quiet?: boolean;
@@ -102,18 +110,39 @@ type Options = {
   "dry-run"?: boolean;
   "no-sync"?: boolean;
   overwrite?: boolean;
+  prune?: boolean;
   yes?: boolean;
   help?: boolean;
 };
 
 const commands: Record<string, (args: string[], opts: Options) => Promise<void>> = {
+  async plan([sub, file], opts) {
+    if (sub !== "import" || !file) throw new ServiceError('Usage: plan import <file> --term "Spring 2027" [--from YYYY-MM-DD --to YYYY-MM-DD] [--dry-run]');
+    const term = parseTerm(required(opts.term, "--term"));
+    if (!term) throw new ServiceError('--term must look like "2027SP" or "Spring 2027".');
+    const dryRun = Boolean(opts["dry-run"]);
+    const r = await importPlanSheet({ term, text: fs.readFileSync(file, "utf8"), startDate: opts.from, endDate: opts.to }, { actor: `cli:${os.userInfo().username}`, dryRun });
+    const color = { add: green, update: yellow, unchanged: dim, error: red } as const;
+    for (const e of r.errors) console.log(red(`  ✗ ${e}`));
+    for (const l of r.lines) console.log(color[l.action](`  ${l.action.padEnd(9)} ${l.label}  ${l.detail}`));
+    console.log(`${dryRun ? "Would add" : "Added"} ${r.added} · ${dryRun ? "would update" : "updated"} ${r.updated} · unchanged ${r.lines.filter((l) => l.action === "unchanged").length}`);
+    if (r.sheetSync) console.log(dim(r.sheetSync.message));
+  },
   async import(_args, opts) {
     if (!twentyFiveLiveEnabled()) return console.log(dim("25Live is turned off (TWENTYFIVE_LIVE_MODE=off) — skipping."));
-    const r = await importFrom25Live({ overwrite: opts.overwrite });
+    const r = await importFrom25Live({ overwrite: opts.overwrite, prune: opts.prune });
     console.log(`25Live ${dim(`(${r.mode})`)}: ${r.rooms} rooms · ${r.created.length} new · ${r.updated.length} updated · ${r.unchanged} unchanged`);
+    const b = r.bookings;
+    if (b.created + b.updated + b.unchanged + b.missing) {
+      console.log(`  Bookings: ${b.created} new · ${b.updated} updated · ${b.unchanged} unchanged${b.missing ? yellow(` · ${b.missing} no longer in 25Live (rerun with --prune to delete)`) : ""}`);
+    }
+    if (r.pruned.meetings + r.pruned.bookings) console.log(`  Deleted old 25Live data: ${r.pruned.meetings} meetings · ${r.pruned.bookings} bookings`);
+    for (const note of r.notes) console.log(dim(`  ${note}`));
     if (r.updated.length) console.log(`  Updated: ${r.updated.join(", ")}`);
+    if (r.landed.length) console.log(green(`  Now in 25Live as planned: ${r.landed.join(", ")}`));
+    if (r.matchedPlans.length) console.log(`  Linked planned sections to 25Live: ${r.matchedPlans.join(", ")}`);
     if (r.keptLocal.length) {
-      console.log(yellow(`  Kept your local edits to ${r.keptLocal.join(", ")} (rerun with --overwrite to take 25Live's version)`));
+      console.log(yellow(`  Planned here, different in 25Live: ${r.keptLocal.join(", ")} (see the Planner; --overwrite takes 25Live's version)`));
     }
     if (r.missing.length) console.log(yellow(`  No longer in 25Live (not deleted): ${r.missing.join(", ")}`));
     for (const e of r.errors) console.log(red(`  Could not import ${e}`));
@@ -356,7 +385,7 @@ const commands: Record<string, (args: string[], opts: Options) => Promise<void>>
   },
 
   async problems() {
-    const { conflictGroups, capacityIssues, unassigned } = await getSchedule();
+    const { conflictGroups, capacityIssues, unassigned, calendarMismatches } = await getSchedule();
     const clashes = conflictGroups.filter((g) => !g.duplicate);
     const duplicates = conflictGroups.filter((g) => g.duplicate);
     const when = (g: (typeof conflictGroups)[number]) => {
@@ -378,6 +407,12 @@ const commands: Record<string, (args: string[], opts: Options) => Promise<void>>
     console.log(heading(`Rooms too small (${capacityIssues.length})`));
     for (const c of capacityIssues) console.log(red(`  ✗ ${c.label}: ${c.expectedEnrollment} students, ${c.roomName} seats ${c.capacity}`));
     if (!capacityIssues.length) console.log(green("  none"));
+
+    console.log(heading(`Google Calendar doesn't match 25Live (${calendarMismatches.length})`));
+    for (const m of calendarMismatches) {
+      console.log(yellow(`  • ${m.label}: calendar "${m.calendarTitle}" ${formatDays(m.calendarDays)} ${m.calendarTime} in ${m.calendarRoom}; 25Live ${formatDays(m.scheduleDays)} ${m.scheduleTime} in ${m.scheduleRoom ?? "no room"}`));
+    }
+    if (!calendarMismatches.length) console.log(green("  none"));
 
     console.log(heading(`No room assigned (${unassigned.length})`));
     for (const u of unassigned) console.log(yellow(`  • ${u.label}`));
@@ -470,7 +505,7 @@ const commands: Record<string, (args: string[], opts: Options) => Promise<void>>
     console.log(heading("Data sources"));
     const googleMode = integrationMode("GOOGLE_CALENDAR_MODE");
     const signedIn = fs.existsSync(tokenPath());
-    console.log(`  25Live           ${integrationMode("TWENTYFIVE_LIVE_MODE")}`);
+    console.log(`  25Live           ${twentyFiveLiveMode()}${twentyFiveLiveMode() === "file" ? dim(` (${process.env.TWENTYFIVE_LIVE_FILE})`) : ""}`);
     console.log(
       `  Google Calendar  ${googleMode}` +
         (googleMode === "live" ? ` · ${signedIn ? green("signed in") : red("not signed in")} · writes ${calendarWritesEnabled() ? yellow("ON") : "off"}` : ""),
@@ -587,6 +622,7 @@ async function main() {
       start: { type: "string" },
       end: { type: "string" },
       date: { type: "string" },
+      term: { type: "string" },
       "min-capacity": { type: "string" },
       every: { type: "string" },
       quiet: { type: "boolean" },
@@ -596,6 +632,7 @@ async function main() {
       "dry-run": { type: "boolean" },
       "no-sync": { type: "boolean" },
       overwrite: { type: "boolean" },
+      prune: { type: "boolean" },
       yes: { type: "boolean", short: "y" },
       help: { type: "boolean", short: "h" },
     },

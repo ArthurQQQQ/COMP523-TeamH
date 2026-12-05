@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { CalendarItem } from "./ScheduleCalendar";
 import { useScheduleActions } from "./schedule-actions";
 
 /** Details for one course meeting or room booking, opened by clicking it on either view. */
 export default function DetailDialog({ item, onClose }: { item: CalendarItem | null; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const headingId = useId();
 
   useEffect(() => {
     const dialog = ref.current;
@@ -19,6 +20,7 @@ export default function DetailDialog({ item, onClose }: { item: CalendarItem | n
   return (
     <dialog
       ref={ref}
+      aria-labelledby={headingId}
       onClose={onClose}
       // Clicking the backdrop (outside the panel) closes the dialog.
       onClick={(e) => e.target === e.currentTarget && onClose()}
@@ -35,7 +37,7 @@ export default function DetailDialog({ item, onClose }: { item: CalendarItem | n
               >
                 {d.kindLabel}
               </span>
-              <h2 className="text-lg font-semibold leading-snug text-zinc-900">{d.title}</h2>
+              <h2 id={headingId} className="break-words text-lg font-semibold leading-snug text-zinc-900 [overflow-wrap:anywhere]">{d.title}</h2>
             </div>
             <button onClick={onClose} className="rounded px-2 py-1 text-zinc-500 hover:bg-zinc-100" aria-label="Close">
               ✕
@@ -50,11 +52,11 @@ export default function DetailDialog({ item, onClose }: { item: CalendarItem | n
             </ul>
           )}
 
-          <dl className="grid grid-cols-[8rem_1fr] gap-x-3 gap-y-1.5">
+          <dl className="grid grid-cols-[8rem_minmax(0,1fr)] gap-x-3 gap-y-1.5">
             {d.rows.map((r) => (
               <div key={r.label} className="contents">
                 <dt className="text-zinc-500">{r.label}</dt>
-                <dd>{r.value}</dd>
+                <dd className="min-w-0 break-words [overflow-wrap:anywhere]">{r.value}</dd>
               </div>
             ))}
           </dl>
@@ -75,7 +77,7 @@ export default function DetailDialog({ item, onClose }: { item: CalendarItem | n
   );
 }
 
-/** Edit / cancel / resolve, for admins. Cancelling asks first, inside the dialog. */
+/** Staff schedule actions, or the current account's own local booking actions. */
 function Actions({ item, onClose }: { item: CalendarItem; onClose: () => void }) {
   const actions = useScheduleActions();
   const [confirming, setConfirming] = useState<null | "one" | "series">(null);
@@ -85,7 +87,7 @@ function Actions({ item, onClose }: { item: CalendarItem; onClose: () => void })
     setShownFor(item);
     setConfirming(null);
   }
-  if (!actions?.canEdit) return null;
+  if (!actions || !(actions.canManageItem?.(item) ?? actions.canEdit)) return null;
 
   const isBooking = item.kind === "reservation";
   const local = item.edit.source === "LOCAL";
@@ -100,7 +102,7 @@ function Actions({ item, onClose }: { item: CalendarItem; onClose: () => void })
   return (
     <div className="space-y-2 border-t border-zinc-200 pt-3">
       <div className="flex flex-wrap gap-2">
-        {item.hasProblem && item.details.problems.some((p) => p.startsWith("Overlaps") || p.startsWith("Booked twice")) && (
+        {actions.canEdit && item.hasProblem && item.details.problems.some((p) => p.startsWith("Overlaps") || p.startsWith("Booked twice")) && (
           <button
             type="button"
             onClick={() => {
@@ -134,7 +136,9 @@ function Actions({ item, onClose }: { item: CalendarItem; onClose: () => void })
           <p>
             {local
               ? "Cancel this booking? It's removed from the schedule and marked cancelled in the spreadsheet."
-              : "Cancel this booking in this app? It's marked cancelled here and in the spreadsheet. The Google Calendar event belongs to someone else and stays as it is."}
+              : item.edit.source === "DEPARTMENT_TABLE"
+                ? "Cancel this booking in this app only? The department source table will stay unchanged. Update the approved source before the next import."
+                : "Cancel this booking in this app? It's marked cancelled here and in the spreadsheet. The Google Calendar event belongs to someone else and stays as it is."}
           </p>
           <div className="flex flex-wrap gap-2">
             <button type="button" disabled={busy} onClick={() => void cancel([item.id], "this date")} className="rounded bg-red-700 px-3 py-1 text-white disabled:opacity-40">

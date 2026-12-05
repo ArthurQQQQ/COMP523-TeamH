@@ -2,13 +2,14 @@
 // Every change is logged, written to the events spreadsheet, and, when GOOGLE_CALENDAR_WRITE=true,
 // to the room's Google Calendar. Bookings made by other people are never deleted from Google.
 import { randomUUID } from "node:crypto";
-import type { RoomReservation } from "@prisma/client";
+import type { Prisma, RoomReservation } from "@prisma/client";
 import { getCalendarClient } from "@/integrations/google-calendar";
 import { BOOKING_KEY_PREFIX, bookingToEvent } from "@/lib/calendar-events";
 import { prisma } from "@/lib/prisma";
 import { conflictsForProposal, formatDays, formatTimeRange, toDateString, weekdayOf, type Weekday } from "@/lib/scheduling";
 import { ServiceError } from "./errors";
 import { loadOccupants } from "./occupancy";
+import { withRoomOccupancyWrite } from "./occupancy-write";
 import { syncSheet, type SheetSyncResult } from "./sheet-sync";
 
 export interface BookingInput {
@@ -39,6 +40,8 @@ export interface BookingResult {
 
 interface Options {
   actor: string;
+  /** Faculty may change only LOCAL reservations created by this authenticated actor. */
+  ownerOnly?: boolean;
   /** Only check for conflicts. */
   dryRun?: boolean;
   /** Bookings to leave out of the conflict check (e.g. the one being edited, or ones about to be cancelled). */
@@ -62,11 +65,11 @@ function normalize(input: BookingInput) {
 }
 
 /** What a proposed booking would clash with. */
-export async function bookingConflicts(input: BookingInput, options: Pick<Options, "ignoreReservationIds" | "ignoreMeetingIds"> = {}) {
+export async function bookingConflicts(input: BookingInput, options: Pick<Options, "ignoreReservationIds" | "ignoreMeetingIds"> = {}, database: Prisma.TransactionClient = prisma) {
   const b = normalize(input);
-  const room = await prisma.room.findUnique({ where: { id: b.roomId } });
+  const room = await database.room.findUnique({ where: { id: b.roomId } });
   if (!room) throw new ServiceError("Room not found.");
-  const occupants = await loadOccupants({ roomId: b.roomId, excludeReservationIds: options.ignoreReservationIds, excludeMeetingIds: options.ignoreMeetingIds });
+  const occupants = await loadOccupants({ roomId: b.roomId, excludeReservationIds: options.ignoreReservationIds, excludeMeetingIds: options.ignoreMeetingIds }, database);
   const labels = new Map(occupants.map((o) => [o.id, o.label]));
   const conflicts = conflictsForProposal({ ...b, id: "__new__" }, occupants).map((c) => ({ with: labels.get(c.otherMeetingId)!, days: c.days }));
   // One line per clashing booking, not per date.
@@ -75,27 +78,28 @@ export async function bookingConflicts(input: BookingInput, options: Pick<Option
 }
 
 export async function createBooking(input: BookingInput, options: Options): Promise<BookingResult> {
-  const { booking: b, room, conflicts } = await bookingConflicts(input, options);
-  if (options.dryRun) return { booking: null, conflicts };
-  if (conflicts.length) throw new ServiceError(`${room.name} is already booked then.`, 409, { conflicts });
-
-  const id = randomUUID();
-  const created = await prisma.roomReservation.create({
-    data: {
-      roomId: b.roomId,
-      title: b.title,
-      description: b.description,
-      organizer: options.actor,
-      createdBy: options.actor,
-      days: b.days,
-      startMinute: b.startMinute,
-      endMinute: b.endMinute,
-      startDate: b.startDate,
-      endDate: b.endDate,
-      source: "LOCAL",
-      externalId: `local-${id}`,
-      changes: { create: { field: "booking", oldValue: null, newValue: describe(b, room.name), changedBy: options.actor } },
-    },
+  if (options.dryRun) return { booking: null, conflicts: (await bookingConflicts(input, options)).conflicts };
+  const created = await withRoomOccupancyWrite([input.roomId], async (database) => {
+    const { booking: b, room, conflicts } = await bookingConflicts(input, options, database);
+    if (conflicts.length) throw new ServiceError(`${room.name} is already booked then.`, 409, { conflicts });
+    const id = randomUUID();
+    return database.roomReservation.create({
+      data: {
+        roomId: b.roomId,
+        title: b.title,
+        description: b.description,
+        organizer: options.actor,
+        createdBy: options.actor,
+        days: b.days,
+        startMinute: b.startMinute,
+        endMinute: b.endMinute,
+        startDate: b.startDate,
+        endDate: b.endDate,
+        source: "LOCAL",
+        externalId: `local-${id}`,
+        changes: { create: { field: "booking", oldValue: null, newValue: describe(b, room.name), changedBy: options.actor } },
+      },
+    });
   });
   const result: BookingResult = { booking: created, conflicts: [] };
   result.calendarSync = await writeToCalendar(created.id);
@@ -105,40 +109,60 @@ export async function createBooking(input: BookingInput, options: Options): Prom
 
 /** Changes a booking made in this app. Bookings from Google Calendar can only be cancelled here. */
 export async function updateBooking(id: string, input: BookingInput, options: Options): Promise<BookingResult> {
-  const current = await prisma.roomReservation.findUnique({ where: { id }, include: { room: true } });
-  if (!current) throw new ServiceError("Booking not found.", 404);
-  if (current.source !== "LOCAL") throw new ServiceError("This booking comes from Google Calendar. Change it there, or cancel it here.");
-  if (current.status === "CANCELLED") throw new ServiceError("This booking is cancelled.");
-
-  const { booking: b, room, conflicts } = await bookingConflicts(input, { ...options, ignoreReservationIds: [id, ...(options.ignoreReservationIds ?? [])] });
-  if (options.dryRun) return { booking: null, conflicts };
-  if (conflicts.length) throw new ServiceError(`${room.name} is already booked then.`, 409, { conflicts });
-
-  const before = describe(current, current.room.name);
-  const after = describe(b, room.name);
-  const updated = await prisma.roomReservation.update({
-    where: { id },
-    data: {
-      roomId: b.roomId,
-      title: b.title,
-      description: b.description,
-      days: b.days,
-      startMinute: b.startMinute,
-      endMinute: b.endMinute,
-      startDate: b.startDate,
-      endDate: b.endDate,
-      ...(before !== after ? { changes: { create: { field: "booking", oldValue: before, newValue: after, changedBy: options.actor } } } : {}),
-    },
-  });
+  const readCurrent = async (database: Prisma.TransactionClient) => {
+    const current = await database.roomReservation.findUnique({ where: { id }, include: { room: true } });
+    if (!current) throw new ServiceError("Booking not found.", 404);
+    assertBookingOwnership(current, options);
+    if (current.source !== "LOCAL") throw new ServiceError(current.source === "DEPARTMENT_TABLE"
+      ? "This booking comes from the department table snapshot. Update its source table and re-import it, or cancel it in this app only."
+      : "This booking comes from Google Calendar. Change it there, or cancel it here.");
+    if (current.status === "CANCELLED") throw new ServiceError("This booking is cancelled.");
+    return current;
+  };
+  const observed = await readCurrent(prisma);
+  const checkOptions = { ...options, ignoreReservationIds: [id, ...(options.ignoreReservationIds ?? [])] };
+  if (options.dryRun) return { booking: null, conflicts: (await bookingConflicts(input, checkOptions)).conflicts };
+  const { updated, previousCalendarId } = await withRoomOccupancyWrite([observed.roomId, input.roomId], async (database) => {
+    const current = await readCurrent(database);
+    if (current.roomId !== observed.roomId && current.roomId !== input.roomId) {
+      throw new ServiceError("This booking moved while it was being edited. Reload it before saving.", 409);
+    }
+    const { booking: b, room, conflicts } = await bookingConflicts(input, checkOptions, database);
+    if (conflicts.length) throw new ServiceError(`${room.name} is already booked then.`, 409, { conflicts });
+    const before = describe(current, current.room.name);
+    const after = describe(b, room.name);
+    const updated = await database.roomReservation.update({
+      where: { id },
+      data: {
+        roomId: b.roomId,
+        title: b.title,
+        description: b.description,
+        days: b.days,
+        startMinute: b.startMinute,
+        endMinute: b.endMinute,
+        startDate: b.startDate,
+        endDate: b.endDate,
+        ...(before !== after ? { changes: { create: { field: "booking", oldValue: before, newValue: after, changedBy: options.actor } } } : {}),
+      },
+    });
+    return { updated, previousCalendarId: current.room.googleCalendarId };
+  }, { kind: "reservation", id });
   const result: BookingResult = { booking: updated, conflicts: [] };
-  result.calendarSync = await writeToCalendar(id, current.room.googleCalendarId);
+  result.calendarSync = await writeToCalendar(id, previousCalendarId);
   if (options.syncSheet !== false) result.sheetSync = await syncSheet();
   return result;
 }
 
 /** Cancels one or more bookings (e.g. every clashing date of a repeating booking). */
 export async function cancelBookings(ids: string[], options: Options): Promise<{ cancelled: number; calendarSync: { ok: boolean; message: string }; sheetSync?: SheetSyncResult }> {
-  const rows = await prisma.roomReservation.findMany({ where: { id: { in: ids }, status: "ACTIVE" }, include: { room: true } });
+  const requested = [...new Set(ids)];
+  const found = await prisma.roomReservation.findMany({ where: { id: { in: requested }, ...(options.ownerOnly ? {} : { status: "ACTIVE" }) }, include: { room: true } });
+  if (options.ownerOnly) {
+    // Validate the entire request, including cancelled rows, before changing any booking.
+    for (const row of found) assertBookingOwnership(row, options);
+    if (found.length !== requested.length) throw new ServiceError("One or more bookings no longer exist. Reload your bookings.", 404);
+  }
+  const rows = found.filter((row) => row.status === "ACTIVE");
   if (!rows.length) throw new ServiceError("Nothing to cancel: those bookings are already cancelled or gone.", 404);
 
   await prisma.$transaction(
@@ -151,15 +175,23 @@ export async function cancelBookings(ids: string[], options: Options): Promise<{
   );
 
   const local = rows.filter((r) => r.source === "LOCAL");
-  const fromGoogle = rows.length - local.length;
+  const fromTable = rows.filter((r) => r.source === "DEPARTMENT_TABLE").length;
+  const fromGoogle = rows.length - local.length - fromTable;
   const messages: string[] = [];
   for (const r of local) {
     const sync = await writeToCalendar(r.id);
     if (!sync.ok) messages.push(sync.message);
   }
   if (fromGoogle) messages.push(`${fromGoogle} Google Calendar booking(s) cancelled in this app only; the event in Google Calendar belongs to someone else and was not changed.`);
+  if (fromTable) messages.push(`${fromTable} department table booking(s) cancelled in this app only; the source table was not changed. Update the approved source before the next import.`);
   const result = { cancelled: rows.length, calendarSync: { ok: messages.length === 0, message: messages.join(" ") || "Done." } };
   return options.syncSheet !== false ? { ...result, sheetSync: await syncSheet() } : result;
+}
+
+function assertBookingOwnership(booking: Pick<RoomReservation, "source" | "createdBy">, options: Options) {
+  if (options.ownerOnly && (booking.source !== "LOCAL" || booking.createdBy !== options.actor)) {
+    throw new ServiceError("You can change only your own local bookings.", 403);
+  }
 }
 
 /**

@@ -3,3 +3,7 @@
 .vscode/*
 !.vscode/extensions.json
 .idea/
+
+# Real 25Live exports (not for git)
+*Reservations*.csv
+/data/
