@@ -45,6 +45,36 @@ async function openChat(page: Page) {
   return panel;
 }
 
+test("the composer waits for connection readiness before accepting a draft", async ({ page, request }) => {
+  const answer = await courseFixture(request);
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => { release = resolve; });
+  const calls: ChatRequest[] = [];
+  await page.route("**/api/planning/assistant", async (route) => {
+    if (route.request().method() === "GET") {
+      await pending;
+      return route.fulfill({ json: { mode: "model", model: TEST_MODEL } });
+    }
+    calls.push(route.request().postDataJSON());
+    return route.fulfill({ json: answer });
+  });
+  const panel = await openChat(page);
+  const input = panel.getByLabel("Your request", { exact: true });
+  try {
+    await expect(input).toBeDisabled();
+    await expect(panel.getByRole("button", { name: "Find a course", exact: true })).toBeDisabled();
+    await expect(panel.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
+  } finally { release(); }
+  await expect(input).toBeEnabled();
+  const question = "请查 2026FA 的 COMP 211";
+  await input.fill(question);
+  await expect(input).toHaveValue(question);
+  await panel.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(panel.getByRole("heading", { name: /Matching courses/ })).toBeVisible();
+  expect(calls).toHaveLength(1);
+  expect(calls[0]).toMatchObject({ action: "chat", message: question, history: [] });
+});
+
 test("default chat stays disabled without a model and retains Chinese input and manual tools", async ({ page }) => {
   let posted = false;
   await interceptAssistant(page, async (route) => { posted = true; await route.abort(); }, false);

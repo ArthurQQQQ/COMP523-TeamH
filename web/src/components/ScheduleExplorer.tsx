@@ -2,7 +2,8 @@
 
 import { useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { noopSubscribe } from "@/lib/client-ready";
 import type { ConflictGroup } from "@/lib/schedule-data";
 import {
   buildingName,
@@ -79,6 +80,7 @@ export default function ScheduleExplorer({
   /** Dates checked for "every week" searches (inclusive, YYYY-MM-DD). */
   range: { from: string; to: string };
 }) {
+  const isClient = useSyncExternalStore(noopSubscribe, () => true, () => false);
   const [text, setText] = useState("");
   // Edits made in the controls, on top of what the text says. Typing in the box starts over.
   const [overrides, setOverrides] = useState<Partial<SearchQuery>>({});
@@ -280,6 +282,7 @@ export default function ScheduleExplorer({
             name="roomSearch"
             autoComplete="off"
             type="search"
+            disabled={!isClient}
             value={text}
             onFocus={() => { if (suppressFocusOpen.current) suppressFocusOpen.current = false; else setOpen(true); }}
             onClick={() => setOpen(true)}

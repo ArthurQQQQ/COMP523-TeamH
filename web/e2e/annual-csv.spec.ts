@@ -120,7 +120,7 @@ test("annual CSV import persists source identities, prior years and local room e
   await panel.getByRole("button", { name: "Preview CSV", exact: true }).click();
   await expect(panel.getByLabel("Annual CSV preview")).toContainText("2026-11-02");
   if (test.info().project.name === "chromium") {
-    const artifacts = "/Users/arthur/Desktop/Codex-Traces/COMP523/2026-11-26-annual-csv";
+    const artifacts = test.info().outputPath("annual-csv-screenshots");
     await mkdir(artifacts, { recursive: true });
     await page.addStyleTag({ content: "nextjs-portal { display: none !important; }" });
     await panel.scrollIntoViewIfNeeded();
