@@ -6,7 +6,7 @@ import type { WorkspaceAccess } from "@/services/workspace-access";
 export const DEMO_COOKIE = "comp523-demo-account";
 export const DEMO_SESSION_SECONDS = 4 * 60 * 60;
 export const DEMO_FACULTY_ID = "comp523-fictional-demo-faculty";
-export type DemoAccount = "faculty" | "admin" | "student";
+export type DemoAccount = "faculty" | "admin";
 const local = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
 /** This account chooser is fictional, opt-in and never a production identity provider. */
@@ -23,7 +23,6 @@ export function demoAccountsEnabled(): boolean {
 }
 
 function accessFor(account: unknown): WorkspaceAccess | null {
-  if (account === "student") return { email: "student@localhost.invalid", role: "VIEWER", instructorId: null, unitId: null, unit: null, source: "development" };
   if (account !== "faculty" && account !== "admin") return null;
   return { email: account === "faculty" ? "faculty@localhost.invalid" : "demo@localhost.invalid",
     role: account === "faculty" ? "FACULTY" : "ADMIN", instructorId: account === "faculty" ? DEMO_FACULTY_ID : null,

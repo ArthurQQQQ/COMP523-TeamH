@@ -28,8 +28,6 @@
     "**/*.tsx",
     ".next/types/**/*.ts",
     ".next/dev/types/**/*.ts",
-    ".next/booking-request-pilot/types/**/*.ts",
-    ".next/booking-request-pilot/dev/types/**/*.ts",
     "**/*.mts"
   ],
   "exclude": ["node_modules"]

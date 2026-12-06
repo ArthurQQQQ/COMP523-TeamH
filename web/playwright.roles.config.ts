@@ -8,7 +8,7 @@ if (target.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes
   throw new Error("Role acceptance only runs against an explicit loopback demo server.");
 }
 export default defineConfig({
-  testDir: "./e2e", testMatch: ["role-accounts.spec.ts", "role-mobile.spec.ts", "student-booking-request.spec.ts"], fullyParallel: false, workers: 1, retries: 0,
+  testDir: "./e2e", testMatch: ["role-accounts.spec.ts", "role-mobile.spec.ts"], fullyParallel: false, workers: 1, retries: 0,
   globalSetup: "./e2e/global-setup.ts", reporter: "list",
   use: { baseURL: target.toString(), trace: "retain-on-failure" },
   projects: [

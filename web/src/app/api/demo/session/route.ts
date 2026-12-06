@@ -5,7 +5,7 @@ import { readPlanningJson } from "@/lib/planning-request";
 import { ServiceError } from "@/services/errors";
 
 const headers = { "Cache-Control": "no-store" };
-const bodySchema = z.object({ account: z.enum(["faculty", "admin", "student"]) }).strict();
+const bodySchema = z.object({ account: z.enum(["faculty", "admin"]) }).strict();
 function denied(request: Request) {
   if (!demoAccountsEnabled()) return NextResponse.json({ error: "Not found." }, { status: 404, headers });
   if (!demoSessionRequestAllowed(request)) return NextResponse.json({ error: "Use this local preview's own account chooser." }, { status: 403, headers });

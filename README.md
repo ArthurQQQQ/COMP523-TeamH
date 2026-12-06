@@ -4,6 +4,11 @@ A web app for the UNC Computer Science department to view course/classroom sched
 catch room conflicts and capacity problems, and keep the department Google Calendar in sync with
 classroom assignments. Requirements: [docs/D1-specifications.md](docs/D1-specifications.md).
 
+The client demo has Faculty and Administrator accounts. Faculty can look up their classes, review conflicts,
+save room preferences and manage their own local bookings. Scheduling staff review room assignments and
+publish approved changes. See the [faculty and staff demo guide](docs/COURSE_HANDOFF.md) and
+[department calendar handoff](docs/GOOGLE_CALENDAR_HANDOFF.md).
+
 ## Agent workbench development copy
 
 This independent branch combines team main's 25Live export importer and Other buildings view with

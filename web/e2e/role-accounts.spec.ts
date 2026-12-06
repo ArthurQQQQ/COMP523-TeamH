@@ -71,6 +71,18 @@ function bookingButton(page: Page, title: string): Locator {
   return page.getByRole("region", { name: "Room timeline" }).getByRole("button", { name: new RegExp(`^${escaped},`) });
 }
 
+test("the client demo offers only faculty and administrator sign-in", async ({ page, baseURL }) => {
+  await guard(baseURL!);
+  await page.goto("/demo");
+  const chooser = page.getByRole("region", { name: "Demo account selection" });
+  await expect(chooser.getByRole("button")).toHaveText(["Continue as demo faculty", "Continue as demo administrator"]);
+  const signup = await page.request.post("/api/demo/session", {
+    headers: { Origin: new URL(baseURL!).origin }, data: { account: "student" },
+  });
+  expect(signup.status()).toBe(400);
+  expect((await page.goto("/booking-requests"))?.status()).toBe(404);
+});
+
 test("independent faculty/admin accounts show scoped navigation, persist own preferences and enforce query boundaries", async ({ browser, baseURL }, info) => {
   test.setTimeout(75_000);
   const { faculty, admin, close } = await personas(browser, baseURL!);

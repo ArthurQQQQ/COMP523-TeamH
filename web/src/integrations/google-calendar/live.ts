@@ -1,5 +1,5 @@
 // Real Google Calendar, read as the signed-in user (see oauth.ts).
-import { google, type calendar_v3 } from "googleapis";
+import { google } from "googleapis";
 import { MANAGED_BY, type CalendarEvent } from "@/lib/calendar-events";
 import { ServiceError } from "@/services/errors";
 import { authorizedClient, calendarWritesEnabled } from "./oauth";
@@ -48,9 +48,6 @@ export function liveCalendarClient(): CalendarClient {
       return events;
     },
 
-    getEvent: (calendarId, eventId) => calendarEventById(calendar, calendarId, eventId),
-    isIntervalFree: (calendarId, timeMin, timeMax) => calendarIntervalIsFree(calendar, calendarId, timeMin, timeMax),
-
     async insertEvent(calendarId, event) {
       assertWritable();
       return (await calendar.events.insert({ calendarId, requestBody: event })).data;
@@ -71,20 +68,4 @@ export function liveCalendarClient(): CalendarClient {
       await calendar.events.delete({ calendarId, eventId });
     },
   };
-}
-
-export async function calendarEventById(calendar: calendar_v3.Calendar, calendarId: string, eventId: string) {
-  try { return (await calendar.events.get({ calendarId, eventId })).data; }
-  catch (error) {
-    const status = (error as { response?: { status?: number } }).response?.status;
-    if (status === 404 || status === 410) return null;
-    throw error;
-  }
-}
-
-export async function calendarIntervalIsFree(calendar: calendar_v3.Calendar, calendarId: string, timeMin: string, timeMax: string) {
-  const response = await calendar.freebusy.query({ requestBody: { timeMin, timeMax, items: [{ id: calendarId }] } });
-  const room = response.data.calendars?.[calendarId];
-  if (!room || room.errors?.length || !Array.isArray(room.busy)) throw new ServiceError("The room calendar did not verify its busy intervals.");
-  return room.busy.length === 0;
 }

@@ -24,10 +24,6 @@ export interface CalendarClient {
   canWrite: boolean;
   listCalendars(): Promise<CalendarInfo[]>;
   listEvents(calendarId: string, options?: ListEventsOptions): Promise<CalendarEvent[]>;
-  /** Exact readback for retry-safe request publication. A missing event returns null. */
-  getEvent?(calendarId: string, eventId: string): Promise<CalendarEvent | null>;
-  /** Calendar free/busy read for an exact interval, including opaque time-only events. */
-  isIntervalFree?(calendarId: string, timeMin: string, timeMax: string): Promise<boolean>;
   insertEvent(calendarId: string, event: CalendarEvent): Promise<CalendarEvent>;
   updateEvent(calendarId: string, eventId: string, event: CalendarEvent): Promise<CalendarEvent>;
   deleteEvent(calendarId: string, eventId: string): Promise<void>;

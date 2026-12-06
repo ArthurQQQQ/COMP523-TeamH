@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const api = vi.hoisted(() => ({ freebusy: vi.fn(), calendars: vi.fn(), events: vi.fn(), insert: vi.fn(), update: vi.fn(), move: vi.fn(), remove: vi.fn() }));
-vi.mock("googleapis", () => ({ google: { calendar: () => ({ calendarList: { list: api.calendars }, freebusy: { query: api.freebusy }, events: { list: api.events, insert: api.insert, update: api.update, move: api.move, delete: api.remove } }) } }));
+const api = vi.hoisted(() => ({ calendars: vi.fn(), events: vi.fn(), insert: vi.fn(), update: vi.fn(), move: vi.fn(), remove: vi.fn() }));
+vi.mock("googleapis", () => ({ google: { calendar: () => ({ calendarList: { list: api.calendars }, events: { list: api.events, insert: api.insert, update: api.update, move: api.move, delete: api.remove } }) } }));
 // The actual flag implementation is retained; no credential/token is read and no network is possible.
 vi.mock("./oauth", async (importOriginal) => ({ ...await importOriginal<typeof import("./oauth")>(), authorizedClient: () => ({ fictionalAuth: true }) }));
 import { liveCalendarClient } from "./live";
@@ -54,18 +54,4 @@ describe("Google live adapter write gate without any real credentials or network
     expect(api.move).toHaveBeenCalledWith({ calendarId: "fictional-secondary", eventId: "fictional-event", destination: "another-fictional-secondary" });
     expect(api.remove).toHaveBeenCalledWith({ calendarId: "another-fictional-secondary", eventId: "fictional-event" });
   });
-});
-
-it("requires an explicit error-free free/busy response from the exact room calendar", async () => {
-  const client = liveCalendarClient();
-  const target = "fictional-secondary", start = "2050-01-10T18:30:00Z", end = "2050-01-10T19:00:00Z";
-  for (const calendars of [{}, { [target]: {} }, { [target]: { errors: [{ reason: "notFound" }], busy: [] } }]) {
-    api.freebusy.mockResolvedValueOnce({ data: { calendars } });
-    await expect(client.isIntervalFree!(target, start, end)).rejects.toThrow("did not verify");
-  }
-  api.freebusy.mockResolvedValueOnce({ data: { calendars: { [target]: { busy: [{ start, end }] } } } });
-  expect(await client.isIntervalFree!(target, start, end)).toBe(false);
-  api.freebusy.mockResolvedValueOnce({ data: { calendars: { [target]: { busy: [] } } } });
-  expect(await client.isIntervalFree!(target, start, end)).toBe(true);
-  expect(api.freebusy).toHaveBeenCalledWith({ requestBody: { timeMin: start, timeMax: end, items: [{ id: target }] } });
 });

@@ -22,8 +22,6 @@ import { getSchedule } from "@/lib/schedule-data";
 import { seriesId } from "@/lib/sheet-rows";
 import { departmentTableProvenance } from "@/lib/source-provenance";
 import { formatDays, formatMinute, formatTimeRange, parseDayPattern, parseTime } from "@/lib/scheduling";
-import { approvedRequestRooms } from "@/services/booking-request-calendar";
-import CampusBookingLinks from "@/components/CampusBookingLinks";
 
 export const dynamic = "force-dynamic";
 
@@ -71,7 +69,6 @@ export default async function Home() {
         : <form key={provider.id} action={async () => { "use server"; await signIn(provider.id); }}><button className="ui-button ui-button-primary">{provider.label}</button></form>)}</div>
         : <p className="notice notice-warning">University sign-in is not configured on this host. Ask the workspace administrator to configure an approved provider.</p>}
       <p className="evidence-note">An email domain alone does not grant access. If you already signed in, ask an administrator to check your permission record.</p>
-      <CampusBookingLinks />
       <form action={async () => { "use server"; await signOut(); }}><button className="ui-button ui-button-subtle">Use another account</button></form>
     </section></main>;
   }
@@ -265,11 +262,9 @@ export default async function Home() {
         <p>Sync times do not confirm current availability or full-semester coverage.</p>
       </div></details>}
       calendar={<section className="calendar-panel" aria-label="Room schedule">
-        {canEdit && <Link href="/booking-requests" className="ui-button">Review room requests</Link>}
         <ScheduleExplorer
           canEdit={canEdit}
           canBook={canBook}
-          requestRoomNames={access.role === "VIEWER" ? approvedRequestRooms() : undefined}
           conflictGroups={conflictGroups}
           capacityIssues={capacityIssues.map((c) => ({ meetingId: c.meetingId, label: c.label, roomName: c.roomName, capacity: c.capacity, expectedEnrollment: c.expectedEnrollment }))}
           calendarMismatches={calendarMismatches}

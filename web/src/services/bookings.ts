@@ -8,7 +8,6 @@ import { BOOKING_KEY_PREFIX, bookingToEvent } from "@/lib/calendar-events";
 import { prisma } from "@/lib/prisma";
 import { conflictsForProposal, formatDays, formatTimeRange, toDateString, weekdayOf, type Weekday } from "@/lib/scheduling";
 import { ServiceError } from "./errors";
-import { syncRequestCalendar } from "./booking-request-calendar";
 import { loadOccupants } from "./occupancy";
 import { withRoomOccupancyWrite } from "./occupancy-write";
 import { syncSheet, type SheetSyncResult } from "./sheet-sync";
@@ -78,33 +77,30 @@ export async function bookingConflicts(input: BookingInput, options: Pick<Option
   return { booking: b, room, conflicts: unique };
 }
 
-/** Caller holds the room's occupancy lock for the entire check and insert. */
-export async function createLockedBooking(database: Prisma.TransactionClient, input: BookingInput, options: Options) {
-  const { booking: b, room, conflicts } = await bookingConflicts(input, options, database);
-  if (conflicts.length) throw new ServiceError(`${room.name} is already booked then.`, 409, { conflicts });
-  const id = randomUUID();
-  return database.roomReservation.create({
-    data: {
-      roomId: b.roomId,
-      title: b.title,
-      description: b.description,
-      organizer: options.actor,
-      createdBy: options.actor,
-      days: b.days,
-      startMinute: b.startMinute,
-      endMinute: b.endMinute,
-      startDate: b.startDate,
-      endDate: b.endDate,
-      source: "LOCAL",
-      externalId: `local-${id}`,
-      changes: { create: { field: "booking", oldValue: null, newValue: describe(b, room.name), changedBy: options.actor } },
-    },
-  });
-}
-
 export async function createBooking(input: BookingInput, options: Options): Promise<BookingResult> {
   if (options.dryRun) return { booking: null, conflicts: (await bookingConflicts(input, options)).conflicts };
-  const created = await withRoomOccupancyWrite([input.roomId], (database) => createLockedBooking(database, input, options));
+  const created = await withRoomOccupancyWrite([input.roomId], async (database) => {
+    const { booking: b, room, conflicts } = await bookingConflicts(input, options, database);
+    if (conflicts.length) throw new ServiceError(`${room.name} is already booked then.`, 409, { conflicts });
+    const id = randomUUID();
+    return database.roomReservation.create({
+      data: {
+        roomId: b.roomId,
+        title: b.title,
+        description: b.description,
+        organizer: options.actor,
+        createdBy: options.actor,
+        days: b.days,
+        startMinute: b.startMinute,
+        endMinute: b.endMinute,
+        startDate: b.startDate,
+        endDate: b.endDate,
+        source: "LOCAL",
+        externalId: `local-${id}`,
+        changes: { create: { field: "booking", oldValue: null, newValue: describe(b, room.name), changedBy: options.actor } },
+      },
+    });
+  });
   const result: BookingResult = { booking: created, conflicts: [] };
   result.calendarSync = await writeToCalendar(created.id);
   if (options.syncSheet !== false) result.sheetSync = await syncSheet();
@@ -117,7 +113,7 @@ export async function updateBooking(id: string, input: BookingInput, options: Op
     const current = await database.roomReservation.findUnique({ where: { id }, include: { room: true, bookingRequest: { select: { id: true } } } });
     if (!current) throw new ServiceError("Booking not found.", 404);
     assertBookingOwnership(current, options);
-    if (current.bookingRequest) throw new ServiceError("Cancel the approved request and submit its new room or time for review.", 409);
+    if (current.bookingRequest) throw new ServiceError("This reservation came from an archived request. Scheduling staff can cancel it here and create a new reservation.", 409);
     if (current.source !== "LOCAL") throw new ServiceError(current.source === "DEPARTMENT_TABLE"
       ? "This booking comes from the department table snapshot. Update its source table and re-import it, or cancel it in this app only."
       : "This booking comes from Google Calendar. Change it there, or cancel it here.");
@@ -206,8 +202,8 @@ function assertBookingOwnership(booking: Pick<RoomReservation, "source" | "creat
 async function writeToCalendar(id: string, previousCalendarId?: string | null): Promise<{ ok: boolean; message: string }> {
   const r = await prisma.roomReservation.findUnique({ where: { id }, include: { room: true, bookingRequest: { select: { id: true } } } });
   if (!r || r.source !== "LOCAL") return { ok: true, message: "" };
-  const calendarId = r.room.googleCalendarId;
-  if (r.bookingRequest) return syncRequestCalendar(r.bookingRequest.id);
+  // A pilot reservation may use a separate calendar from its room's current calendar mapping.
+  if (r.bookingRequest) return { ok: true, message: "Cancelled in ScheduleSync only. Review the archived calendar event with scheduling staff." };
   let client;
   try {
     client = getCalendarClient();
@@ -215,6 +211,7 @@ async function writeToCalendar(id: string, previousCalendarId?: string | null): 
     return { ok: false, message: `Saved here; Google Calendar not updated: ${(err as Error).message}` };
   }
   if (!client.canWrite) return { ok: true, message: "Saved here. Google Calendar writes are off, so the room calendar was not changed." };
+  const calendarId = r.room.googleCalendarId;
 
   try {
     // Moved to another room, or cancelled: remove the old event first.
