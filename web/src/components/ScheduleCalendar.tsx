@@ -81,13 +81,15 @@ export default function ScheduleCalendar({
   initialDate,
   onItemClick,
   onSlotSelect,
+  selectOverlap,
 }: {
   items: CalendarItem[];
   initialDate?: string;
   /** Instead of the detail dialog (the planner opens its edit dialog). */
   onItemClick?: (id: string) => void;
   /** Lets people drag across empty time to start something there. */
-  onSlotSelect?: (slot: SlotSelection) => void;
+  onSlotSelect?: (slot: SlotSelection & { date: string }) => void;
+  selectOverlap?: boolean;
 }) {
   // Render in the browser only: server and browser Intl output differ slightly (e.g. spaces in "9:05 – 9:55"),
   // which breaks hydration.
@@ -102,12 +104,13 @@ export default function ScheduleCalendar({
       <FullCalendar
         plugins={onSlotSelect ? [timeGridPlugin, interactionPlugin, classicThemePlugin] : [timeGridPlugin, classicThemePlugin]}
         selectable={Boolean(onSlotSelect)}
+        selectOverlap={selectOverlap}
         selectMirror
         select={(info) => {
           const minute = (d: Date) => d.getHours() * 60 + d.getMinutes();
           // A drag stays within one day in the week view; a drag to midnight ends the day.
           const end = info.end.getDate() !== info.start.getDate() ? 24 * 60 : minute(info.end);
-          onSlotSelect?.({ day: WEEKDAY_OF[info.start.getDay()], startMinute: minute(info.start), endMinute: end });
+          onSlotSelect?.({ day: WEEKDAY_OF[info.start.getDay()], date: info.startStr.slice(0, 10), startMinute: minute(info.start), endMinute: end });
           info.view.calendar.unselect();
         }}
         initialView="timeGridWeek"

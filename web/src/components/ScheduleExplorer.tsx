@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
+import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { noopSubscribe } from "@/lib/client-ready";
 import type { ConflictGroup } from "@/lib/schedule-data";
@@ -66,6 +67,7 @@ export default function ScheduleExplorer({
   range,
   canEdit,
   canBook = canEdit,
+  requestRoomNames,
   conflictGroups,
   capacityIssues,
   calendarMismatches = [],
@@ -74,6 +76,8 @@ export default function ScheduleExplorer({
   items: CalendarItem[];
   canEdit: boolean;
   canBook?: boolean;
+  /** Defined for the student request view, with only the rooms it may preselect. */
+  requestRoomNames?: string[];
   conflictGroups: ConflictGroup[];
   capacityIssues: CapacityProblem[];
   calendarMismatches?: CalendarMismatch[];
@@ -208,6 +212,12 @@ export default function ScheduleExplorer({
     });
   };
 
+  const requestRoom = selectedRoom && requestRoomNames?.includes(selectedRoom) ? selectedRoom : null;
+  const requestedSlot = query.date && query.startMinute !== null
+    ? { date: query.date, startMinute: query.startMinute, endMinute: query.startMinute + (query.duration ?? DEFAULT_DURATION) }
+    : null;
+  const currentRequestHref = bookingRequestHref(requestRoom, query.date, requestedSlot);
+
   const results = rooms
     .filter((r) => matchesRoom(r, query))
     .map((room) => ({
@@ -301,6 +311,7 @@ export default function ScheduleExplorer({
               Reserve a room
             </button>
           )}
+          {requestRoomNames && <Link href={currentRequestHref} className="ui-button ui-button-primary">Request a room</Link>}
           {filtering && !open && (
             <p className="flex items-center gap-2 text-sm text-zinc-600">
               <span>{summary}</span>
@@ -546,10 +557,16 @@ export default function ScheduleExplorer({
               {filtering ? "Back to matching rooms" : "Back to all rooms"}
             </button>
           </div>
+          {requestRoom && <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <Link href={currentRequestHref} className="ui-button">Request {requestRoom}</Link>
+            <p className="text-sm opacity-80">Select a time on the calendar to carry it into your request.</p>
+          </div>}
           <ScheduleCalendar
             key={`${selectedRoom}-${query.date ?? "week"}`}
             items={calendarItems}
             initialDate={query.date ?? undefined}
+            selectOverlap={requestRoom ? false : undefined}
+            onSlotSelect={requestRoom ? slot => router.push(bookingRequestHref(requestRoom, slot.date, slot)) : undefined}
           />
         </section>
       ) : (
@@ -701,3 +718,14 @@ const toHHMM = (m: number) =>
   `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 const fromHHMM = (s: string) =>
   Number(s.slice(0, 2)) * 60 + Number(s.slice(3, 5));
+
+function bookingRequestHref(room: string | null, date: string | null, slot: { startMinute: number; endMinute: number } | null) {
+  const query = new URLSearchParams();
+  if (room) query.set("room", room);
+  if (date) query.set("date", date);
+  if (date && slot && slot.endMinute < 1440) {
+    query.set("start", toHHMM(slot.startMinute));
+    query.set("end", toHHMM(slot.endMinute));
+  }
+  return query.size ? `/booking-requests?${query}` : "/booking-requests";
+}

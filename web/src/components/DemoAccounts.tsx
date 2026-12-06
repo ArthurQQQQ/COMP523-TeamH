@@ -33,7 +33,7 @@ export function DemoAccountPicker() {
 
 export function DemoAccountMenu({ role, email }: { role: WorkspaceRole; email: string }) {
   const [error, setError] = useState("");
-  const label = role === "ADMIN" ? "Administrator" : role === "FACULTY" ? "Faculty" : role === "SCHEDULER" ? "Scheduler" : "Viewer";
+  const label = role === "ADMIN" ? "Administrator" : role === "FACULTY" ? "Faculty" : role === "SCHEDULER" ? "Scheduler" : email === "student@localhost.invalid" ? "Student" : "Viewer";
   return <details className="workspace-more demo-account-menu" onKeyDown={(event) => {
     if (event.key === "Escape") { event.currentTarget.open = false; event.currentTarget.querySelector("summary")?.focus(); }
   }}>
