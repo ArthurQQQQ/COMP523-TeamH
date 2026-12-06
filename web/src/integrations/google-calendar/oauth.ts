@@ -40,16 +40,21 @@ function saveTokens(tokens: Tokens): void {
   fs.writeFileSync(tokenPath(), JSON.stringify(tokens, null, 2), { mode: 0o600 });
 }
 
-/** An authorized client from the saved token. Throws if `google login` hasn't been run. */
+/** Hosted deployments can inject the refresh token from their secret manager. */
 export function authorizedClient(): OAuth2Client {
   const { clientId, clientSecret } = clientCredentials();
+  const client = new google.auth.OAuth2(clientId, clientSecret);
+  const injectedRefreshToken = process.env.GOOGLE_OAUTH_REFRESH_TOKEN?.trim();
+  if (injectedRefreshToken) {
+    client.setCredentials({ refresh_token: injectedRefreshToken });
+    return client;
+  }
   let tokens: Tokens;
   try {
     tokens = JSON.parse(fs.readFileSync(tokenPath(), "utf8"));
   } catch {
     throw new ServiceError('Not signed in to Google. Run "npm run cli -- google login" first.');
   }
-  const client = new google.auth.OAuth2(clientId, clientSecret);
   client.setCredentials(tokens);
   // Keep the refresh token when Google hands back a new access token.
   client.on("tokens", (fresh) => saveTokens({ ...tokens, ...fresh }));

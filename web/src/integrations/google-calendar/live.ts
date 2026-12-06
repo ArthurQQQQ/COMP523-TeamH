@@ -48,6 +48,22 @@ export function liveCalendarClient(): CalendarClient {
       return events;
     },
 
+    async getEvent(calendarId, eventId) {
+      try { return (await calendar.events.get({ calendarId, eventId })).data; }
+      catch (error) {
+        const status = (error as { response?: { status?: number } }).response?.status;
+        if (status === 404 || status === 410) return null;
+        throw error;
+      }
+    },
+
+    async isIntervalFree(calendarId, timeMin, timeMax) {
+      const response = await calendar.freebusy.query({ requestBody: { timeMin, timeMax, items: [{ id: calendarId }] } });
+      const room = response.data.calendars?.[calendarId];
+      if (!room || room.errors?.length || !Array.isArray(room.busy)) throw new ServiceError("The room calendar did not verify its busy intervals.");
+      return room.busy.length === 0;
+    },
+
     async insertEvent(calendarId, event) {
       assertWritable();
       return (await calendar.events.insert({ calendarId, requestBody: event })).data;

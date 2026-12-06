@@ -262,6 +262,7 @@ export default async function Home() {
         <p>Sync times do not confirm current availability or full-semester coverage.</p>
       </div></details>}
       calendar={<section className="calendar-panel" aria-label="Room schedule">
+        {(canEdit || access.role === "VIEWER") && <Link href="/booking-requests" className="ui-button">{canEdit ? "Review room requests" : "Request a room"}</Link>}
         <ScheduleExplorer
           canEdit={canEdit}
           canBook={canBook}

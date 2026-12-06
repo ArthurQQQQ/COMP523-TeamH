@@ -54,9 +54,15 @@ export const mockCalendarClient: CalendarClient = {
       .map(strip);
   },
 
+  async getEvent(calendarId, eventId) {
+    const found = load().find(e => e.calendarId === calendarId && e.id === eventId);
+    return found ? strip(found) : null;
+  },
+
   async insertEvent(calendarId, event) {
     const events = load();
-    const created: StoredEvent = { ...event, calendarId, id: `mock-${randomUUID().slice(0, 8)}`, updated: new Date().toISOString() };
+    if (event.id && events.some(e => e.calendarId === calendarId && e.id === event.id)) throw new Error("The event ID already exists.");
+    const created: StoredEvent = { ...event, calendarId, id: event.id ?? `mock-${randomUUID().slice(0, 8)}`, updated: new Date().toISOString() };
     events.push(created);
     save(events);
     return strip(created);

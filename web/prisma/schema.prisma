@@ -126,6 +126,7 @@ model Room {
   googleCalendarId String?           @unique
   meetings         Meeting[]
   reservations     RoomReservation[]
+  bookingRequests  BookingRequest[]
   assignmentHistory AssignmentHistory[]
   evaluations       RoomEvaluation[]
   createdAt        DateTime          @default(now())
@@ -305,6 +306,7 @@ model RoomReservation {
   externalId    String // Google Calendar event ID (one event can book several rooms), or local-<id> for bookings made here
   status        ReservationStatus @default(ACTIVE)
   createdBy     String? // who booked it in this app
+  bookingRequest BookingRequest?
   googleEventId String? // event this app created on the room calendar for a local booking
   changes       ChangeLog[]
   lastSyncedAt  DateTime?
@@ -385,4 +387,36 @@ model HistoricalCourseEvidence {
   @@index([term, courseCode])
   @@index([instructorNameNormalized, term])
   @@index([reviewStatus])
+}
+
+enum BookingRequestStatus {
+  PENDING
+  APPROVED
+  DECLINED
+}
+
+/// A request occupies no room until staff approve and create its linked reservation.
+model BookingRequest {
+  id            String @id @default(cuid())
+  submissionKey String
+  requestedBy   String
+  roomId        String
+  room          Room @relation(fields: [roomId], references: [id], onDelete: Restrict)
+  title         String
+  date          DateTime @db.Date
+  startMinute   Int
+  endMinute     Int
+  status        BookingRequestStatus @default(PENDING)
+  createdAt     DateTime @default(now())
+  decidedAt     DateTime?
+  decidedBy     String?
+  reservationId String? @unique
+  reservation   RoomReservation? @relation(fields: [reservationId], references: [id], onDelete: Restrict)
+  publishCalendar Boolean @default(false)
+  targetCalendarId String?
+  targetMode String?
+  calendarResult String?
+
+  @@unique([requestedBy, submissionKey])
+  @@index([status, createdAt])
 }
