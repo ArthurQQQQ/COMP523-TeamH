@@ -1,5 +1,7 @@
 "use server";
 
+import { headers } from "next/headers";
+import { demoSessionRequestAllowed } from "@/lib/demo-accounts";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireWorkspaceAccess } from "@/auth";
@@ -30,11 +32,18 @@ export async function submitRequest(form: FormData) {
 export async function decideRequest(form: FormData) {
   const access = await requireWorkspaceAccess();
   const decision = form.get("decision");
+  let loopbackPilot = false;
+  if (process.env.BOOKING_REQUEST_PILOT_ENABLED === "true") {
+    const incoming = await headers();
+    try {
+      loopbackPilot = demoSessionRequestAllowed(new Request("http://" + incoming.get("host"), { headers: incoming }));
+    } catch { /* A malformed or missing host is not a pilot request. */ }
+  }
   let notice = "reviewed";
   try {
     const id = String(form.get("id"));
-    if (decision === "RETRY") await retryRequestCalendar(access, id);
-    else if (decision === "APPROVE_LOCAL" || decision === "APPROVE_PUBLISH") await decideBookingRequest(access, id, "APPROVED", decision === "APPROVE_PUBLISH");
+    if (decision === "RETRY") await retryRequestCalendar(access, id, loopbackPilot);
+    else if (decision === "APPROVE_LOCAL" || decision === "APPROVE_PUBLISH") await decideBookingRequest(access, id, "APPROVED", decision === "APPROVE_PUBLISH", loopbackPilot);
     else if (decision === "DECLINED") await decideBookingRequest(access, id, "DECLINED");
     else throw new ServiceError("Invalid decision.");
   } catch (error) {

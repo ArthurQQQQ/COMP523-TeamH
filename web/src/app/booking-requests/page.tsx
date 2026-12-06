@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { requireWorkspaceAccess } from "@/auth";
+import { selectedBookingPilot } from "@/integrations/google-calendar/request-pilot";
 import { prisma } from "@/lib/prisma";
 import { formatTimeRange, toDateString } from "@/lib/scheduling";
 import { approvedRequestRooms, requestCalendarMode } from "@/services/booking-request-calendar";
@@ -16,6 +17,7 @@ const notices: Record<string, string> = {
   conflict: "The room now has a scheduling conflict or another reviewer has already decided this request.",
 };
 const publication: Record<string, string> = {
+  PILOT: "Published to the Google test calendar.", PILOT_CANCELLED: "The Google test calendar was unchanged by local cancellation.",
   GOOGLE: "Published to the room’s Google Calendar.", MOCK: "Published to the simulated room calendar.",
   LOCAL: "Approved locally. Calendar publication is disabled or no approved target is configured.",
   FAILED: "Calendar publication could not be verified. Staff can retry.", BUSY: "The room calendar is busy. Staff reconciliation is required.",
@@ -57,13 +59,13 @@ export default async function BookingRequests({ searchParams }: { searchParams: 
         {staff && <p>Requested by {request.requestedBy}</p>}
         <p>{request.status === "PENDING" ? "Pending staff review" : request.status === "DECLINED" ? "Declined" : "Approved"}</p>
         {request.status === "APPROVED" && <p>{request.reservation?.status === "CANCELLED" && "Reservation cancelled locally. "}{publication[request.calendarResult ?? ""] ?? "Calendar publication has not been confirmed."}</p>}
-        {staff && request.status === "APPROVED" && request.publishCalendar && !["GOOGLE", "MOCK", "REMOVED"].includes(request.calendarResult ?? "") && <form action={decideRequest}>
+        {staff && request.status === "APPROVED" && request.publishCalendar && !["GOOGLE", "MOCK", "PILOT", "PILOT_CANCELLED", "REMOVED"].includes(request.calendarResult ?? "") && <form action={decideRequest}>
           <input type="hidden" name="id" value={request.id}/>
           <button name="decision" value="RETRY" className="ui-button">Retry calendar sync</button>
         </form>}
         {staff && request.status === "PENDING" && <form action={decideRequest} className="flex flex-wrap gap-2">
           <input type="hidden" name="id" value={request.id}/>
-          {canPublish && <button name="decision" value="APPROVE_PUBLISH" className="ui-button ui-button-primary">Approve and sync calendar</button>}
+          {canPublish && <button name="decision" value="APPROVE_PUBLISH" className="ui-button ui-button-primary">{selectedBookingPilot(request.id) ? "Approve and publish to Google test calendar" : "Approve and sync calendar"}</button>}
           <button name="decision" value="APPROVE_LOCAL" className="ui-button">Approve locally</button>
           <button name="decision" value="DECLINED" className="ui-button">Decline</button>
         </form>}

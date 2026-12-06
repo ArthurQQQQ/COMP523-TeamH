@@ -1,8 +1,8 @@
 # Google Calendar rehearsal and department handoff
 
-Verified on December 5, 2026. This record separates the browser pilot, application OAuth, and the isolated application rehearsal.
+Updated on December 6, 2026. The live student booking result is recorded below. The earlier rehearsal describes the December 5 baseline.
 
-## What was verified
+## December 5 baseline
 
 | Layer | Observed result |
 | --- | --- |
@@ -11,7 +11,7 @@ Verified on December 5, 2026. This record separates the browser pilot, applicati
 | Application OAuth | Presence-only inspection found no configured `GOOGLE_OAUTH_CLIENT_ID`, no `GOOGLE_OAUTH_CLIENT_SECRET`, and no saved application Google token. No credentials or token values were read or printed. |
 | Application rehearsal | A separate disposable database and file-backed mock calendars passed insert, update, move, delete, readback, read-only conflict review, faculty denial and staff-confirmed resolution. No real Google API was called. |
 
-The synthetic source is `calendar-pilot/ScheduleSync-sandbox-events.ics` in the local Final Demo folder. It contains a 55-student COMP 901 session in SN011, an overlapping SN011 hold, and an FB009 workshop. All are private demonstration events. Browser import/readback establishes that the file reached Google Calendar; application API authorization remains to be configured.
+The synthetic source is `calendar-pilot/ScheduleSync-sandbox-events.ics` in the local Final Demo folder. It contains a 55-student COMP 901 session in SN011, an overlapping SN011 hold, and an FB009 workshop on the private test calendar. For the subsequent API write, see the December 6 result below.
 
 ## Case-resolution rehearsal
 
@@ -45,7 +45,7 @@ The current automatic importer has **one calendar per room**. It discovers names
 
 After read-only verification, bind an explicitly approved isolated secondary calendar ID to the fictional room in the disposable database. Use fictional events created/owned by this application. Confirm the exact target calendar IDs before enabling `GOOGLE_CALENDAR_WRITE=true` and obtaining the necessary OAuth consent again. The flag alone does not grant Google permission.
 
-The adapter currently has a global write gate and accepts the calendar ID supplied by the application; it has no built-in primary/UNC-calendar denylist or pilot-ID allowlist. A calendar-ID allowlist or a dedicated test identity is therefore a prerequisite to a safely bounded live write rehearsal. This run did not enable live writes.
+The general calendar adapter uses a global write gate. Live student-request publication additionally requires an explicit calendar-ID allowlist. The December 6 rehearsal used the separate single-request launcher below with the global write gate closed.
 
 Preview the proposed case, confirm it as authorized staff, perform one change, and independently read back the event and audit. Imported external or department-table bookings can be cancelled in the local app without deleting their source event; existing cancellation logic distinguishes those from app-owned local bookings. Ambiguous course-event identity also requires review before adoption. A local cancellation must not be presented as an official upstream cancellation.
 
@@ -68,3 +68,24 @@ Creating a secondary calendar in Chrome is available from Google Calendar's **Ot
 Operator-only evidence is outside Git under `Codex-Traces/COMP523/2026-12-05-google-rehearsal/`: `rehearsal-receipt.json` records the database/file-backed readback, and `mock-data/google-calendar.json` contains fictional mock events. The task-owned database is `comp523_fullcore_google_20261205_demo`; its fictional rows/audits are retained for inspection.
 
 Relevant code: `web/src/integrations/google-calendar/{oauth,live,mock}.ts`, `web/src/services/google-calendar-sync.ts`, `web/src/services/bookings.ts`, and `web/src/app/api/conflicts/resolve/route.ts`. The new regression is `web/src/integrations/google-calendar/live.test.ts`. No application credential values, browser cookies, raw Outlook messages or unrelated project credentials are included in this document.
+
+## December 6 live student booking result
+
+In Chrome, the fictional student submitted **ScheduleSync student booking test** for **FB007**, February 16, 2027, **3:00–3:30 p.m. America/New_York**. Staff approved that request in the application. Google Calendar API returned the confirmed event on the private **ScheduleSync — COMP523 Sandbox** calendar, the same event ID was recorded on the application reservation, and Google Calendar Web showed the matching event, room and time. The slot changed from free to busy. Exactly one matching event was observed. No attendees were added or invited.
+
+The service account can edit the test calendar's ordinary events and see only free/busy for private events. The first insertion using event-level private visibility received HTTP 403. The successful retry used the same request and event ID and inherited the private calendar's permissions. The application shows a confirmed publication only after readback matches the booking.
+
+### Reproduce the live sandbox test
+
+The optional loopback pilot publishes one selected demo request to **ScheduleSync — COMP523 Sandbox**. The student and staff accounts in this rehearsal are fictional. All ordinary demo Calendar operations still use the mock.
+
+1. With the calendar owner's approval, use a dedicated service account with `writerWithoutPrivateAccess` on this private secondary calendar only. Keep its private credential in the operating-system secret store. On macOS the launcher looks for the generic-password service `ScheduleSync Google Calendar Pilot`, account equal to the service account email. If the CLI cannot access the trusted item, a local supervisor can read it through the OS credential store and inject `BOOKING_REQUEST_PILOT_SERVICE_ACCOUNT_JSON` into the server process. Use a short-lived signing credential. There is no domain-wide delegation.
+2. Start the ordinary role demo on a migrated local `_demo` database with `BOOKING_REQUEST_ROOM_NAMES=FB007`. As the demo student submit one **ScheduleSync student booking test** request for FB007, choosing the agreed single date and start/end time in New York. Leave it pending. In the local staff queue its form includes the immutable request ID.
+3. From `web`, run `npm run dev:booking-pilot` with the same `COMP523_DEMO_DATABASE_URL`, that request's `BOOKING_REQUEST_PILOT_REQUEST_ID`, the exact secondary `BOOKING_REQUEST_PILOT_CALENDAR_ID` from the owner's calendar settings, and `BOOKING_REQUEST_PILOT_SERVICE_EMAIL`. The launcher binds to 127.0.0.1, defaults to port 3196 and accepts a port override through `BOOKING_REQUEST_PILOT_PORT`. It has its own build directory and leaves the room's ordinary calendar mapping in place.
+4. Sign in again as the local demo administrator. Open **Review room requests** and verify the date, interval and title. Select **Approve and publish to Google test calendar** for that request. The server verifies the calendar ID, canonical name and New York time zone. It looks up the exact event ID, checks free/busy, inserts the event without notifications and reads it back. The request page displays **Published to the Google test calendar.** only after confirmation. Retrying the same request reconciles the same provider ID. A local cancellation leaves the Google event intact.
+
+### Approvals for an online department test
+
+The department scheduling owner needs to confirm eligible rooms, who can request them, the staff approver, and whether app approval constitutes an official booking. For each approved Google Calendar ID, its owner should grant the approved application identity only the access required: `freeBusyReader` for availability, `reader` for permitted event details, or `writerWithoutPrivateAccess` for creating and verifying ordinary events. The [calendar ACL](https://developers.google.com/workspace/calendar/api/v3/reference/acl) and the [API authorization scopes](https://developers.google.com/workspace/calendar/api/auth) are both required.
+
+Ask CS Unit IT to confirm the managed Google identity or OAuth client, approved HTTPS host, PostgreSQL and secret storage. If the department uses UNC ONYEN, request separate [UNC IAM service-provider integration](https://tdx.unc.edu/TDClient/33/Portal/Requests/Service/275/Service-Provider-Integration) with the department sponsor. [Carolina CloudApps](https://cloudapps.unc.edu/) lists a departmental project request and its [requirements for sensitive data](https://cloudapps.unc.edu/terms-of-service). On December 6 its console timed out and no team staging database or hosted URL was verified. The tested pilot runs locally and its synthetic test identity stays in the local credential store.

@@ -1,3 +1,4 @@
+import { pilotTarget } from "@/integrations/google-calendar/request-pilot";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { toDateString } from "@/lib/scheduling";
@@ -42,7 +43,7 @@ export async function listBookingRequests(access: WorkspaceAccess) {
   });
 }
 
-export async function decideBookingRequest(access: WorkspaceAccess | null, id: string, decision: "APPROVED" | "DECLINED", publishCalendar = false) {
+export async function decideBookingRequest(access: WorkspaceAccess | null, id: string, decision: "APPROVED" | "DECLINED", publishCalendar = false, loopbackPilot = false) {
   if (!access || !reviewsBookingRequests(access)) throw new ServiceError("Scheduling staff approval is required.", 403);
   if (decision !== "APPROVED" && decision !== "DECLINED") throw new ServiceError("Choose approve or decline.");
   const target = await prisma.bookingRequest.findUnique({ where: { id }, select: { roomId: true } });
@@ -56,20 +57,21 @@ export async function decideBookingRequest(access: WorkspaceAccess | null, id: s
       roomId: request.roomId, title: request.title, startDate: toDateString(request.date),
       startMinute: request.startMinute, endMinute: request.endMinute,
     }, { actor: access.email }) : null;
-    const publicationMode = booking && publishCalendar ? requestCalendarMode() : null;
+    const pilot = booking && publishCalendar ? pilotTarget(request, loopbackPilot && access.source === "development" && access.email === "demo@localhost.invalid") : null;
+    const publicationMode = pilot ? "pilot" : booking && publishCalendar ? requestCalendarMode() : null;
     await database.bookingRequest.update({ where: { id }, data: {
       publishCalendar: Boolean(publicationMode),
-      targetCalendarId: publicationMode ? request.room.googleCalendarId : null,
+      targetCalendarId: pilot ?? (publicationMode ? request.room.googleCalendarId : null),
       targetMode: publicationMode,
       calendarResult: booking && !publicationMode ? "LOCAL" : null,
       status: decision, decidedAt: new Date(), decidedBy: access.email, reservationId: booking?.id,
     } });
     return Boolean(publicationMode);
   });
-  if (publish) await syncRequestCalendar(id);
+  if (publish) await syncRequestCalendar(id, loopbackPilot);
 }
 
-export async function retryRequestCalendar(access: WorkspaceAccess | null, id: string) {
+export async function retryRequestCalendar(access: WorkspaceAccess | null, id: string, loopbackPilot = false) {
   if (!access || !reviewsBookingRequests(access)) throw new ServiceError("Scheduling staff approval is required.", 403);
-  return syncRequestCalendar(id);
+  return syncRequestCalendar(id, loopbackPilot && access.source === "development" && access.email === "demo@localhost.invalid");
 }

@@ -4,6 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "dev:booking-pilot": "node scripts/dev-booking-pilot.mjs",
     "dev:demo": "node scripts/dev-demo.mjs",
     "dev:agent": "node scripts/dev-agent.mjs",
     "build": "next build",
