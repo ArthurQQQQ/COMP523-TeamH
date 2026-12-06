@@ -27,7 +27,12 @@ test("assistant searches course identity, reviews source evidence and summarizes
   await expect(panel.getByRole("heading", { name: /Conflict source review/ })).toBeVisible();
   await expect(panel.getByRole("alert")).toBeHidden();
   const conflictSources = panel.getByLabel("Conflict source evidence");
-  await conflictSources.locator("details.conflict-row > summary").first().click();
+  const firstPair = conflictSources.locator("article.conflict-pair").first();
+  await expect(firstPair.locator(".conflict-source-time")).toHaveCount(2);
+  await expect(firstPair.locator(".conflict-source-time").last()).toBeVisible();
+  await expect(firstPair.getByText(/Source ID/).first()).toBeHidden();
+  await firstPair.locator("details.conflict-row > summary").focus();
+  await page.keyboard.press("Enter");
   await expect(conflictSources.getByText(/Source ID/).first()).toBeVisible();
   await expect(conflictSources.getByText(/Overlapping dates/).first()).toBeVisible();
 

@@ -3,11 +3,12 @@
 import type { ReactNode } from "react";
 import type { HistoricalEvidenceRecord, HistoricalEvidenceResult } from "@/lib/historical-evidence";
 import type { CourseSearchResult, RoomStatistics } from "@/lib/scheduling-records";
-import type { ConflictReview } from "@/lib/conflict-evidence";
+import type { ConflictEvidence, ConflictReview } from "@/lib/conflict-evidence";
 import type { SemesterPreview } from "@/services/semester-planning";
 import type { TeachingHistoryResult } from "@/services/teaching-history";
 import { formatTimeRange } from "@/lib/scheduling";
 import { storedSourceLabel, type DepartmentTableProvenance } from "@/lib/source-provenance";
+import { SOURCES } from "./event-style";
 import { PLAN_STATUS_LABEL } from "@/lib/plan";
 
 function SourceImportDetails({ value }: { value: DepartmentTableProvenance | null | undefined }) {
@@ -40,6 +41,82 @@ export function CourseResults({ result }: { result: CourseSearchResult }) {
   </section>;
 }
 
+const conflictLabels = {
+  overlap: "Room overlap",
+  possible_duplicate: "Possible duplicate",
+  source_disagreement: "Source difference",
+};
+const monthLabel = new Intl.DateTimeFormat("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
+const sampleLabel = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+
+function formatEvidenceDate(date: string, formatter: Intl.DateTimeFormat) {
+  const parsed = new Date(date + "T00:00:00Z");
+  return Number.isFinite(parsed.getTime()) ? formatter.format(parsed) : date;
+}
+
+function ConflictDates({ dates, count }: { dates: string[]; count: number }) {
+  const months = new Map<string, string[]>();
+  for (const date of dates) {
+    const month = date.slice(0, 7);
+    if (!months.has(month)) months.set(month, []);
+    months.get(month)!.push(String(Number(date.slice(8))));
+  }
+  return <>
+    {dates.length === 0 && <p>No dates listed.</p>}
+    <dl className="conflict-months">{Array.from(months, ([month, days]) => <div key={month}>
+      <dt>{formatEvidenceDate(month + "-01", monthLabel)}</dt><dd>{days.join(", ")}</dd>
+    </div>)}</dl>
+    {count > dates.length && <p>Showing the first {dates.length} of {count} dates.</p>}
+  </>;
+}
+
+function ConflictPair({ item }: { item: ConflictEvidence }) {
+  const [first, second] = item.sides;
+  const rooms = [...new Set(item.sides.map((side) => side.roomName ?? "Room unrecorded"))];
+  const start = Math.max(first.startMinute, second.startMinute);
+  const end = Math.min(first.endMinute, second.endMinute);
+  const sameRoom = first.roomId && first.roomId === second.roomId;
+  const overlap = sameRoom && start < end && item.overlappingDateCount > 0;
+  const dateUnit = item.overlappingDateCount === 1 ? "date" : "dates";
+  const dateSummary = item.classification === "source_disagreement" ? "shared" : "affected";
+  return <article className="conflict-pair">
+    <header className="conflict-heading">
+      <div><p className="conflict-kind" data-kind={item.classification}>{conflictLabels[item.classification]}</p>
+        <h4>{rooms.join(" / ")}{overlap && <> <span>· {formatTimeRange(start, end)}</span></>}</h4></div>
+      <p className="conflict-date-count">{item.overlappingDateCount} {dateSummary} {dateUnit}</p>
+    </header>
+    <div className="conflict-cards">{item.sides.map((side) => {
+      const source = Object.hasOwn(SOURCES, side.source) ? SOURCES[side.source as keyof typeof SOURCES] : undefined;
+      return <div key={[side.source, side.kind, side.id].join(":")} className="conflict-side">
+        <p className="conflict-source-name"><span aria-hidden="true" style={{ backgroundColor: source?.color }}/>{source?.label ?? storedSourceLabel(side.source)}</p>
+        <strong>{side.label}</strong>
+        <p className="conflict-source-time">{formatTimeRange(side.startMinute, side.endMinute)}{!sameRoom && ` · ${side.roomName ?? "Room unrecorded"}`}</p>
+      </div>;
+    })}</div>
+    <details className="conflict-row">
+      <summary>Dates and source details{item.overlappingDates.length > 0 && <span className="conflict-sample" aria-hidden="true">{item.overlappingDates.slice(0, 3).map((date) => formatEvidenceDate(date, sampleLabel)).join(", ")}{item.overlappingDateCount > 3 && "…"}</span>}</summary>
+      <div className="evidence-details-body">
+        <p>{item.explanation}</p>
+        <h5>Overlapping dates ({item.overlappingDateCount})</h5>
+        <ConflictDates dates={item.overlappingDates} count={item.overlappingDateCount}/>
+        {item.sides.map((side) => {
+          const dates = side.recordedDates;
+          const count = side.recordedDateCount ?? dates?.length ?? 0;
+          const matches = dates && count === dates.length && count === item.overlappingDateCount &&
+            dates.length === item.overlappingDates.length && dates.every((date, index) => date === item.overlappingDates[index]);
+          return <div className="conflict-source-details" key={[side.source, side.kind, side.id].join(":")}>
+            <h5>{side.label} · {storedSourceLabel(side.source)}</h5>
+            <p>{side.term ?? "Term unrecorded"} · Class Number {side.classNumber ?? "unrecorded"}<br/>Source ID {side.externalId ?? side.id}</p>
+            <SourceImportDetails value={side.sourceImport}/>
+            {dates && (matches ? <p>Source dates ({count}) match the overlapping dates.</p>
+              : <><p>Source dates ({count})</p><ConflictDates dates={dates} count={count}/></>)}
+          </div>;
+        })}
+      </div>
+    </details>
+  </article>;
+}
+
 export function ConflictResults({ result }: { result: ConflictReview }) {
   return <section aria-label="Conflict source evidence" className="evidence-conflicts evidence-section">
     <h3 className="evidence-heading">Conflict source review</h3>
@@ -51,17 +128,10 @@ export function ConflictResults({ result }: { result: ConflictReview }) {
     </dl>
     {result.items.length === 0 && <p className="evidence-note">No flagged pairs in the loaded schedule.</p>}
     {result.omittedItems > 0 && <p className="evidence-note">{result.omittedItems} more pairs need review. Showing the first 500.</p>}
-    {result.items.map((item) => <details key={item.id} className="conflict-row">
-      <summary><span className="conflict-kind">{item.classification.replaceAll("_", " ")}</span><span className="conflict-pair">{item.sides.map((side) => side.label).join(" / ")}</span><span className="conflict-sources">{item.sides.map((side) => storedSourceLabel(side.source)).join(" / ")}</span></summary>
-      <div className="evidence-details-body"><p>{item.explanation}</p>
-      {item.sides.map((side) => <div key={`${side.source}-${side.id}`} className="conflict-side">
-        <p>{side.label} · {storedSourceLabel(side.source)}<br/>{side.roomName ?? "Room unrecorded"} · {formatTimeRange(side.startMinute, side.endMinute)}<br/>{side.term ?? "Term unrecorded"} · Class Number {side.classNumber ?? "unrecorded"}<br/>Source ID {side.externalId ?? side.id}</p>
-        <SourceImportDetails value={side.sourceImport}/>
-        {side.recordedDates && <p>Source dates ({side.recordedDateCount ?? side.recordedDates.length}) · {side.recordedDates.join(", ") || "No effective meeting dates"}{(side.recordedDateCount ?? 0) > side.recordedDates.length ? ` · Showing the first ${side.recordedDates.length} dates` : ""}</p>}
-      </div>)}
-      <p className="conflict-dates">Overlapping dates ({item.overlappingDateCount}) · {item.overlappingDates.join(", ") || "Compare the source records"}</p>
-      {item.overlappingDateCount > item.overlappingDates.length && <p>Showing the first {item.overlappingDates.length} dates.</p>}</div>
-    </details>)}
+    {result.items.slice(0, 2).map((item) => <ConflictPair key={item.id} item={item}/>)}
+    {result.items.length > 2 && <details className="evidence-details conflict-more"><summary>{result.items.length - 2} more flagged {result.items.length === 3 ? "pair" : "pairs"}</summary>
+      {result.items.slice(2).map((item) => <ConflictPair key={item.id} item={item}/>)}
+    </details>}
     <details className="evidence-details"><summary>Source review details</summary><p className="evidence-details-body">Generated {new Date(result.generatedAt).toLocaleString()}. Confirm the source and proposed change with the scheduler.</p></details>
   </section>;
 }

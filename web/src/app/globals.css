@@ -308,19 +308,29 @@ input, textarea, select { accent-color: var(--accent); }
 .course-meeting { display: flex; align-items: center; gap: 14px; }
 .course-room { flex-shrink: 0; border-radius: 9px; padding: 9px 11px; background: var(--pale-blue); color: var(--accent); font-size: 17px; font-weight: 650; }
 .course-time { color: var(--ink); font-size: 14px; font-weight: 550; line-height: 1.5; }
-.conflict-counts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 16px; }
-.conflict-count { border-radius: 10px; padding: 12px; background: var(--fill); color: var(--secondary); }
-.conflict-count dt { min-height: 32px; font-size: 11px; line-height: 1.45; }
-.conflict-count dd { margin-top: 4px; font-size: 25px; font-weight: 650; line-height: 1.2; font-variant-numeric: tabular-nums; }
-.conflict-count[data-active="true"] { background: var(--warning-bg); color: var(--warning-ink); }
-.conflict-count.is-source[data-active="true"] { background: var(--purple-bg); color: var(--purple); }
-.conflict-row { border-top: 1px solid var(--rule); padding-block: 12px; }
-.conflict-row > summary { color: var(--ink); line-height: 1.6; }
-.conflict-kind { color: var(--warning-ink); font-size: 11px; font-weight: 600; text-transform: capitalize; }
-.conflict-pair { display: block; margin-top: 5px; font-size: 15px; font-weight: 550; }
-.conflict-sources { display: block; margin-top: 4px; font-size: 11px; color: var(--secondary); overflow-wrap: anywhere; }
-.conflict-side { margin-block: 14px; padding-left: 12px; border-left: 2px solid var(--rule); }
-.conflict-dates { color: var(--warning-ink); font-weight: 550; }
+.conflict-counts { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-block: 8px 12px; }
+.conflict-count { display: flex; align-items: baseline; gap: 5px; font-size: 12px; color: var(--secondary); }
+.conflict-count dd { font-weight: 650; font-variant-numeric: tabular-nums; }
+.conflict-count[data-active="true"] { color: var(--warning-ink); }
+.conflict-count.is-source[data-active="true"], .conflict-kind[data-kind="source_disagreement"] { color: var(--purple); }
+.conflict-pair { border-top: 1px solid var(--rule); padding-block: 16px 8px; overflow-wrap: anywhere; }
+.conflict-heading { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 4px 10px; }
+.conflict-kind { color: var(--warning-ink); font-size: 12px; font-weight: 600; }
+.conflict-heading h4 { margin-top: 2px; font-size: 17px; line-height: 1.45; font-weight: 650; }
+.conflict-heading h4 span { font-weight: 500; }
+.conflict-date-count { color: var(--secondary); font-size: 13px; font-variant-numeric: tabular-nums; }
+.conflict-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: 8px; margin-block: 10px 4px; }
+.conflict-side { min-width: 0; padding: 10px 12px; border: 1px solid var(--rule); background: var(--canvas); border-radius: 10px; }
+.conflict-source-name { display: flex; align-items: baseline; gap: 6px; font-size: 12px; color: var(--secondary); }
+.conflict-source-name span { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--secondary); }
+.conflict-side strong { display: block; margin: 3px 0 1px; font-weight: 600; }
+.conflict-source-time { font-size: 13px; font-variant-numeric: tabular-nums; }
+.conflict-row > summary, .conflict-more > summary { color: var(--accent); width: fit-content; min-height: 44px; align-content: center; font-size: 13px; font-weight: 500; }
+.conflict-row .evidence-details-body { padding-top: 0; }
+.conflict-row h5 { margin-top: 10px; font-weight: 600; color: var(--ink); }
+.conflict-months > div { display: grid; grid-template-columns: 6em 1fr; gap: 8px; }
+.conflict-months dt { font-weight: 550; }
+.conflict-sample { display: inline-block; margin-inline-start: 10px; color: var(--secondary); font-size: 12px; font-weight: 400; }
 .room-inventory-row { padding-block: 16px; border-top: 1px solid var(--rule); }
 .room-inventory-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
 .room-inventory-heading h4 { font-size: 16px; font-weight: 600; }
