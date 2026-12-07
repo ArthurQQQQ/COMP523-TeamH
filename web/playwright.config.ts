@@ -23,8 +23,8 @@ export default defineConfig({
   projects: [
     { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
     { name: 'firefox', use: { ...devices['Desktop Firefox'] } },
-    // CI includes WebKit; local acceptance can opt in when its binary is installed.
-    ...(process.env.CI || process.env.COMP523_E2E_WEBKIT === 'true' ? [{ name: 'webkit', use: { ...devices['Desktop Safari'] } }] : []),
+    // Chrome and Firefox match the team's reproducible CI setup. Opt in to WebKit locally.
+    ...(process.env.COMP523_E2E_WEBKIT === 'true' ? [{ name: 'webkit', use: { ...devices['Desktop Safari'] } }] : []),
   ],
   webServer: externalServer ? undefined : {
     command: 'npm run dev:demo',

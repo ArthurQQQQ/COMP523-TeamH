@@ -1,7 +1,8 @@
 # Client video script
 
 Audience: Prof. Singh and departmental scheduling staff. Run time: about 8 minutes. Record a
-fictional local workspace from a fresh copy of the delivered revision. Follow the steps in
+fictional local workspace from a fresh copy of the delivered integrated revision, which includes
+the team’s v1.0.1 hand-off baseline and the Assistant extension. Follow the steps in
 [the hand-off guide](../../HANDOFF.md). Use different browser profiles or sessions for Faculty and
 Administrator so each role's workflow is clear. Keep credentials and real reservations off-screen.
 

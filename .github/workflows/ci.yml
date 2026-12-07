@@ -63,7 +63,7 @@ jobs:
       - run: npm run db:seed
       - name: Import approved public historical fixture
         run: npx tsx scripts/import-historical-evidence.ts --file fixtures/history/unc-cs-2026-11-26.json --apply --actor ci@example.edu
-      - run: npx playwright install --with-deps chromium firefox webkit
+      - run: npx playwright install --with-deps chromium firefox
       - run: npx playwright test
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}

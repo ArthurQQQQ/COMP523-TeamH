@@ -3,7 +3,8 @@
 ScheduleSync gives UNC Computer Science faculty and scheduling staff one place to check classroom
 availability, review conflicts, and plan next term. This guide covers setup, day-to-day use, and the
 department's data connections. Team H's original hand-off instructions and the updated demo follow
-the same workflow. [Team H repository](https://github.com/Taeyoon-J/COMP523-TeamH)
+the same workflow. This integrated revision includes the team’s v1.0.1 hand-off baseline and the
+Assistant extension. [Team H repository](https://github.com/Taeyoon-J/COMP523-TeamH)
 
 ## 1. Access and setup
 
