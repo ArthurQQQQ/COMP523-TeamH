@@ -12,7 +12,7 @@ import { findPlanningInstructors, listPlanningTerms, previewStoredCourses, query
 import { lookupTeachingHistory } from "@/services/teaching-history";
 import { searchAgentHistoricalEvidence, searchPublishedHistoricalEvidence } from "@/services/historical-evidence";
 import { previewHistoricalCourse } from "@/services/historical-preview";
-import { queryRoomAvailability } from "@/services/room-availability";
+import { queryRoomAvailability, searchRoomAvailability } from "@/services/room-availability";
 import { getCourseConflictOptions } from "@/services/course-conflict-options";
 
 const headers = { "Cache-Control": "no-store" };
@@ -61,6 +61,7 @@ export async function POST(request: Request) {
       searchHistoricalEvidence: staff ? searchAgentHistoricalEvidence : searchPublishedHistoricalEvidence,
       previewHistoricalCourse: staff ? previewHistoricalCourse : undefined,
       queryRoomAvailability,
+      searchRoomAvailability,
     });
     return Response.json(result, { headers });
   } catch (error) { return failed(error); }

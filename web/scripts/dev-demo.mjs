@@ -4,7 +4,7 @@ import { constants, copyFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { verifyAgentKeyBudget, verifyFreeAgentKey, isFreeAgentModel } from "./agent-provider-check.mjs";
-import { clientDemoEnvironment } from "./demo-db.mjs";
+import { clientDemoEnvironment, writeAssistantDemoSnapshot } from "./demo-db.mjs";
 
 const clientDemo = process.argv.includes("--client-demo");
 let clientEnvironment = {};
@@ -76,6 +76,15 @@ if (mockSheets) {
     }
   } catch (error) { console.error(error.message); process.exit(1); }
 }
+if (clientDemo && process.env.COMP523_DEMO_ASSISTANT === "true") {
+  try {
+    clientEnvironment.TWENTYFIVE_LIVE_AVAILABILITY_FILE = writeAssistantDemoSnapshot(clientEnvironment.MOCK_DATA_DIR);
+  } catch (error) {
+    console.error(`Could not prepare Assistant training data: ${error.message}`);
+    process.exit(1);
+  }
+}
+
 const child = spawn(process.execPath, [fileURLToPath(new URL("../node_modules/next/dist/bin/next", import.meta.url)), "dev", "--hostname", "127.0.0.1", ...args], {
   stdio: "inherit",
   env: {

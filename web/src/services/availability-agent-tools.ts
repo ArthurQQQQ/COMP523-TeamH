@@ -2,6 +2,8 @@ import type { OpenRouterTool } from "@/integrations/openrouter";
 import type { AgentClarification, PlanningAssistantInput } from "@/lib/planning-agent-types";
 import { RoomAvailabilityQuerySchema, type RoomAvailabilityEvidence, type RoomAvailabilityQuery } from "@/lib/room-availability";
 
+import { addCalendarDays, RoomAvailabilitySearchQuerySchema, type RoomAvailabilitySearchEvidence } from "@/lib/room-availability-search";
+
 export const ROOM_AVAILABILITY_TOOL_NAME = "query_room_availability";
 export const ROOM_AVAILABILITY_TOOL: OpenRouterTool = {
   type: "function",
@@ -232,6 +234,87 @@ function suppliedFields(raw: string, today: string, allowRelative: boolean) {
     (CONFLICT_WORDS.test(message) && (rooms.size > 0 || namedSource || (roomTarget && (date.supplied || time.supplied))));
   const correction = CORRECTION.test(message);
   return { room, hasRoom: rooms.size > 0, date, time, source, intent: !courseSubject && roomIntent, courseSubject, correction, fieldOnly, hasScheduleField };
+}
+
+const SEARCH_WORDS = /什么时候|什麼時候|何时|何時|最近|最早|接下来|接下來|\b(?:when|next|first|earliest|openings?|slots?)\b/iu;
+const ROOM_DISCOVERY = /(?:有没有|找一个|找个)(?:空闲|空的|可用)的?(?:教室|房间)|\b(?:a|an|any)\s+(?:(?:free|open|available)\s+)?(?:rooms?|classrooms?|spaces?)\b/iu;
+const ROOM_FOR_COURSE = /(?:排课|排課|草案)|\b(?:draft|term plan|semester plan|class schedule|course schedule)\b|\b(?:room|classroom|space)\s+for\s+(?:(?:the\s+)?(?:class|course|section)\s+)?[a-z]{2,8}\s+\d{1,4}[a-z]?\b/iu;
+const SIZE = /\b(\d{1,4})\s*(?:people|persons?|seats?|attendees?|participants?)\b|(\d{1,4})\s*(?:人|座|位)/giu;
+const DURATION = /\b(?:(\d{1,3})|an?|one)\s*[- ]?\s*(minutes?|mins?|hours?|hrs?)\b|(\d{1,3})\s*(分钟|分鐘|小时|小時)/giu;
+const EN_MONTH_SEARCH = new RegExp(String.raw`\b(?:in|during|throughout|for)\s+(${MONTH_PATTERN})\.?\b(?!\s+\d{1,2}\b)(?:\s+(\d{4})\b)?`, "giu");
+const ZH_MONTH_SEARCH = /(?<!\d)(?:(\d{4})\s*年\s*)?(\d{1,2})\s*月(?!\s*\d)/gu;
+const EXACT_DATES = /\b(\d{4}-\d{2}-\d{2})\s*(?:to|through|[-–—]|到|至)\s*(\d{4}-\d{2}-\d{2})\b/giu;
+
+// An exact room/date/interval continues to use the single-room check. This search
+// accepts only explicit date/time/capacity evidence and short, disclosed defaults.
+export function groundRoomAvailabilitySearch(raw: string, now = new Date()) {
+  const message = raw.normalize("NFKC").replace(/^Workspace term: \d{4}(?:SP|SU|FA|S1|S2)\.\s*/iu, "");
+  const today = NEW_YORK_DATE.format(now);
+  const explicitMonths: { month: number; year?: string }[] = [];
+  const explicitRanges: { from: string; to: string }[] = [];
+  const capacities: number[] = [];
+  const durations: number[] = [];
+  const calendarAndClock = message
+    .replace(EXACT_DATES, (_match, from: string, to: string) => { explicitRanges.push({ from, to }); return " "; })
+    .replace(EN_MONTH_SEARCH, (_match, month: string, year?: string) => {
+      explicitMonths.push({ month: ENGLISH_MONTHS.findIndex((name) => name.toLowerCase().startsWith(month.toLowerCase())) + 1, year });
+      return " ";
+    })
+    .replace(ZH_MONTH_SEARCH, (_match, year: string | undefined, month: string) => { explicitMonths.push({ month: Number(month), year }); return " "; })
+    .replace(SIZE, (_match, english: string | undefined, chinese: string | undefined) => { capacities.push(Number(english ?? chinese)); return " "; })
+    .replace(DURATION, (_match, english: string | undefined, unit: string | undefined, chinese: string | undefined, chineseUnit: string | undefined) => {
+      durations.push(Number(english ?? chinese ?? 1) * (/^(?:h|小)/iu.test(unit ?? chineseUnit ?? "") ? 60 : 1));
+      return " ";
+    });
+  const fields = suppliedFields(calendarAndClock.replace(/最近|最早/gu, ""), today, true);
+  const hasRoom = fields.hasRoom || ROOM_WORDS.test(message);
+  const asksForWindow = SEARCH_WORDS.test(message) || explicitMonths.length > 0 || explicitRanges.length > 0;
+  const asksForSpace = AVAILABILITY_WORDS.test(message) || /(?:找|需要|帮我订|幫我訂)|\b(?:find|need|show|suggest|looking for)\b/iu.test(message);
+  const asksForAnyRoom = !fields.hasRoom && AVAILABILITY_WORDS.test(message) && ROOM_DISCOVERY.test(message) &&
+    (fields.date.supplied || fields.time.supplied || /没有|有沒有|\bany\b/iu.test(message));
+  if (!hasRoom || fields.courseSubject || ROOM_FOR_COURSE.test(message) || !asksForSpace ||
+      (!asksForWindow && !asksForAnyRoom && capacities.length === 0) ||
+      (fields.room && fields.date.date && fields.time.interval && !durations.length && !capacities.length && !explicitMonths.length && !explicitRanges.length)) {
+    return { recognized: false, query: null } as const;
+  }
+
+  const source = sourceChoice(message);
+  if ((fields.hasRoom && !fields.room) || (fields.date.supplied && !fields.date.date) ||
+      (fields.time.supplied && !fields.time.interval) || source === "conflicting" ||
+      explicitMonths.length + explicitRanges.length + Number(fields.date.supplied) > 1 ||
+      capacities.length > 1 || durations.length > 1 || /\b(?:or|except|excluding)\b|(?:或者|除了)/iu.test(calendarAndClock)) {
+    return { recognized: true, query: null } as const;
+  }
+
+  let dates = { from: fields.date.date ?? today, to: fields.date.date ?? addCalendarDays(today, 6) };
+  if (explicitRanges.length === 1) dates = explicitRanges[0];
+  const monthly = explicitMonths[0];
+  if (monthly) {
+    if (monthly.month < 1 || monthly.month > 12) return { recognized: true, query: null } as const;
+    const year = Number(monthly.year ?? today.slice(0, 4)) + Number(!monthly.year && monthly.month < Number(today.slice(5, 7)));
+    const from = `${year}-${String(monthly.month).padStart(2, "0")}-01`;
+    const lastDay = new Date(Date.UTC(year, monthly.month, 0)).getUTCDate();
+    dates = { from, to: `${from.slice(0, 8)}${lastDay}` };
+  }
+  const time = fields.time.interval ?? { startMinute: 540, endMinute: 1020 };
+  const result = RoomAvailabilitySearchQuerySchema.safeParse({
+    ...dates, ...time, room: fields.room, minCapacity: capacities[0] ?? null,
+    durationMinutes: durations[0] ?? (fields.time.interval ? time.endMinute - time.startMinute : 30),
+    requireLive: source === "live",
+  });
+  return { recognized: true, query: result.success ? result.data : null } as const;
+}
+
+export function formatAvailabilitySearchAnswer(evidence: RoomAvailabilitySearchEvidence, language: Language): string {
+  const t = (en: string, zh: string) => language === "zh" ? zh : en;
+  const lead = {
+    candidates: t("These are the earliest candidate slots with no recorded overlap in the checked snapshot.", "以下是已检查的快照中记录的最早候选时段。"),
+    no_candidates: t("No matching openings were found in the checked snapshot.", "在已检查的快照中未找到符合要求的候选时段。"),
+    outside_scope: t("The snapshot does not cover this room, date or time window.", "快照未覆盖所请求的房间、日期或时段。"),
+    source_unavailable: t("A fresh snapshot with observable coverage is unavailable.", "目前没有覆盖范围可核对的最新快照。"),
+    live_unavailable: t("Live 25Live availability is unavailable.", "当前无法查询 25Live 的实时状态。"),
+  }[evidence.reason];
+  return `${lead} ${t("Recheck live in 25Live before making a reservation.", "预约前请在 25Live 实时复核。")}`;
 }
 
 export interface GroundedRoomSchedule {

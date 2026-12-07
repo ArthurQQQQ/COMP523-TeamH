@@ -1,5 +1,6 @@
 import type { HistoricalEvidenceRecord, HistoricalEvidenceResult } from "./historical-evidence";
 import { RoomAvailabilityEvidenceSchema } from "./room-availability";
+import { RoomAvailabilitySearchEvidenceSchema } from "./room-availability-search";
 import { validAssistantEvidence } from "./assistant-evidence";
 import type { SemesterPreview } from "@/services/semester-planning";
 import type { PlanningAssistantResult } from "@/lib/planning-agent-types";
@@ -147,6 +148,7 @@ export function isPlanningAssistantResult(value: unknown): value is PlanningAssi
   return record(value) && validAssistantEvidence(value) && value.status === "DRAFT" && (value.mode === "tools" || value.mode === "model") &&
     (value.historicalEvidence === undefined || isHistoricalEvidenceResult(value.historicalEvidence)) &&
     (value.teachingHistory === undefined || teachingHistory(value.teachingHistory)) &&
+    (value.availabilitySearch === undefined || RoomAvailabilitySearchEvidenceSchema.safeParse(value.availabilitySearch).success) &&
     (value.availability === undefined || RoomAvailabilityEvidenceSchema.safeParse(value.availability).success) &&
     (value.conflictOptions === undefined || conflictOptions(value.conflictOptions)) &&
     (value.clarification === undefined || (record(value.clarification) && ["term", "course_selection", "instructor_selection", "missing_schedule", "room_schedule"].includes(value.clarification.reason as string) && text(value.clarification.question) && Array.isArray(value.clarification.choices) && value.clarification.choices.every((choice) => record(choice) && text(choice.label) && text(choice.value)))) &&

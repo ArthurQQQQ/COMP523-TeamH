@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type { RoomAvailabilityEvidence as Evidence } from '@/lib/room-availability';
+import type { RoomAvailabilitySearchEvidence } from '@/lib/room-availability-search';
 
 const capturedTime = new Intl.DateTimeFormat('en-US', {
   timeZone: 'America/New_York', year: 'numeric', month: 'short', day: 'numeric',
@@ -52,5 +53,38 @@ export function RoomAvailabilityEvidence({ evidence, explanation, children }: { 
       </dl>
       {children}
     </details>
+  </section>;
+}
+
+export function RoomAvailabilitySearchResults({ evidence, explanation, canOpenBooking }: {
+  evidence: RoomAvailabilitySearchEvidence;
+  explanation: string;
+  canOpenBooking: boolean;
+}) {
+  const { query, matches, source } = evidence;
+  const first = matches[0];
+  const dates = (from: string, to: string) => from === to ? from : `${from} to ${to}`;
+  return <section aria-label="Room search results" className="availability-evidence">
+    <div className="availability-heading">
+      <div className="min-w-0"><h4>{query.room ?? (query.minCapacity === null ? "Room openings" : `Rooms for ${query.minCapacity}+`)}</h4></div>
+      <span className="availability-status" data-status={first ? "no_conflict_in_snapshot" : "unknown"}>{first ? "Candidate openings" : "No confirmed opening"}</span>
+    </div>
+    <p className="availability-query">{dates(query.from, query.to)} · {range(query.startMinute, query.endMinute)} · {query.durationMinutes} min <span>America/New_York</span></p>
+    {first ? <ol className="availability-conflicts">
+      {matches.map((slot, index) => <li key={`${slot.date}:${slot.room}`} className="flex flex-wrap items-center justify-between gap-2">
+        <div><strong>{slot.room} · <time dateTime={slot.date}>{slot.date}</time></strong><p><span className="availability-block-time">{range(slot.startMinute, slot.endMinute)}</span>{slot.capacity === null ? "" : ` · ${slot.capacity} seats`}</p></div>
+        {index === 0 && canOpenBooking && <a className="ui-button"
+          href={`/?${new URLSearchParams({ bookRoom: slot.room, bookDate: slot.date, bookStart: String(slot.startMinute), bookEnd: String(slot.endMinute) })}#schedule`}>Open booking form</a>}
+      </li>)}
+    </ol> : <p className="availability-explanation">{explanation}</p>}
+    {source && <details className="availability-source-details">
+      <summary className={focus}>Snapshot details</summary>
+      <dl>
+        <div><dt>Source</dt><dd>{source.name}</dd></div>
+        <div><dt>Captured</dt><dd><time dateTime={source.capturedAt}>{capturedTime.format(new Date(source.capturedAt))}</time></dd></div>
+        <div><dt>Observed scope</dt><dd>{dates(source.from, source.to)} · {range(source.startMinute, source.endMinute)}</dd></div>
+      </dl>
+    </details>}
+    {first && <p className="availability-limit">25Live snapshot · live recheck required.{source && (source.from > query.from || source.to < query.to) && " Some requested dates are outside the snapshot."}</p>}
   </section>;
 }

@@ -1,4 +1,5 @@
 import type { RoomAvailabilityEvidence } from "./room-availability";
+import type { RoomAvailabilitySearchEvidence } from "./room-availability-search";
 import type { HistoricalEvidenceResult } from "./historical-evidence";
 import type { SemesterPreview } from "@/services/semester-planning";
 import type { CourseSearchResult, RoomStatistics } from "./scheduling-records";
@@ -44,5 +45,6 @@ export interface PlanningAssistantResult {
   teachingHistory?: TeachingHistoryResult;
   historicalEvidence?: HistoricalEvidenceResult;
   availability?: RoomAvailabilityEvidence;
+  availabilitySearch?: RoomAvailabilitySearchEvidence;
   activity: { tool: string; status: "complete" | "failed" }[];
 }

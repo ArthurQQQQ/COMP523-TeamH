@@ -11,6 +11,7 @@ import type { CourseSearchResult, RoomStatistics } from "@/lib/scheduling-record
 import type { ConflictReview } from "@/lib/conflict-evidence";
 
 const csv = "id,title,enrollment,days,start,end,startDate,endDate\nnew-1,Example course,30,MWF,09:00,09:50,2027-01-11,2027-04-30";
+const singleCoursePrompt = "Find the best classroom for COMP 541 with Montek Singh in Spring 2027. It has 20 students and meets Mondays, Wednesdays, and Fridays from 1:25 PM to 2:15 PM, 2027-01-11 to 2027-01-15. Use pending published history.";
 const preview = { plan: { status: "DRAFT", assignments: [], unassigned: [], summary: { requested: 1, proposed: 0, unassigned: 1 }, warnings: ["Coverage unknown"], checkedAgainst: "loaded-schedule", requiresLiveRecheck: true }, sources: { googleCalendarMode: "mock", twentyFiveLiveMode: "mock", lastGoogleSync: null, lastTwentyFiveLiveSync: null }, coverage: [], generatedAt: "2026-11-09T00:00:00Z" } as SemesterPreview;
 const call = (name: string, args: unknown, id = "call-1") => ({ id, type: "function" as const, function: { name, arguments: typeof args === "string" ? args : JSON.stringify(args) } });
 const courses: CourseSearchResult = {
@@ -22,6 +23,22 @@ const roomStats: RoomStatistics = { generatedAt: "2026-11-24T00:00:00Z", totalRo
 const deps = () => ({ authorize: vi.fn(async () => "admin@unc.edu" as string | null), listRooms: vi.fn(async () => [{ id: "r1", name: "SN011", capacity: 40 }]), preview: vi.fn<(requests: unknown) => Promise<SemesterPreview>>(async () => preview), searchCourses: vi.fn<(query: string, term?: string) => Promise<CourseSearchResult>>(async () => courses), reviewConflicts: vi.fn(async () => conflicts), roomStatistics: vi.fn(async () => roomStats) });
 
 describe("planning assistant", () => {
+  it("previews an explicit course schedule and constraints without a CSV or a model call", async () => {
+    const d = deps();
+    const complete = vi.fn(async () => { throw new Error("An explicit draft needs no model request"); });
+    const result = await runPlanningAssistant({ message: `${singleCoursePrompt} Prefer Brooks Building. It needs a projector.`, action: "chat" }, { ...d, model: { complete } });
+    expect(result).toMatchObject({ mode: "tools", status: "DRAFT", preview, activity: [{ tool: "preview_semester_plan", status: "complete" }] });
+    expect(complete).not.toHaveBeenCalled();
+    expect(d.preview).toHaveBeenCalledExactlyOnceWith([expect.objectContaining({ courseCode: "COMP 541", instructorName: "Montek Singh", term: "2027SP", enrollment: 20, days: ["MON", "WED", "FRI"], startMinute: 805, endMinute: 855, startDate: "2027-01-11", endDate: "2027-01-15", preferredBuilding: "Brooks Building", requiredFeatures: ["projector"] })], "historical-evidence");
+  });
+
+  it("keeps no-CSV course drafts staff-only and validates the dates before previewing", async () => {
+    const d = deps();
+    await expect(runPlanningAssistant({ message: singleCoursePrompt, action: "chat" }, { ...d, capability: "faculty-read" })).rejects.toMatchObject({ status: 403 });
+    await expect(runPlanningAssistant({ message: singleCoursePrompt.replace("2027-01-15", "2027-01-32"), action: "chat" }, d)).rejects.toMatchObject({ status: 400 });
+    expect(d.preview).not.toHaveBeenCalled();
+  });
+
   it.each(["plan", "search", "conflicts", "rooms"] as const)("binds the explicit %s task before considering a configured model", async (action) => {
     const d = deps();
     const complete = vi.fn(async () => { throw new Error("A paid model must not be called for an explicit task"); });

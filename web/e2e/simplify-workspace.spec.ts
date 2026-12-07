@@ -153,18 +153,29 @@ test('mobile navigation and browser history dismiss More', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Room calendar', level: 1 })).toBeVisible();
 });
 
-test('tools-mode starters open the usable conflict and CSV planning workflows', async ({ page }) => {
+test('tools-mode starters open conflict and single-course planning, with CSV under More tools', async ({ page }) => {
   await controlledAssistant(page, false);
+  if (process.env.COMP523_E2E_DEMO_ACCOUNTS === '1') {
+    await page.goto('/demo');
+    await page.getByRole('button', { name: 'Continue as demo administrator', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Room calendar', level: 1 })).toBeVisible();
+  }
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Room calendar', level: 1 })).toBeVisible();
   await page.getByRole('link', { name: 'Assistant', exact: true }).click();
   const panel = page.getByLabel('Agent workspace', { exact: true });
   await expect(panel.getByRole('button', { name: 'Check connection', exact: true })).toBeVisible();
   await panel.getByRole('button', { name: 'Explain a conflict', exact: true }).click();
-  await expect(panel.getByRole('button', { name: 'Review conflicts', exact: true })).toBeEnabled();
-  await expect(panel.getByLabel('Assistant task', { exact: true })).toHaveValue('conflicts');
+  await panel.getByLabel('Your request', { exact: true }).fill('COMP 301-001');
+  await expect(panel.getByRole('button', { name: 'Find conflicting course', exact: true })).toBeEnabled();
+  await expect(panel.getByLabel('Assistant task', { exact: true })).toHaveValue('course-conflict');
   await panel.getByLabel('Assistant task', { exact: true }).selectOption('chat');
   await panel.getByRole('button', { name: 'Plan rooms', exact: true }).click();
+  await panel.getByRole('button', { name: 'Use example', exact: true }).click();
+  await expect(panel.getByLabel('Your request', { exact: true })).toHaveValue(/Find the best room for COMP 541/);
+  await expect(panel.getByRole('button', { name: 'Send', exact: true })).toBeEnabled();
+  await panel.getByText('More tools', { exact: true }).click();
+  await panel.getByRole('button', { name: 'Add course requests' }).click();
   await expect(panel.getByLabel('Course requests CSV', { exact: true })).toBeVisible();
   await expect(panel.getByLabel('Course requests CSV', { exact: true })).toBeFocused();
   await expect(panel.getByLabel('Assistant task', { exact: true })).toHaveValue('plan');

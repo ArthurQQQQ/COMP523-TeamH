@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { agentToolAllowed, type AgentCapability } from "@/lib/agent-capabilities";
+import { parseCourseRoomDraft } from "@/lib/course-room-draft";
 import { normalizeHistoryCourseCode } from "@/lib/course-history-identity";
 import type { HistoricalEvidenceQuery, HistoricalEvidenceResult } from "@/lib/historical-evidence";
 import type { HistoricalPreviewInput } from "@/lib/historical-preview";
@@ -8,13 +9,14 @@ import { OpenRouterError } from "@/integrations/openrouter";
 import type { OpenRouterClient, OpenRouterMessage, OpenRouterTool, OpenRouterToolCall } from "@/integrations/openrouter";
 import type { AgentClarification, PlanningAssistantInput, PlanningAssistantResult, PlanningInstructorCatalog, PlanningTermCatalog } from "@/lib/planning-agent-types";
 import { parseSemesterCsv } from "@/lib/semester-csv";
-import type { PlannerRoom, SemesterRequest } from "@/lib/semester-planner";
+import { validateSemesterRequests, type PlannerRoom, type SemesterRequest } from "@/lib/semester-planner";
 import type { SemesterPreview } from "./semester-planning";
 import { ServiceError } from "./errors";
 import type { CourseSearchResult, RoomStatistics } from "@/lib/scheduling-records";
 import type { ConflictReview } from "@/lib/conflict-evidence";
 import { runConversationalAssistant, responseLanguage } from "./conversational-planning-agent";
-import { groundRoomSchedule } from "./availability-agent-tools";
+import { formatAvailabilitySearchAnswer, groundRoomAvailabilitySearch, groundRoomSchedule } from "./availability-agent-tools";
+import type { RoomAvailabilitySearchEvidence, RoomAvailabilitySearchQuery } from "@/lib/room-availability-search";
 import type { RoomAvailabilityEvidence, RoomAvailabilityQuery } from "@/lib/room-availability";
 import type { TeachingHistoryResult } from "./teaching-history";
 import type { CourseConflictOptions } from "./course-conflict-options";
@@ -51,6 +53,7 @@ export interface PlanningAssistantDependencies {
   getCourseConflictOptions?: (courseId: string, conflicts: ConflictReview) => Promise<CourseConflictOptions | undefined>;
   searchHistoricalEvidence?: (input: HistoricalEvidenceQuery) => Promise<HistoricalEvidenceResult>;
   previewHistoricalCourse?: (input: HistoricalPreviewInput) => Promise<SemesterPreview>;
+  searchRoomAvailability?: (query: RoomAvailabilitySearchQuery) => Promise<RoomAvailabilitySearchEvidence>;
   queryRoomAvailability?: (query: RoomAvailabilityQuery) => Promise<RoomAvailabilityEvidence>;
   lookupTeachingHistory?: (input: { courseCode: string; term: string; topic: string | null }) => Promise<TeachingHistoryResult>;
 }
@@ -134,6 +137,37 @@ export async function runPlanningAssistant(input: PlanningAssistantInput, deps: 
   }
   // Validate user data before a paid model request or a schedule read.
   const attachedRequests = body.csv ? parseCsv(body.csv) : null;
+  if (!attachedRequests && (body.action === "chat" || !body.action)) {
+    const draft = parseCourseRoomDraft(body.message);
+    if (draft) {
+      if (!agentToolAllowed(deps.capability, "preview_semester_plan")) throw new ServiceError("Semester planning requires scheduling staff permission. Faculty accounts can query public records.", 403);
+      if ("error" in draft) throw new ServiceError(draft.error, 400);
+      try { validateSemesterRequests([draft.request]); }
+      catch (error) { throw new ServiceError(error instanceof Error ? error.message : "Check the proposed class schedule.", 400); }
+      const preview = await deps.preview([draft.request], draft.policy);
+      return {
+        status: "DRAFT", mode: "tools", preview, warnings: preview.plan.warnings,
+        explanation: "The draft considers capacity, equipment, instructor preferences, and overlaps in the loaded schedule. Review the room rationale and verify current coverage before scheduling.",
+        activity: [{ tool: "preview_semester_plan", status: "complete" }],
+      };
+    }
+    const search = groundRoomAvailabilitySearch(body.message);
+    if (search.recognized) {
+      const language = responseLanguage(body);
+      const base = { status: "DRAFT", mode: "tools", preview: null } as const;
+      if (!search.query) {
+        const question = language === "zh"
+          ? "请确认一个房间或所需座位数，以及最多一个月的日期范围；如需指定时段，请提供纽约时间的起止时间。"
+          : "Give me a room or a minimum seat count and up to one month of dates. If you specify hours, include both times in New York time.";
+        return { ...base, warnings: [], activity: [], explanation: question, clarification: { reason: "room_schedule", question, choices: [] } };
+      }
+      await authorize(deps);
+      if (!deps.searchRoomAvailability) throw new ServiceError("Availability search is unavailable.", 503);
+      const availabilitySearch = await deps.searchRoomAvailability(search.query);
+      return { ...base, warnings: [], activity: [{ tool: "query_room_availability", status: "complete" }],
+        explanation: formatAvailabilitySearchAnswer(availabilitySearch, language), availabilitySearch };
+    }
+  }
   if (body.action === "chat" || !body.action) {
     const schedule = groundRoomSchedule(body);
     if (body.action === "chat" || schedule.recognized) {

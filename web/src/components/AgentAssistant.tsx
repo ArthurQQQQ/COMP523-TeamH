@@ -5,14 +5,15 @@ import type { PlanningAssistantResult } from "@/lib/planning-agent-types";
 import { isPlanningAssistantResult } from "@/lib/planning-response";
 import { formatTimeRange } from "@/lib/scheduling";
 import { downloadReview } from "@/lib/planning-export";
+import { parseCourseRoomDraft } from "@/lib/course-room-draft";
 import { CourseResults, ConflictResults, RoomStats, PlanningInsights, TeachingHistoryResults, HistoricalEvidenceResults } from "./AssistantEvidence";
-import { RoomAvailabilityEvidence } from "./RoomAvailabilityEvidence";
+import { RoomAvailabilityEvidence, RoomAvailabilitySearchResults } from "./RoomAvailabilityEvidence";
 import CourseConflictRecovery from "./CourseConflictRecovery";
 import SchedulingCaseDraft from "./SchedulingCaseDraft";
 import SchedulingRequests from "./SchedulingRequests";
 import { agentStarterPrompt, withWorkspaceTerm, workspaceTermPrefix, type StarterCourse } from "@/lib/agent-workspace-context";
 import { termLabel } from "@/lib/plan";
-import { groundRoomSchedule } from "@/services/availability-agent-tools";
+import { groundRoomAvailabilitySearch, groundRoomSchedule } from "@/services/availability-agent-tools";
 
 type Connection = { mode: "tools" | "model"; model: string | null };
 type Task = "chat" | "plan" | "search" | "conflicts" | "course-conflict" | "rooms" | "history";
@@ -22,12 +23,17 @@ const MAX_MESSAGE_LENGTH = 4_000;
 const MAX_CHAT_TURNS = 6;
 const PREVIEW_MESSAGE = "Preview room assignments for the attached course CSV.";
 const chatPrompts = [
-  { kind: "availability", label: "Find a room", prefix: "Check room availability for", hint: "Enter a room, date and start/end time.", placeholder: "For example: SN011, 2026-12-04, 12:00–13:00" },
+  { kind: "availability", label: "Find a room", prefix: "Check room availability for", hint: "Ask when a room is free, or search by dates and seat count.", placeholder: "When is SN011 next free for 30 minutes?" },
   { kind: "courses", label: "Find a course", prefix: "Find stored courses for", hint: "Enter a course code, Class Number or topic. Add a term if known.", placeholder: "For example: COMP 211, 2026FA" },
   { kind: "conflicts", label: "Explain a conflict", prefix: "Explain schedule conflicts for", hint: "Enter a course and term to compare dates and check same-time room options.", placeholder: "For example: COMP 301-001, 2026FA" },
   { kind: "plan", label: "Plan rooms", prefix: "Draft room assignments using recorded instructor preferences and history for", hint: "Enter the courses or term to draft rooms from recorded preferences and history.", placeholder: "For example: COMP 541, 2027SP" },
 ] as const;
-type ChatPrompt = typeof chatPrompts[number];
+type ChatPrompt = { kind: typeof chatPrompts[number]["kind"]; label: string; prefix: string; hint: string; placeholder: string };
+const toolsPlanPrompt: ChatPrompt = {
+  kind: "plan", label: "Plan rooms", prefix: "",
+  hint: "Enter one course, its term, class size, meeting days, times, and dates. Edit the example to get started.",
+  placeholder: "Find the best room for COMP 541 in Spring 2027. It has 20 students and meets Mondays, Wednesdays, and Fridays from 1:25 PM to 2:15 PM, 2027-01-11 to 2027-01-15.",
+};
 const focusStyle = "focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--accent)]";
 
 function errorMessage(value: unknown): string | null {
@@ -54,17 +60,17 @@ function PromptIcon({ kind }: { kind: typeof chatPrompts[number]["kind"] }) {
 }
 
 function conversationText(result: PlanningAssistantResult): string {
-  if (result.availability) return "A source-scoped room availability check was completed. Read the source again for any new request.";
+  if (result.availability || result.availabilitySearch) return "A source-scoped room availability check was completed. Read the source again for any new request.";
   const clarification = result.clarification;
   return [result.explanation, clarification?.question, ...(clarification?.choices?.map((choice) => `${choice.label}: ${choice.value}`) ?? [])].filter(Boolean).join("\n").slice(0, MAX_MESSAGE_LENGTH);
 }
 
 function isAvailabilityMessage(message: string, turns: ChatTurn[]): boolean {
-  return groundRoomSchedule({ message, history: turns.map(turn => ({ role: "user" as const, content: turn.request })) }).recognized;
+  return groundRoomAvailabilitySearch(message).recognized || groundRoomSchedule({ message, history: turns.map(turn => ({ role: "user" as const, content: turn.request })) }).recognized;
 }
 
 function hasStructuredEvidence(result: PlanningAssistantResult): boolean {
-  return Boolean(result.preview || result.courses || result.conflicts || result.roomStats || result.terms || result.instructors || result.teachingHistory || result.historicalEvidence || result.availability);
+  return Boolean(result.preview || result.courses || result.conflicts || result.roomStats || result.terms || result.instructors || result.teachingHistory || result.historicalEvidence || result.availability || result.availabilitySearch);
 }
 
 export function AssistantAnswer({ result, canRequestReview = false, canOpenBooking = false }: { result: PlanningAssistantResult; canRequestReview?: boolean; canOpenBooking?: boolean }) {
@@ -75,7 +81,7 @@ export function AssistantAnswer({ result, canRequestReview = false, canOpenBooki
   const availability = result.availability;
   const headline = result.clarification
     ? result.clarification.reason === "term" ? "Choose a term" : result.clarification.reason === "instructor_selection" ? "Choose an instructor" : result.clarification.reason === "room_schedule" ? "Room and time needed" : result.clarification.reason === "missing_schedule" ? "Course details needed" : "Confirm the courses"
-    : result.availability ? "Room availability"
+    : result.availability || result.availabilitySearch ? "Room availability"
       : preview ? `${preview.plan.summary.proposed} ${preview.plan.summary.proposed === 1 ? "room" : "rooms"} proposed`
       : issues ? `${issues} ${issues === 1 ? "issue" : "issues"} to review`
         : result.courses ? `${result.courses.total}${result.courses.truncated ? "+" : ""} ${result.courses.total === 1 && !result.courses.truncated ? "course" : "courses"} found`
@@ -92,13 +98,14 @@ export function AssistantAnswer({ result, canRequestReview = false, canOpenBooki
     {result.terms && <details className="assistant-evidence"><summary className={focusStyle}>Available terms</summary><section aria-label="Available planning terms" className="assistant-evidence-body space-y-2 text-sm">{result.terms.terms.length ? <ul className="space-y-2">{result.terms.terms.map((item) => <li key={item.term} className="flex flex-wrap justify-between gap-2 border-b border-[var(--rule)] pb-2"><span>{item.term}</span><span className="text-[var(--secondary)]">{item.count} courses</span></li>)}</ul> : <p className="text-[var(--secondary)]">No courses have been imported. Ask an administrator to import an approved data source.</p>}</section></details>}
     {result.instructors && <details className="assistant-evidence"><summary className={focusStyle}>Instructor preferences and history</summary><section aria-label="Instructor preference evidence" className="assistant-evidence-body space-y-3 text-sm">{result.instructors.instructors.length ? result.instructors.instructors.map((instructor) => <article key={instructor.id} className="assistant-instructor-record space-y-2"><h5 className="font-semibold">{instructor.name}</h5><p className="text-sm leading-6 text-[var(--secondary)]">Preferred rooms: {instructor.preferredRoomNames?.join(", ") || (instructor.preferredRoomIds.length ? "Recorded; see the source details" : "Not recorded")}<br/>Preferred building: {instructor.preferredBuilding || "Not recorded"}<br/>Required features: {instructor.requiredFeatures.join(", ") || "Not recorded"}<br/>Historical preference misses: {instructor.historyMisses}</p><details className="text-xs leading-5 text-[var(--secondary)]"><summary className={focusStyle}>Record identifiers</summary><p className="mt-2 break-all">Instructor ID: {instructor.id}<br/>Preferred room IDs: {instructor.preferredRoomIds.join(", ") || "Not recorded"}</p></details></article>) : <p className="text-[var(--secondary)]">No matching instructor profiles. Search by name, or add explicit preferences under Courses.</p>}</section></details>}
     {warnings.length > 0 && <section aria-label="Review notes"><h5>Review notes</h5><ul className="mt-2 list-disc space-y-2 pl-4">{warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul></section>}
-    {hasStructuredResult && !result.availability && <section><h5>Full explanation</h5><p className="assistant-explanation whitespace-pre-wrap break-words">{result.explanation}</p></section>}
+    {hasStructuredResult && !result.availability && !result.availabilitySearch && <section><h5>Full explanation</h5><p className="assistant-explanation whitespace-pre-wrap break-words">{result.explanation}</p></section>}
     {preview && <details className="assistant-evidence"><summary className={focusStyle}>Data sources and coverage</summary><div className="assistant-evidence-body text-sm leading-6 text-[var(--secondary)]"><p>Google Calendar: {preview.sources.googleCalendarMode}<br/>25Live: {preview.sources.twentyFiveLiveMode === "file" ? "ITS export snapshot" : preview.sources.twentyFiveLiveMode}{preview.sources.lastDepartmentTableImport ? <><br/>Department table snapshot imported {new Date(preview.sources.lastDepartmentTableImport).toLocaleString()}</> : null}<br/>Generated {new Date(preview.generatedAt).toLocaleString()}</p><p className="mt-2">Configured sources and recorded syncs do not prove complete coverage.</p><ul className="mt-2 space-y-2">{preview.coverage.map((item, index) => <li key={index} className="break-words">{item.roomName} · {item.from} to {item.to}: coverage unknown. {item.reason}<span className="mt-1 block break-all text-xs">{item.requestId}</span></li>)}</ul></div></details>}
     {result.activity.length > 0 && <section><h5>Tool activity</h5><ul className="assistant-evidence-body space-y-2 text-xs text-[var(--secondary)]">{result.activity.map((item, index) => <li key={index} className="break-words">{item.tool === "check_conflict_alternatives" ? "Check same-time classrooms" : item.tool === "query_room_availability" ? "Check room availability" : item.tool === "preview_semester_plan" || item.tool === "preview_stored_courses" ? "Generate a room draft" : item.tool === "list_rooms" ? "Read room inventory" : item.tool === "search_courses" ? "Search courses" : item.tool === "list_terms" ? "Read available terms" : item.tool === "review_conflicts" ? "Review conflict sources" : item.tool === "search_instructors" ? "Read instructor profiles" : item.tool === "lookup_teaching_history" ? "Read verified teaching history" : item.tool === "search_teaching_evidence" ? "Search teaching history" : item.tool === "preview_historical_course" ? "Preview a historical course for a new term" : item.tool} · {item.status === "complete" ? "Completed" : "Failed"}</li>)}</ul></section>}
   </div>;
   return <div className="assistant-answer space-y-5">
-    <div className={`assistant-answer-heading ${result.availability ? "sr-only" : ""}`}><h3 aria-label="Assistant response" className="assistant-answer-title" data-tone={needsReview ? "warning" : "default"}>{headline}</h3><span className="assistant-draft-label result-status">{preview ? "Review draft" : "Read-only result"}</span></div>
+    <div className={`assistant-answer-heading ${result.availability || result.availabilitySearch ? "sr-only" : ""}`}><h3 aria-label="Assistant response" className="assistant-answer-title" data-tone={needsReview ? "warning" : "default"}>{headline}</h3><span className="assistant-draft-label result-status">{preview ? "Review draft" : "Read-only result"}</span></div>
     {!hasStructuredResult && <p className="assistant-explanation whitespace-pre-wrap break-words">{result.explanation}</p>}
+    {result.availabilitySearch && <RoomAvailabilitySearchResults evidence={result.availabilitySearch} explanation={result.explanation} canOpenBooking={canOpenBooking}/>}
     {availability && <RoomAvailabilityEvidence evidence={availability} explanation={result.explanation}>{supportingDetails}</RoomAvailabilityEvidence>}
     {canOpenBooking && availability?.status === "no_conflict_in_snapshot" && <a className="ui-button"
       href={`/?${new URLSearchParams({ bookRoom: availability.query.room, bookDate: availability.query.date,
@@ -126,7 +133,7 @@ export function AssistantAnswer({ result, canRequestReview = false, canOpenBooki
     {result.roomStats && <RoomStats result={result.roomStats}/>}
     {result.historicalEvidence && <HistoricalEvidenceResults result={result.historicalEvidence}/>}
     {result.teachingHistory && <TeachingHistoryResults result={result.teachingHistory}/>}
-    {!result.availability && (hasStructuredResult || warnings.length > 0 || result.activity.length > 0) && <details className="assistant-evidence assistant-result-details"><summary className={focusStyle}>Details</summary>{supportingDetails}</details>}
+    {!result.availability && !result.availabilitySearch && (hasStructuredResult || warnings.length > 0 || result.activity.length > 0) && <details className="assistant-evidence assistant-result-details"><summary className={focusStyle}>Details</summary>{supportingDetails}</details>}
   </div>;
 }
 export default function AgentAssistant({ canEdit, canUseAgent = canEdit, canPlan = canEdit, canRequestReview = false, contextTerm, starterCourse, starterPlanTerm }: {
@@ -159,14 +166,15 @@ export default function AgentAssistant({ canEdit, canUseAgent = canEdit, canPlan
   const usesCsv = action === "plan";
   const hasTermFilter = action === "search" || action === "history" || action === "course-conflict";
   const requiresMessage = hasTermFilter || action === "chat";
-  const draftRequest = action === "chat" && guide && message.trim() ? `${guide.prefix}: ${message.trim()}` : message;
-  const canChat = connection?.mode === "model" || (connection?.mode === "tools" && isAvailabilityMessage(draftRequest, turns));
+  const draftRequest = action === "chat" && guide?.prefix && message.trim() ? `${guide.prefix}: ${message.trim()}` : message;
+  const canUseChatTools = (request: string) => isAvailabilityMessage(request, turns) || (canPlan && parseCourseRoomDraft(request) !== null);
+  const canChat = connection?.mode === "model" || (connection?.mode === "tools" && canUseChatTools(draftRequest));
   // Keep the server-rendered composer inert until the client has connected its handlers.
   // Otherwise early input can be lost when hydration applies the initial empty draft.
   const connecting = !connection && !connectionError;
   const messageLimit = hasTermFilter ? 200 : MAX_MESSAGE_LENGTH;
   const contextReserve = action === "chat" && !turns.length ? workspaceTermPrefix(contextTerm).length : 0;
-  const inputLimit = messageLimit - (action === "chat" && guide ? guide.prefix.length + 2 : 0) - contextReserve;
+  const inputLimit = messageLimit - (action === "chat" && guide?.prefix ? guide.prefix.length + 2 : 0) - contextReserve;
   const starter = connection && action === "chat" && !turns.length && !guide && !message && !pendingMessage && !loading
     ? agentStarterPrompt(connection.mode, starterCourse, canPlan ? starterPlanTerm : undefined, canRequestReview)
     : null;
@@ -241,7 +249,7 @@ export default function AgentAssistant({ canEdit, canUseAgent = canEdit, canPlan
     const rawRequest = (override ?? draftRequest).trim();
     const requestText = action === "chat" ? withWorkspaceTerm(rawRequest, contextTerm, turns.length > 0) : rawRequest;
     invalidate();
-    if (action === "chat" && connection.mode !== "model" && !isAvailabilityMessage(requestText, turns)) {
+    if (action === "chat" && connection.mode !== "model" && !canUseChatTools(requestText)) {
       setError("AI is not configured. Connect a model and try again, or use the manual tools below.");
       return;
     }
@@ -305,7 +313,7 @@ export default function AgentAssistant({ canEdit, canUseAgent = canEdit, canPlan
     {!canUseAgent ? <p className="assistant-access-message">Sign in with an authorized Faculty or scheduling staff account to use the assistant.</p> : <div className="assistant-body">
       {(!connection || connection.mode === "tools") && <div aria-live="polite" className="assistant-status">
         {connectionError ? <div className="notice notice-warning"><p>{connectionError}</p><button type="button" aria-label="Retry connection status" onClick={() => { setConnectionError(null); setConnectionRevision((n) => n + 1); }} className={`mt-2 rounded font-medium underline underline-offset-4 ${focusStyle}`}>Retry connection</button></div>
-          : connection ? <><p>AI is not configured. Room availability can still check a connected snapshot. Use More tools for other tasks.</p><button type="button" onClick={() => setConnectionRevision((n) => n + 1)} className={`rounded underline underline-offset-4 ${focusStyle}`}>Check connection</button></>
+          : connection ? <><p>AI is not configured. Find an opening or a room by capacity from scheduling snapshots.{canPlan ? " Plan rooms can also draft a room for one course." : ""}</p><button type="button" onClick={() => setConnectionRevision((n) => n + 1)} className={`rounded underline underline-offset-4 ${focusStyle}`}>Check connection</button></>
             : <p>Checking available scheduling services…</p>}
       </div>}
       {action === "chat" && <>
@@ -331,14 +339,14 @@ export default function AgentAssistant({ canEdit, canUseAgent = canEdit, canPlan
           <button ref={submitButton} type="submit" aria-label={loading ? "Analyzing…" : actionLabel} disabled={loading || !connection || (action === "chat" && !canChat) || (action === "plan" && !csv.trim()) || (requiresMessage && !message.trim())} className="ui-button ui-button-primary assistant-send">{loading ? "Analyzing…" : action === "chat" ? <>Send<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 13V3m-4 4 4-4 4 4" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg></> : actionLabel}</button>
         </div>
         {starter && <><span id="agent-starter" className="sr-only">{starter.text}</span><button type="button" aria-describedby="agent-starter" onClick={useStarter} className="assistant-use-suggestion">Use suggestion</button></>}
+        {guide === toolsPlanPrompt && !message && <button type="button" onClick={() => { updateMessage(toolsPlanPrompt.placeholder); messageField.current?.focus(); }} className="assistant-use-suggestion">Use example</button>}
         {action === "plan" && <details ref={csvDisclosure} className="assistant-csv"><summary className={focusStyle}>Attach course CSV <span>({csv.trim() ? "attached" : "required for batch planning"})</span></summary><div className="assistant-csv-body"><label htmlFor="agent-csv" className="block text-sm font-medium">Course requests CSV</label><p id="agent-csv-help" className="text-xs leading-5 text-[var(--secondary)]">Required: id, title, enrollment, days, start, end, startDate and endDate. Optional term, classNumber, instructorId, preferredBuilding, preferredRoomIds, requiredFeatures and excludedDates use the records under Courses. Separate multiple room IDs, features or excluded dates with |. Maximum 100 KB.</p><textarea ref={csvField} id="agent-csv" name="courseCsv" autoComplete="off" value={csv} onChange={(event) => { invalidate(); setCsv(event.target.value); }} aria-describedby="agent-csv-help" rows={6} spellCheck={false} placeholder="id,title,enrollment,days,start,end,startDate,endDate…" className="ui-field font-mono text-xs"/>{csv && <button type="button" aria-label="Remove attached CSV" onClick={() => { invalidate(); setCsv(""); }} className={`rounded text-xs text-[var(--secondary)] underline underline-offset-4 ${focusStyle}`}>Remove CSV</button>}</div></details>}
         <p id="agent-input-help" className={action === "chat" ? "sr-only" : "assistant-composer-help"}>{action === "chat" ? connection?.mode === "model" ? "Uses stored courses. Keeps the latest 6 turns. Room proposals need review." : "AI is not configured. More tools can still search and plan rooms." : action === "plan" && !csv.trim() ? "Attach a course CSV to continue." : "Read-only results. Editing clears the previous result."}</p>
       </form>
       {action === "chat" && !turns.length && !pendingMessage && <div className="assistant-prompts">{chatPrompts.filter((prompt) => canPlan || prompt.kind !== "plan").map((prompt) => <button key={prompt.label} type="button" aria-label={prompt.label} aria-pressed={guide?.kind === prompt.kind} disabled={connecting} data-kind={prompt.kind} onClick={() => {
         if (connection?.mode === "tools" && prompt.kind === "conflicts") { chooseTask("course-conflict"); messageField.current?.focus(); return; }
         if (connection?.mode === "tools" && prompt.kind === "courses") { chooseTask("search"); return; }
-        if (connection?.mode === "tools" && prompt.kind === "plan") { attachCourses(); return; }
-        invalidate(); setGuide(prompt); setMessage(""); messageField.current?.focus();
+        invalidate(); setGuide(connection?.mode === "tools" && prompt.kind === "plan" ? toolsPlanPrompt : prompt); setMessage(""); messageField.current?.focus();
       }} className="assistant-prompt"><span className="prompt-icon"><PromptIcon kind={prompt.kind}/></span><strong>{prompt.label}</strong></button>)}</div>}
       <details inert={connecting} open={toolsOpen} onToggle={(event) => setToolsOpen(event.currentTarget.open)} className="assistant-tools">
         <summary className={focusStyle}><span>More tools</span></summary>

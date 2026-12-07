@@ -37,6 +37,9 @@ To try the planning-sheet example, start the demo with
 `COMP523_DEMO_SHEETS=true npm run demo`. It uses the bundled 2027SP rows in a local mock
 `Plan Input` tab and generates a local mock `Plan` export. It does not authorize a Google account.
 
+To rehearse the Assistant demo, start with `COMP523_DEMO_ASSISTANT=true npm run demo`. Follow
+the [recording guide](docs/handoff/assistant-recording-guide.md) for the prompts and roles.
+
 ## 2. Connect approved department data
 
 Complete this section with the department's application administrator. Start read-only and compare
