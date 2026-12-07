@@ -23,7 +23,7 @@ Show the GitHub repository page.
 
 > This is the hand-off video for the CS classroom scheduling app. Everything is in this GitHub
 > repository, which is public. The file to start with is HANDOFF.md. It covers everything in this video,
-> step by step. The version we're handing off is tagged v1.0.0.
+> step by step. The version we're handing off is tagged v1.0.1.
 
 Scroll HANDOFF.md briefly, then show the green **Code** button.
 

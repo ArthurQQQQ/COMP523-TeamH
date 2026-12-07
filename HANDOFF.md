@@ -6,7 +6,7 @@ it every term, and run it on a server. No programming is needed for day-to-day u
 - **What it is**: a web app that shows every CS room and booking in one place. It flags double bookings and
   rooms that are too small, and replaces the planning spreadsheet with a term planner that checks every edit.
   It also keeps the room Google Calendars in step and writes change requests for the Registrar.
-- **Code**: https://github.com/Taeyoon-J/COMP523-TeamH (public). Release `v1.0.0` is the version handed off.
+- **Code**: https://github.com/Taeyoon-J/COMP523-TeamH (public). Release `v1.0.1` is the version handed off.
 - **Technical details** (stack, CLI, matching rules): [README.md](README.md).
 
 Contents:
@@ -38,7 +38,7 @@ git clone https://github.com/Taeyoon-J/COMP523-TeamH.git
 cd COMP523-TeamH
 ```
 
-To get the exact hand-off version, run `git checkout v1.0.0`. Without Git, download the ZIP from the
+To get the exact hand-off version, run `git checkout v1.0.1`. Without Git, download the ZIP from the
 repository page (green **Code** button → **Download ZIP**) or from the **Releases**/**Tags** page.
 
 ## 2. Try it with dummy data (about 10 minutes)
