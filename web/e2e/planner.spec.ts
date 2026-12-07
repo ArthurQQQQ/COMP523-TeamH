@@ -105,6 +105,8 @@ test('a copied term plan can be deleted', async ({ page }) => {
 
 // Rooms by time: dragging a section to another room and time opens it for editing there.
 test('dragging a section on the rooms view moves it in the edit dialog', async ({ page }) => {
+  // A Thursday inside the demo term, so the test doesn't depend on today's date (the term ends 12/8).
+  await page.clock.setFixedTime(new Date('2026-10-01T10:00:00'));
   await page.goto('/planner?term=2026FA');
   await page.getByRole('button', { name: 'Rooms by time' }).click();
   // Thursday, when COMP 455 meets in FB007 at 9:30.
