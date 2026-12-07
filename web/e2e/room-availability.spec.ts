@@ -127,11 +127,12 @@ test('availability evidence remains readable on a narrow screen', async ({ page 
   expect(await card.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
 });
 
-test('the availability entry point requests room/date/time rather than a term', async ({ page }) => {
+test('the availability entry point accepts room questions without requiring a term', async ({ page }) => {
   const clarification = { status: 'DRAFT', mode: 'tools', preview: null, warnings: [], explanation: '请提供教室、日期以及开始和结束时间。', clarification: { reason: 'room_schedule', question: '请提供教室、日期以及开始和结束时间。', choices: [] }, activity: [] };
   const { panel, requests } = await openFixture(page, [clarification], false);
   await panel.getByRole('button', { name: 'Find a room', exact: true }).click();
-  await expect(panel.getByText('Enter a room, date and start/end time.', { exact: true })).toBeVisible();
+  await expect(panel.getByText('Ask when a room is free, or search by dates and seat count.', { exact: true })).toBeVisible();
+  await expect(panel.getByLabel('Your request', { exact: true })).toHaveAttribute('placeholder', 'When is SN011 next free for 30 minutes?');
   await expect(panel.getByRole('button', { name: 'Send', exact: true })).toBeDisabled();
   expect(requests).toHaveLength(0);
   await panel.getByLabel('Your request', { exact: true }).fill('SN011');
