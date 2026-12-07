@@ -8,7 +8,7 @@ From the updated branch, start Docker Desktop and run these commands once for se
 
 ```bash
 npm run setup
-COMP523_DEMO_ASSISTANT=true npm run demo
+COMP523_APPEARANCE=light COMP523_DEMO_ASSISTANT=true npm run demo
 ```
 
 Open [the local demo](http://localhost:3000/demo). The opt-in rehearsal snapshot creates example room availability when the server starts. Restart the demo if the snapshot has expired. A model key is optional for these three queries. Reload the demo role picker to switch roles.
