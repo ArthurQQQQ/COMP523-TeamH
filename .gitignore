@@ -7,3 +7,6 @@
 # Real 25Live exports (not for git)
 *Reservations*.csv
 /data/
+
+# Office lock files (a deck or document open in PowerPoint/Word)
+~$*
