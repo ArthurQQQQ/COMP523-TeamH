@@ -39,7 +39,15 @@ Availability evidence records room, capture time, dates, time window, blocking o
 
 The server validates the request and derives capabilities from the signed identity/current grant. The LLM receives a bounded tool catalog, makes structured tool calls and asks for clarification when required fields are missing. Tools query the stored data or run the planner; the server renders grounded results and sources. Model prose is not accepted as occupancy evidence.
 
-Faculty get public query tools. Planning and private instructor catalogs are staff-only. Both advertised tools and actual execution are checked, including unexpected model calls; request bodies cannot promote the capability. Authorization is checked again during execution. Agent output is read-only and never automatically reserves a room.
+The empty composer suggests one question based on the loaded course, recorded conflicts, current planner term and account permissions. **Use suggestion** fills an editable question or opens the matching built-in tool. The user submits the next action. Choosing a starter does not call the model or change the schedule.
+
+Faculty get public query tools. Planning and private instructor catalogs are staff-only. Both advertised tools and actual execution are checked, including unexpected model calls. Faculty conflict responses report occupied times, general causes, and source coverage without private event titles, people, or external references. Model context uses the same limited facts for conflicts. The exact course section and one-room availability tools run with the model off.
+
+### Scheduling requests
+
+From a busy or unverified room check, faculty can preview a three-line report with the requested slot, what the records establish, and the proposed next step. They can correct the time in chat, choose a next step and add one short note. A course conflict can use a selected same-time alternative in the report. The server rebuilds the facts and requires a matching preview before posting the report. It saves those facts and the optional note. The transcript stays in the conversation. A repeated submission returns the same receipt.
+
+Scheduling staff open **Requests** in **Term planner**. Linked course reports also appear in the Calendar conflict resolution dialog. Staff mark requests resolved after follow-up. Faculty see the status of their own requests. The report and status actions are independent of changes to reservations, 25Live, and Google Calendar.
 
 ## 3. Room allocation algorithm
 

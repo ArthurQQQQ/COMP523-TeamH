@@ -3,8 +3,9 @@
 import { useId, useState } from "react";
 import { formatTimeRange } from "@/lib/scheduling";
 import type { CourseConflictOptions } from "@/services/course-conflict-options";
+import SchedulingCaseDraft from "./SchedulingCaseDraft";
 
-export default function CourseConflictRecovery({ options }: { options: CourseConflictOptions }) {
+export default function CourseConflictRecovery({ options, canRequestReview = false }: { options: CourseConflictOptions; canRequestReview?: boolean }) {
   const { course, original, alternatives, checkedDateCount, overlapDates } = options;
   const section = `${course.code}-${course.section}`;
   const time = formatTimeRange(original.startMinute, original.endMinute);
@@ -59,5 +60,7 @@ export default function CourseConflictRecovery({ options }: { options: CourseCon
       <button className="ui-button" type="button" onClick={() => void copyNote()} disabled={!selected}>Copy room-change note</button>
       <p role="status" className="course-meta">{copyStatus?.roomId === selected?.roomId ? copyStatus?.message : ""}</p>
     </> : <p className="evidence-note">None of the {options.checkedRoomCount} other configured classrooms met the requirements across all checked dates. Ask the scheduler to review the room or time.</p>}
+    {canRequestReview && <SchedulingCaseDraft key={selected?.roomId ?? course.id}
+      subject={{ kind: "course", courseId: course.id, ...(selected && { preferredRoomId: selected.roomId }) }}/>}
   </section>;
 }

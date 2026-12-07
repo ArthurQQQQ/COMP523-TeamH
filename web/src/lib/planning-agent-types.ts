@@ -9,7 +9,7 @@ import type { CourseConflictOptions } from "@/services/course-conflict-options";
 export interface PlanningAssistantInput {
   message: string;
   csv?: string;
-  action?: "plan" | "search" | "conflicts" | "rooms" | "history" | "chat";
+  action?: "plan" | "search" | "conflicts" | "course-conflict" | "rooms" | "history" | "chat";
   term?: string;
   policy?: "balanced" | "continuity" | "teaching-continuity" | "historical-evidence";
   /** Untrusted conversation context only; never permissions or authoritative tool evidence. */

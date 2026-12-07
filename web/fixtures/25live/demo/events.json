@@ -1,0 +1,12 @@
+[
+  {
+    "external_id": "25live:demo-workshop:FB007_20261110",
+    "space_id": 201,
+    "name": "Demo workshop room hold",
+    "description": "Fictional 25Live fixture for room calendar rehearsal.",
+    "organization": null,
+    "date": "2026-11-10",
+    "start_time": "16:00",
+    "end_time": "16:45"
+  }
+]

@@ -24,8 +24,10 @@ import { loadOccupants } from "./occupancy";
 import { isISODate } from "@/lib/planner-validation";
 import { withRoomOccupancyWrite } from "./occupancy-write";
 import { getCalendarClient } from "@/integrations/google-calendar";
+import { integrationMode } from "@/integrations/types";
 import { pushMeetingsToCalendar, removeMeetingEvents } from "./google-calendar-sync";
 import { syncSheet, type SheetSyncResult } from "./sheet-sync";
+import { syncTwentyFiveLiveReservationsToCalendar, type TwentyFiveLiveHoldSyncResult } from "./twentyfive-live-calendar-sync";
 
 type MeetingRow = Meeting & { course: Course; room: Room | null };
 
@@ -68,7 +70,7 @@ export interface SaveResult {
 
 const calendarWritable = () => {
   try {
-    return getCalendarClient().canWrite;
+    return integrationMode("GOOGLE_CALENDAR_MODE") !== "off" && getCalendarClient().canWrite;
   } catch {
     return false;
   }
@@ -436,12 +438,12 @@ export interface SheetImportLine {
  * have are left alone. With dryRun, nothing is saved and the result says what would happen.
  */
 export async function importPlanSheet(
-  input: { term: string; text: string; startDate?: string; endDate?: string },
+  input: { term: string; text: string; startDate?: string; endDate?: string; connectedSource?: boolean },
   options: { actor: string; dryRun?: boolean },
 ): Promise<{ lines: SheetImportLine[]; errors: string[]; added: number; updated: number; sheetSync?: SheetSyncResult }> {
   if ((input.startDate && !isISODate(input.startDate)) || (input.endDate && !isISODate(input.endDate))) throw new ServiceError("Use valid calendar dates (YYYY-MM-DD).");
   if (input.startDate && input.endDate) assertDateRange(input.startDate, input.endDate);
-  const { rows, errors } = parsePlanSheet(input.text);
+  const { rows, errors } = parsePlanSheet(input.text, undefined, input.connectedSource ? input.term : undefined);
   if (!rows.length && !errors.length) throw new ServiceError("Nothing to import: paste the sheet's rows, header row included.");
 
   const [rooms, termMeetings, titles] = await Promise.all([
@@ -465,7 +467,12 @@ export async function importPlanSheet(
     const label = `${row.code}-${row.section}`;
     const nth = used.get(label) ?? 0;
     used.set(label, nth + 1);
-    const existing = termMeetings.filter((m) => m.course.code === row.code && m.course.section === row.section)[nth] ?? null;
+    const matchingMeetings = termMeetings.filter((m) => m.course.code === row.code && m.course.section === row.section);
+    if (input.connectedSource && new Set(matchingMeetings.map(m => m.courseId)).size > 1) {
+      lines.push({ line: row.line, label, action: "error", detail: "Multiple courses share this section. Review the Class Number in Term Planner." });
+      continue;
+    }
+    const existing = matchingMeetings[nth] ?? null;
     const where = readSheetRoom(row.room, rooms.map((r) => r.name));
     const roomId = where.room ? rooms.find((r) => r.name === where.room)!.id : null;
     const note = [row.todo, row.status && readSheetStatus(row.status) === "DRAFT" ? `Sheet status: ${row.status}` : ""].filter(Boolean).join("\n") || null;
@@ -567,6 +574,7 @@ export async function deleteTermPlan(term: string, options: { actor: string }): 
 
 export interface TermCalendarResult {
   mode: string;
+  canApply: boolean;
   /** Sections Confirmed or further along that were checked. */
   checked: number;
   created: string[];
@@ -580,23 +588,34 @@ export interface TermCalendarResult {
   /** Drafts whose event (one this app added) comes off. */
   removedDrafts: number;
   failures: string[];
+  roomHolds?: TwentyFiveLiveHoldSyncResult;
 }
 
 /**
  * Puts a whole term on the room calendars: every section Confirmed or further along is added, moved, or
  * updated, and Drafts this app had put on a calendar come off. With dryRun, only says what would change.
  */
-export async function syncTermCalendar(term: string, options: { dryRun?: boolean }): Promise<TermCalendarResult> {
-  if (!calendarWritable()) throw new ServiceError("Google Calendar writes are off (GOOGLE_CALENDAR_WRITE is not true), so the room calendars can't be updated from here.");
-  const meetings = await prisma.meeting.findMany({ where: { course: { term } }, select: { id: true, planStatus: true, googleEventId: true, externalId: true } });
+export async function syncTermCalendar(term: string, options: { dryRun?: boolean; includeRoomHolds?: boolean }): Promise<TermCalendarResult> {
+  if (integrationMode("GOOGLE_CALENDAR_MODE") === "off") throw new ServiceError("Google Calendar is off.", 409);
+  const canApply = calendarWritable();
+  if (!options.dryRun && !canApply) throw new ServiceError("Google Calendar writes are off for these room calendars.", 403);
+  const meetings = await prisma.meeting.findMany({ where: { course: { term } }, select: { id: true, planStatus: true, googleEventId: true, externalId: true, startDate: true, endDate: true } });
   if (!meetings.length) throw new ServiceError(`${term} has no sections.`, 404);
+  const holdRange = options.includeRoomHolds ? {
+    from: meetings.map(m => toDateString(m.startDate)).sort()[0],
+    to: meetings.map(m => toDateString(m.endDate)).sort().at(-1)!,
+  } : undefined;
+  const checkedRoomHolds = holdRange ? await syncTwentyFiveLiveReservationsToCalendar({ ...holdRange, dryRun: true }) : undefined;
   const going = meetings.filter((m) => m.planStatus !== "DRAFT");
   const drafts = meetings.filter((m) => m.planStatus === "DRAFT" && m.googleEventId);
   const push = going.length ? await pushMeetingsToCalendar(going.map((m) => m.id), { dryRun: options.dryRun }) : null;
   const removed = drafts.length ? await removeMeetingEvents(drafts, { dryRun: options.dryRun }) : { removed: 0, kept: 0 };
   if (!options.dryRun && drafts.length) await prisma.meeting.updateMany({ where: { id: { in: drafts.map((m) => m.id) } }, data: { googleEventId: null } });
+  const roomHolds = holdRange && !options.dryRun
+    ? await syncTwentyFiveLiveReservationsToCalendar({ ...holdRange, dryRun: false }) : checkedRoomHolds;
   return {
     mode: push?.mode ?? getCalendarClient().mode,
+    canApply,
     checked: going.length,
     created: push?.created ?? [],
     moved: push?.moved ?? [],
@@ -606,5 +625,6 @@ export async function syncTermCalendar(term: string, options: { dryRun?: boolean
     skipped: push?.skipped ?? [],
     removedDrafts: removed.removed,
     failures: push?.failures ?? [],
+    ...(roomHolds && { roomHolds }),
   };
 }

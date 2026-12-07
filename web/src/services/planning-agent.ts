@@ -18,9 +18,10 @@ import { groundRoomSchedule } from "./availability-agent-tools";
 import type { RoomAvailabilityEvidence, RoomAvailabilityQuery } from "@/lib/room-availability";
 import type { TeachingHistoryResult } from "./teaching-history";
 import type { CourseConflictOptions } from "./course-conflict-options";
+import { facultyConflictReview, facultyCourseSearch } from "./faculty-assistant-evidence";
 
 const Csv = z.string().min(1).max(100_000).refine((text) => new TextEncoder().encode(text).length <= 100_000);
-export const PlanningAssistantBody = z.object({ message: z.string().trim().min(1).max(4000), csv: Csv.optional(), action: z.enum(["plan", "search", "conflicts", "rooms", "history", "chat"]).optional(), term: z.string().regex(/^\d{4}(SP|SU|FA|S1|S2)$/).optional(), policy: z.enum(["balanced", "continuity", "teaching-continuity", "historical-evidence"]).optional(), history: z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().trim().min(1).max(4000) }).strict()).max(12).optional() }).strict();
+export const PlanningAssistantBody = z.object({ message: z.string().trim().min(1).max(4000), csv: Csv.optional(), action: z.enum(["plan", "search", "conflicts", "course-conflict", "rooms", "history", "chat"]).optional(), term: z.string().regex(/^\d{4}(SP|SU|FA|S1|S2)$/).optional(), policy: z.enum(["balanced", "continuity", "teaching-continuity", "historical-evidence"]).optional(), history: z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().trim().min(1).max(4000) }).strict()).max(12).optional() }).strict();
 const EmptyArguments = z.object({}).strict();
 const SearchArguments = z.object({ query: z.string().trim().min(1).max(200), term: z.string().regex(/^\d{4}(SP|SU|FA|S1|S2)$/).nullish().transform((term) => term ?? undefined) }).strict();
 
@@ -125,6 +126,12 @@ export async function runPlanningAssistant(input: PlanningAssistantInput, deps: 
   if (body.action === "search" && !SearchArguments.safeParse({ query: body.message, term: body.term }).success) {
     throw new ServiceError("Enter a search query up to 200 characters.", 400);
   }
+  if (body.action === "course-conflict") {
+    if (body.csv || body.message.length > 200 || !/^(?:[a-z]{2,8}\s*\d{1,4}[a-z]?[.\-\s]+\d{1,4}|\d{1,10})$/iu.test(body.message)) {
+      throw new ServiceError("Enter a full course and section such as COMP 301-001, or its Class Number. Add the term if needed.", 400);
+    }
+    return runConversationalAssistant(body, deps, null, groundRoomSchedule(body));
+  }
   // Validate user data before a paid model request or a schedule read.
   const attachedRequests = body.csv ? parseCsv(body.csv) : null;
   if (body.action === "chat" || !body.action) {
@@ -189,14 +196,16 @@ export async function runPlanningAssistant(input: PlanningAssistantInput, deps: 
         summary = compactRooms(inventory);
       } else if (tool.name === "search_courses") {
         if (!deps.searchCourses) throw new ServiceError("Course search is unavailable.", 503);
-        courses = await deps.searchCourses(tool.query, tool.term);
+        const found = await deps.searchCourses(tool.query, tool.term);
+        courses = deps.capability === "faculty-read" ? facultyCourseSearch(found) : found;
         summary = { total: courses.total, truncated: courses.truncated, courses: courses.courses.slice(0, 12).map((c) => ({
           term: boundedText(c.term, 16), classNumber: c.classNumber === null ? null : boundedText(c.classNumber, 32),
           code: boundedText(c.code, 80), section: boundedText(c.section, 16), title: boundedText(c.title, 100),
         })) };
       } else if (tool.name === "review_conflicts") {
         if (!deps.reviewConflicts) throw new ServiceError("Conflict review is unavailable.", 503);
-        conflicts = await deps.reviewConflicts();
+        const review = await deps.reviewConflicts();
+        conflicts = deps.capability === "faculty-read" ? facultyConflictReview(review) : review;
         summary = { counts: conflicts.counts, requiresReview: true };
       } else if (tool.name === "room_statistics") {
         if (!deps.roomStatistics) throw new ServiceError("Room statistics are unavailable.", 503);

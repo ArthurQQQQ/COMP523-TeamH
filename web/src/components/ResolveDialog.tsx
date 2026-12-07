@@ -2,11 +2,41 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import type { ConflictGroup, ConflictSideInfo } from "@/lib/schedule-data";
+import type { ConflictCaseSummary } from "@/lib/conflict-cases";
+import Link from "next/link";
 import { roomAvailability, type BusySlot } from "@/lib/room-search";
 import { formatDays, formatTimeRange } from "@/lib/scheduling";
 import type { BookingDialogState, BookingRoom } from "./BookingDialog";
 import type { CalendarItem } from "./ScheduleCalendar";
 import { followUps, sendJson } from "./schedule-actions";
+import SchedulingCaseReport from "./SchedulingCaseReport";
+
+function FacultyReports({ meetings }: { meetings: string }) {
+  const [cases, setCases] = useState<ConflictCaseSummary[]>([]);
+  useEffect(() => {
+    if (!meetings) return;
+    const request = new AbortController();
+    const responses = meetings.split(",").map(async meetingId => {
+      const response = await fetch(`/api/conflicts/cases?${new URLSearchParams({ meetingId })}`, { cache: "no-store", signal: request.signal });
+      if (!response.ok) return [];
+      const payload: { cases: ConflictCaseSummary[] } = await response.json();
+      return payload.cases;
+    });
+    void Promise.allSettled(responses).then(results => {
+      if (request.signal.aborted) return;
+      setCases(results.flatMap(result => result.status === "fulfilled" ? result.value : []));
+    });
+    return () => request.abort();
+  }, [meetings]);
+  if (!cases.length) return null;
+  return <section className="scheduling-case-resolution" aria-label="Faculty report">
+    <h3>Faculty report{cases.length > 1 ? "s" : ""}</h3>
+    {cases.map(item => <div key={item.id}>
+      <SchedulingCaseReport report={item.report}/>
+      <Link className="ui-button ui-button-subtle" href={`/planner${item.term ? `?${new URLSearchParams({ term: item.term })}` : ""}#scheduling-requests`}>Open scheduling requests</Link>
+    </div>)}
+  </section>;
+}
 
 /**
  * Resolve a room conflict (FR-5): keep one side and move or cancel the other, or clear both and book
@@ -54,6 +84,7 @@ export default function ResolveDialog({
 
   if (!group) return <dialog ref={ref} className="hidden" />;
 
+  const reportsFor = [...new Set(group.sides.filter(side => side.kind === "course").flatMap(side => side.ids))].join(",");
   const other = keepIndex === null ? null : group.sides[keepIndex === 0 ? 1 : 0];
   const when = group.dates.length
     ? group.dates.length === 1
@@ -135,6 +166,7 @@ export default function ResolveDialog({
           </button>
         </div>
 
+        {reportsFor && <FacultyReports key={reportsFor} meetings={reportsFor}/>}
         {group.dates.length > 1 && (
           <details className="rounded border border-zinc-200 px-3 py-2">
             <summary className="cursor-pointer font-medium">Affected dates in loaded records</summary>

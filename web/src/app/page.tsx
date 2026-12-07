@@ -22,6 +22,8 @@ import { getSchedule } from "@/lib/schedule-data";
 import { seriesId } from "@/lib/sheet-rows";
 import { departmentTableProvenance } from "@/lib/source-provenance";
 import { formatDays, formatMinute, formatTimeRange, parseDayPattern, parseTime } from "@/lib/scheduling";
+import { isISODate } from "@/lib/planner-validation";
+import { RoomAvailabilityQuerySchema } from "@/lib/room-availability";
 
 export const dynamic = "force-dynamic";
 
@@ -56,7 +58,9 @@ async function otherBuildingCourses(): Promise<OtherBuildingCourse[]> {
   }
 }
 
-export default async function Home() {
+export default async function Home({ searchParams }: { searchParams: Promise<{
+  caseRoom?: string; caseDate?: string; caseMeeting?: string; bookRoom?: string; bookDate?: string; bookStart?: string; bookEnd?: string;
+}> }) {
   const access = await requireWorkspaceAccess();
   if (!access) {
     if (demoAccountsEnabled()) return <DemoAccountPicker/>;
@@ -78,6 +82,14 @@ export default async function Home() {
   const canEdit = access.role === "ADMIN" || access.role === "SCHEDULER";
   const canUseAgent = canEdit || access.role === "FACULTY";
   const canBook = canEdit || access.role === "FACULTY";
+  const { caseRoom, caseDate, caseMeeting, bookRoom, bookDate, bookStart, bookEnd } = canBook ? await searchParams : {};
+  const requestTarget = canEdit && typeof caseRoom === "string" && rooms.some(room => room.name === caseRoom) && typeof caseDate === "string" && isISODate(caseDate)
+    ? { room: caseRoom, date: caseDate, meetingId: typeof caseMeeting === "string" ? caseMeeting : undefined }
+    : undefined;
+  const bookingQuery = typeof bookStart === "string" && /^\d{1,4}$/u.test(bookStart) && typeof bookEnd === "string" && /^\d{1,4}$/u.test(bookEnd)
+    ? RoomAvailabilityQuerySchema.safeParse({ room: bookRoom, date: bookDate, startMinute: Number(bookStart), endMinute: Number(bookEnd), requireLive: false }) : null;
+  const bookingRoom = bookingQuery?.success ? rooms.find(room => room.name === bookingQuery.data.room) : undefined;
+  const bookingTarget = bookingRoom && bookingQuery?.success ? { ...bookingQuery.data, roomId: bookingRoom.id } : undefined;
   const canManageAccess = access.role === "ADMIN";
   const elsewhere = canEdit ? await otherBuildingCourses() : [];
 
@@ -240,6 +252,17 @@ export default async function Home() {
   });
   // Open on this week while classes are on; otherwise on their first week.
   const today = new Date().toISOString().slice(0, 10);
+  const todayDate = new Date(today);
+  const currentMeetings = meetings.filter(m => m.startDate <= todayDate && todayDate <= m.endDate);
+  const starterMeetings = currentMeetings.length ? currentMeetings : meetings;
+  const ownMeetings = access.role === "FACULTY" && access.instructorId
+    ? starterMeetings.filter(m => m.course.instructorId === access.instructorId) : [];
+  const eligibleMeetings = ownMeetings.length ? ownMeetings : starterMeetings;
+  const starterMeeting = eligibleMeetings.find(m => conflictIds.has(m.id)) ?? eligibleMeetings[0];
+  const starterCourse = starterMeeting ? {
+    code: starterMeeting.course.code, section: starterMeeting.course.section, term: starterMeeting.course.term,
+    hasConflict: conflictIds.has(starterMeeting.id),
+  } : undefined;
   const elsewhereStart = elsewhere.some((c) => c.startDate <= today && today <= c.endDate)
     ? undefined
     : elsewhere.map((c) => c.startDate).sort()[0];
@@ -263,8 +286,11 @@ export default async function Home() {
       </div></details>}
       calendar={<section className="calendar-panel" aria-label="Room schedule">
         <ScheduleExplorer
+          key={requestTarget ? `${requestTarget.room}-${requestTarget.date}-${requestTarget.meetingId ?? ""}` : bookingTarget ? `book-${bookingTarget.room}-${bookingTarget.date}-${bookingTarget.startMinute}-${bookingTarget.endMinute}` : "calendar"}
           canEdit={canEdit}
           canBook={canBook}
+          requestTarget={requestTarget}
+          bookingTarget={bookingTarget}
           conflictGroups={conflictGroups}
           capacityIssues={capacityIssues.map((c) => ({ meetingId: c.meetingId, label: c.label, roomName: c.roomName, capacity: c.capacity, expectedEnrollment: c.expectedEnrollment }))}
           calendarMismatches={calendarMismatches}
@@ -274,7 +300,7 @@ export default async function Home() {
         />
       </section>}
       semester={canEdit ? <><div className="term-planner-entry"><div><h2>Term planner</h2><p>Edit sections, compare 25Live and review calendar updates.</p></div><Link href="/planner" className="ui-button ui-button-primary">Open term planner</Link></div><details className="batch-planning-details"><summary>Batch room proposals</summary><SemesterPlanner canEdit={canEdit}/></details></> : null}
-      assistant={canUseAgent ? <AgentAssistant canEdit={canEdit} canUseAgent={canUseAgent} canPlan={canEdit}/> : null}
+      assistant={canUseAgent ? <AgentAssistant canEdit={canEdit} canUseAgent={canUseAgent} canPlan={canEdit} canRequestReview={access.role === "FACULTY"} starterCourse={starterCourse}/> : null}
       courses={access.role === "VIEWER" ? null : <>{canEdit && <HistoryWorkspace canEdit={canEdit}/>}{canEdit && <AnnualCsvImportPanel initialYear={Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", year: "numeric" }).format(new Date()))}/>}{canManageAccess && <AdminAccessPanel/>}{(access.role === "FACULTY" || (canEdit && access.instructorId)) && <FacultyAccountPanel/>}{canEdit && <SchedulingRecords/>}{(canEdit || (access.role === "FACULTY" && access.instructorId)) && <RoomEvaluationPanel canConfirm={canEdit}/>} {canEdit && <TableTabs tabs={[
         { id: "cs-rooms", label: `CS rooms (${meetings.length})`, content: <section className="course-panel view-panel"><div className="panel-heading"><h2>Loaded course meetings</h2><p>Review room assignments, enrollment and source data.</p></div>
         {meetings.length ? <div className="course-table-scroll"><table className="course-table">

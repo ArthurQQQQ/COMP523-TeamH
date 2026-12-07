@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { runPlanningAssistant, type PlanningAssistantDependencies } from "./planning-agent";
 import type { OpenRouterClient, OpenRouterMessage } from "@/integrations/openrouter";
+import { findConflictEvidence } from "@/lib/conflict-evidence";
 const courseResult = { query: "COMP211", term: "2027SP", total: 0, truncated: false, courses: [] };
 const tool = (name: string, args: unknown = {}, id = name) => ({ id, type: "function" as const, function: { name, arguments: JSON.stringify(args) } });
 const response = (...calls: ReturnType<typeof tool>[]): OpenRouterMessage => ({ role: "assistant", content: null, tool_calls: calls });
@@ -16,6 +17,21 @@ describe("server-owned Faculty Agent capability", () => {
     const d = dependencies();
     const result = await runPlanningAssistant({ action: "search", message: "COMP211", term: "2027SP" }, { ...d, capability: "faculty-read" });
     expect(result.courses).toEqual(courseResult); expect(d.searchCourses).toHaveBeenCalledWith("COMP211", "2027SP");
+  });
+  it("limits manual conflict review to occupancy facts while staff retain the source details", async () => {
+    const d = dependencies();
+    const slot = { roomId: "stored-room-id", roomName: "SN011", startMinute: 780, endMinute: 810, days: ["MON" as const], startDate: "2027-01-11", endDate: "2027-01-11" };
+    const review = findConflictEvidence([
+      { ...slot, id: "stored-class-id", label: "COMP 211", kind: "course", source: "TWENTYFIVE_LIVE", externalId: "private-source-class-id" },
+      { ...slot, id: "stored-event-id", label: "Private calendar meeting", kind: "reservation", source: "GOOGLE_CALENDAR", externalId: "private-source-event-id" },
+    ]);
+    const reviewConflicts = vi.fn(async () => review);
+    const input = { action: "conflicts", message: "Review recorded room conflicts." } as const;
+    const faculty = await runPlanningAssistant(input, { ...d, capability: "faculty-read", reviewConflicts });
+    const staff = await runPlanningAssistant(input, { ...d, capability: "staff", reviewConflicts });
+    expect(faculty.conflicts?.items[0]).toMatchObject({ classification: "overlap", overlappingDates: ["2027-01-11"], sides: [{ label: "Another scheduled class", roomName: "SN011" }, { label: "Recorded reservation", startMinute: 780, endMinute: 810 }] });
+    expect(JSON.stringify(faculty)).not.toMatch(/Private calendar meeting|stored-(?:event|class|room)-id|private-source-(?:event|class)-id/u);
+    expect(staff.conflicts).toEqual(review);
   });
   it("never accepts capability escalation through request input", async () => {
     const d = dependencies();

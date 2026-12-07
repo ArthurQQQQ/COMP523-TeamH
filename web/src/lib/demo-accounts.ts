@@ -9,6 +9,12 @@ export const DEMO_FACULTY_ID = "comp523-fictional-demo-faculty";
 export type DemoAccount = "faculty" | "admin";
 const local = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
+export function demoSheetModeAllowed(): boolean {
+  return process.env.SHEETS_MODE === "off" || (process.env.SHEETS_MODE === "mock" &&
+    process.env.COMP523_DEMO_SHEETS === "true" && process.env.GOOGLE_SHEET_PLAN_ONLY === "true" &&
+    process.env.GOOGLE_SHEET_PLAN_INPUT_TAB === "Plan Input" && process.env.GOOGLE_SHEET_PLAN_TAB === "Plan");
+}
+
 /** This account chooser is fictional, opt-in and never a production identity provider. */
 export function demoAccountsEnabled(): boolean {
   let disposable = false;
@@ -19,7 +25,7 @@ export function demoAccountsEnabled(): boolean {
   return process.env.NODE_ENV !== "production" && process.env.COMP523_DEMO_ACCOUNTS === "true" &&
     process.env.COMP523_DEMO_SERVER === "true" && disposable && (process.env.AUTH_SECRET?.length ?? 0) >= 32 &&
     process.env.GOOGLE_CALENDAR_MODE === "mock" && process.env.TWENTYFIVE_LIVE_MODE === "mock" &&
-    process.env.SHEETS_MODE === "off" && process.env.GOOGLE_CALENDAR_WRITE === "false";
+    demoSheetModeAllowed() && process.env.GOOGLE_CALENDAR_WRITE === "false";
 }
 
 function accessFor(account: unknown): WorkspaceAccess | null {

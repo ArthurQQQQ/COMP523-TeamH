@@ -23,6 +23,11 @@ export async function syncSheet(): Promise<SheetSyncResult> {
   if (!client) return { ok: true, message: "Spreadsheet sync is off." };
 
   try {
+    if (process.env.GOOGLE_SHEET_PLAN_ONLY === "true") {
+      const plan = buildPlanRows((await loadPlanRows()).map(r => ({ ...r, inLive: Boolean(r.live) })));
+      await client.writeTable(plan, "plan");
+      return { ok: true, message: `Plan tab updated (${plan.length - 1} rows, ${client.mode}).` };
+    }
     const [meetings, reservations] = await Promise.all([
       prisma.meeting.findMany({ include: { course: true, room: true } }),
       prisma.roomReservation.findMany({ include: { room: true } }),

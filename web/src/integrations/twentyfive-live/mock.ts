@@ -3,6 +3,7 @@
 // (built from the department's real room calendars by scripts/generate-25live-fixture.ts).
 import demoReservations from "../../../fixtures/25live/demo/reservations.json";
 import demoSpaces from "../../../fixtures/25live/demo/spaces.json";
+import demoEvents from "../../../fixtures/25live/demo/events.json";
 import fallReservations from "../../../fixtures/25live/fall2026/reservations.json";
 import fallSpaces from "../../../fixtures/25live/fall2026/spaces.json";
 import type { TwentyFiveLiveClient, TwentyFiveLiveReservation, TwentyFiveLiveSpace } from "./types";
@@ -29,5 +30,9 @@ export const mockTwentyFiveLiveClient: TwentyFiveLiveClient = {
   async listReservations(termCode) {
     const all = structuredClone(fixture().reservations) as TwentyFiveLiveReservation[];
     return termCode ? all.filter((r) => r.term_code === termCode) : all;
+  },
+
+  async listEvents() {
+    return fixture() === SETS.demo ? structuredClone(demoEvents) : [];
   },
 };

@@ -1,7 +1,9 @@
 import Link from "next/link";
 import { requireWorkspaceAccess } from "@/auth";
+import { connectedPlanInputEnabled } from "@/integrations/google-sheets";
 import { redirect } from "next/navigation";
 import AgentAssistant from "@/components/AgentAssistant";
+import SchedulingRequests from "@/components/SchedulingRequests";
 import Planner, { type PlannerRow } from "@/components/Planner";
 import type { CalendarItem } from "@/components/ScheduleCalendar";
 import { prisma } from "@/lib/prisma";
@@ -90,6 +92,11 @@ export default async function PlannerPage({ searchParams }: { searchParams: Prom
   const first = rows.map((r) => r.planned.startDate).sort()[0];
   const last = rows.map((r) => r.planned.endDate).sort().at(-1);
   const initialDate = first && last && first <= today && today <= last ? undefined : first;
+  const starterRow = rows.find(row => row.problem === "conflict") ?? rows[0];
+  const starterCourse = starterRow ? {
+    code: starterRow.code, section: starterRow.section, term: starterRow.term, hasConflict: starterRow.problem === "conflict",
+  } : undefined;
+  const starterPlanTerm = rows.length > 0 && rows.length <= 100 ? term ?? undefined : undefined;
 
   return (
     <main className="planner-app term-planner-app">
@@ -100,6 +107,7 @@ export default async function PlannerPage({ searchParams }: { searchParams: Prom
             <Link href="/">Calendar</Link>
             <Link href="/planner" aria-current="page">Term planner</Link>
             {canUseAgent && <a href="#term-planner-agent">Assistant</a>}
+            {canEdit && <a href="#scheduling-requests">Requests</a>}
           </nav>
           <span className="workspace-account">{access.role === "SCHEDULER" ? "Scheduler" : access.role === "FACULTY" ? "Faculty" : access.role === "ADMIN" ? "Administrator" : "Viewer"}</span>
         </header>
@@ -109,10 +117,13 @@ export default async function PlannerPage({ searchParams }: { searchParams: Prom
         {!canEdit && <p className="notice notice-warning">View only. Scheduling staff can change this plan.</p>}
         <div className="term-planner-workspace">
           <section className="term-planner-content" aria-label="Term planning workspace">
-            <Planner terms={terms} term={term} rows={plannerRows} rooms={rooms} items={items} canEdit={canEdit} initialDate={initialDate} />
+            <Planner terms={terms} term={term} rows={plannerRows} rooms={rooms} items={items} canEdit={canEdit}
+              connectedSheet={canEdit && connectedPlanInputEnabled()} initialDate={initialDate} />
+            {canEdit && <SchedulingRequests staff/>}
           </section>
           {canUseAgent && <aside id="term-planner-agent" className="term-planner-assistant" aria-label="Agent workspace">
-            <AgentAssistant key={term ?? "no-term"} canEdit={canEdit} canUseAgent={canUseAgent} canPlan={canEdit} contextTerm={term ?? undefined}/>
+            <AgentAssistant key={term ?? "no-term"} canEdit={canEdit} canUseAgent={canUseAgent} canPlan={canEdit} canRequestReview={access.role === "FACULTY"}
+              contextTerm={term ?? undefined} starterCourse={starterCourse} starterPlanTerm={starterPlanTerm}/>
           </aside>}
         </div>
       </div>

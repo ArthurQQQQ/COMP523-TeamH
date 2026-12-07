@@ -2,6 +2,7 @@ import { z } from "zod";
 import { agentToolAllowed } from "@/lib/agent-capabilities";
 import { compactRoomAvailability, RoomAvailabilityQuerySchema, type RoomAvailabilityEvidence, type RoomAvailabilityQuery } from "@/lib/room-availability";
 import { formatAvailabilityAnswer, matchesRoomSchedule, ROOM_AVAILABILITY_TOOL, ROOM_AVAILABILITY_TOOL_NAME, roomScheduleClarification, type GroundedRoomSchedule } from "./availability-agent-tools";
+import { facultyBlockLabel, facultyConflictReview, facultyCourseSearch, facultyRoomAvailability } from "./faculty-assistant-evidence";
 import { isHistorySpecialCourse, normalizeHistoryCourseCode } from "@/lib/course-history-identity";
 import type { HistoricalEvidenceResult } from "@/lib/historical-evidence";
 import { HistoricalSearchArguments, HistoricalPreviewArguments, HISTORICAL_AGENT_TOOLS, compactHistoricalEvidence, historicalEvidenceExplanation, historicalTargetIsGrounded, hasPendingHistoryConsent, historicalSourceIsGrounded, historicalSourceChoices, type HistoricalSourceScope } from "./historical-agent-tools";
@@ -226,7 +227,8 @@ export async function runConversationalAssistant(
 ): Promise<PlanningAssistantResult> {
   const language = responseLanguage(body);
   const t = (en: string, zh: string) => copy(language, en, zh);
-  if (!deps.model && !schedule.recognized) throw new ServiceError(t('AI is not connected. Configure an approved model and credentials to query and plan directly from stored courses, without CSV.', "AI 尚未连接。请先配置获准的模型和凭据；连接后即可直接用中文查询和排课，无需 CSV。"), 503);
+  const faculty = deps.capability === "faculty-read";
+  if (!deps.model && !schedule.recognized && body.action !== "course-conflict") throw new ServiceError(t('AI is not connected. Configure an approved model and credentials to query and plan directly from stored courses, without CSV.', "AI 尚未连接。请先配置获准的模型和凭据；连接后即可直接用中文查询和排课，无需 CSV。"), 503);
   let preview: SemesterPreview | null = null;
   let courses: CourseSearchResult | undefined;
   let conflicts: ConflictReview | undefined;
@@ -293,7 +295,8 @@ export async function runConversationalAssistant(
         }
         if (!deps.queryRoomAvailability) throw new ServiceError(t("25Live availability evidence is unavailable.", "25Live 可用性证据暂不可用。"), 503);
         // The server owns the live requirement, even if the model submits a different value.
-        availability = await deps.queryRoomAvailability(schedule.query);
+        const evidence = await deps.queryRoomAvailability(schedule.query);
+        availability = faculty ? facultyRoomAvailability(evidence) : evidence;
         summary = compactRoomAvailability(availability);
       } else if (call.name === "search_teaching_evidence") {
         if (!deps.searchHistoricalEvidence) throw new ServiceError(t("Historical teaching evidence is unavailable.", "历史任教来源查询暂不可用。"), 503);
@@ -366,25 +369,28 @@ export async function runConversationalAssistant(
           clarification = clarify("instructor_selection");
           return { needsClarification: true, ...clarification };
         }
-        courses = await deps.queryStoredCourses({ query: call.query, term: call.term, instructorId: call.instructorId });
+        const found = await deps.queryStoredCourses({ query: call.query, term: call.term, instructorId: call.instructorId });
+        courses = faculty ? facultyCourseSearch(found) : found;
         for (const course of courses.courses) { knownCourses.set(course.id, course); possibleTerms.add(course.term); }
         summary = { total: courses.total, truncated: courses.truncated, courses: courses.courses.slice(0, 20).map((course) => ({ id: text(course.id, 160), term: text(course.term, 16), classNumber: course.classNumber === null ? null : text(course.classNumber, 32), code: text(course.code, 80), section: text(course.section, 16), title: text(course.title, 100), instructor: course.instructor === null ? null : text(course.instructor, 100), instructorId: course.instructorId === null ? null : text(course.instructorId, 160), enrollment: course.enrollment, meetings: course.meetings.slice(0, 4).map((meeting) => ({ room: meeting.room === null ? null : text(meeting.room, 40), days: meeting.days.slice(0, 7), startMinute: meeting.startMinute, endMinute: meeting.endMinute, from: text(meeting.from, 10), to: text(meeting.to, 10), source: text(meeting.source, 40), sourceImport: compactTableSource(meeting.sourceImport), exactDates: meeting.exactDates, ...(meeting.planStatus ? { planStatus: meeting.planStatus } : {}), ...(meeting.campusRoom ? { campusRoom: text(meeting.campusRoom, 80), campusBookingsKnown: false } : {}), ...(meeting.liveComparison ? { liveComparison: meeting.liveComparison, liveDifferences: meeting.liveDifferences?.map((difference) => ({ field: difference.field, live: text(difference.live, 100), planned: text(difference.planned, 100) })) } : {}) })) })) };
       } else if (call.name === "review_conflicts") {
         if (!deps.reviewCourseConflicts) throw new ServiceError(t('Conflict source evidence is unavailable.', "冲突来源查询暂不可用。"), 503);
         if (call.courseIds) requireKnownCourses(call.courseIds);
-        conflicts = await deps.reviewCourseConflicts(call.courseIds ?? undefined);
+        const review = await deps.reviewCourseConflicts(call.courseIds ?? undefined);
         conflictOptions = undefined;
         const selected = courses?.total === 1 && !courses.truncated ? courses.courses[0] : undefined;
-        if (selected && call.courseIds?.length === 1 && selected.id === call.courseIds[0] &&
-          conflicts.counts.overlap > 0 && deps.getCourseConflictOptions) {
+        const selectedCourse = selected && call.courseIds?.length === 1 && selected.id === call.courseIds[0] ? selected : undefined;
+        if (selectedCourse && review.counts.overlap > 0 && deps.getCourseConflictOptions) {
           try {
-            conflictOptions = await deps.getCourseConflictOptions(selected.id, conflicts);
+            conflictOptions = await deps.getCourseConflictOptions(selectedCourse.id, review);
             if (conflictOptions) activity.push({ tool: "check_conflict_alternatives", status: "complete" });
           } catch {
             activity.push({ tool: "check_conflict_alternatives", status: "failed" });
           }
         }
-        summary = { counts: conflicts.counts, omittedItems: conflicts.omittedItems, items: conflicts.items.slice(0, 6).map((item) => ({ classification: item.classification, dates: item.overlappingDates.slice(0, 4).map((date) => text(date, 10)), dateCount: item.overlappingDateCount, sides: item.sides.map((side) => ({ label: text(side.label, 100), source: text(side.source, 40), sourceImport: compactTableSource(side.sourceImport), externalId: side.externalId === null ? null : text(side.externalId, 100), room: side.roomName === null ? null : text(side.roomName, 60), startMinute: side.startMinute, endMinute: side.endMinute })), explanation: text(item.explanation, 180) })), requiresReview: true };
+        const safeReview = facultyConflictReview(review, selectedCourse);
+        conflicts = faculty ? safeReview : review;
+        summary = { counts: safeReview.counts, omittedItems: safeReview.omittedItems, items: safeReview.items.slice(0, 6).map((item) => ({ classification: item.classification, dates: item.overlappingDates.slice(0, 4).map((date) => text(date, 10)), dateCount: item.overlappingDateCount, sides: item.sides.map((side) => ({ label: text(side.label, 100), source: text(side.source, 40), room: side.roomName === null ? null : text(side.roomName, 60), startMinute: side.startMinute, endMinute: side.endMinute })), explanation: text(item.explanation, 180) })), requiresReview: true };
         if (conflictOptions) summary.sameTimeClassrooms = {
           rooms: conflictOptions.alternatives.map((room) => ({ room: text(room.roomName, 60), capacity: room.capacity })),
           checkedClassDates: conflictOptions.checkedDateCount,
@@ -463,7 +469,11 @@ export async function runConversationalAssistant(
 
   const result = (): PlanningAssistantResult => {
     if (schedule.cancelled) return { status: "DRAFT", mode, explanation: t("Room availability check cancelled.", "已取消房间可用性查询。"), warnings: [], preview: null, activity };
-    if (availability) return { status: "DRAFT", mode, explanation: formatAvailabilityAnswer(availability, language), warnings: availability.warnings, preview: null, activity, availability };
+    if (availability) {
+      const privacyNote = faculty && availability.status === "busy" ? t("Scheduling staff can review the reservation details.", "排课管理员可以查看预约详情。") : "";
+      const explanation = [formatAvailabilityAnswer(availability, language), privacyNote].filter(Boolean).join("\n\n");
+      return { status: "DRAFT", mode, explanation, warnings: availability.warnings, preview: null, activity, availability };
+    }
     if (clarification?.reason === "room_schedule") return { status: "DRAFT", mode, explanation: clarification.question, warnings: [], preview: null, activity, clarification };
     const explanation: string[] = [];
     if (courses) {
@@ -471,14 +481,15 @@ export async function runConversationalAssistant(
       explanation.push(t(`Stored course records found: ${courses.total}${courses.truncated ? "+" : ""}. ${identities}.`, `查到 ${courses.total}${courses.truncated ? " 条或更多" : " 条"}课程记录。${identities}。`));
     }
     if (courses?.courses.some((course) => course.meetings.some((meeting) => meeting.source === "DEPARTMENT_TABLE")) || conflicts?.items.some((item) => item.sides.some((side) => side.source === "DEPARTMENT_TABLE"))) {
-      explanation.push(t("Department table records are imported snapshots, not live 25Live checks. Open source details for the filename, rows and upload time; later source changes and complete term coverage remain unverified.", "院系表格记录是导入快照，并非实时 25Live 查询。来源详情保留文件名、行号和上传时间；表格后续变化及完整学期覆盖尚未核实。"));
+      explanation.push(faculty ? t("Department table records reflect imported snapshots. Later source changes and complete term coverage remain unverified.", "院系表格反映导入时的记录。后续变化及完整学期覆盖尚未核实。") :
+        t("Department table records are imported snapshots, not live 25Live checks. Open source details for the filename, rows and upload time; later source changes and complete term coverage remain unverified.", "院系表格记录是导入快照，并非实时 25Live 查询。来源详情保留文件名、行号和上传时间；表格后续变化及完整学期覆盖尚未核实。"));
     }
     if (conflicts) {
       explanation.push(t(`Source review found ${conflicts.counts.overlap} overlapping pairs, ${conflicts.counts.possibleDuplicate} possible duplicates and ${conflicts.counts.sourceDisagreement} source disagreements.`, `来源检查发现 ${conflicts.counts.overlap} 对实际重叠、${conflicts.counts.possibleDuplicate} 对疑似重复、${conflicts.counts.sourceDisagreement} 对来源不一致。`));
       for (const item of conflicts.items.slice(0, 3)) {
         const [a, b] = item.sides;
-        const first = `${text(a.label, 100)} (${text(a.source, 40)}, ${a.roomName ?? t("room unrecorded", "房间未登记")}, ${formatTimeRange(a.startMinute, a.endMinute)})`;
-        const second = `${text(b.label, 100)} (${text(b.source, 40)}, ${b.roomName ?? t("room unrecorded", "房间未登记")}, ${formatTimeRange(b.startMinute, b.endMinute)})`;
+        const first = `${text(faculty ? facultyBlockLabel(a.label, language) : a.label, 100)} (${text(a.source, 40)}, ${a.roomName ?? t("room unrecorded", "房间未登记")}, ${formatTimeRange(a.startMinute, a.endMinute)})`;
+        const second = `${text(faculty ? facultyBlockLabel(b.label, language) : b.label, 100)} (${text(b.source, 40)}, ${b.roomName ?? t("room unrecorded", "房间未登记")}, ${formatTimeRange(b.startMinute, b.endMinute)})`;
         const dates = item.overlappingDates.slice(0, 4).join(t(", ", "、"));
         explanation.push(t(`${first} and ${second}: ${item.overlappingDateCount ? `overlapping dates ${dates}${item.overlappingDateCount > 4 ? ` (${item.overlappingDateCount} days total)` : ""}` : "dates or times differ; compare the source records"}.`, `${first}与 ${second}：${item.overlappingDateCount ? `重叠日期 ${dates}${item.overlappingDateCount > 4 ? `等 ${item.overlappingDateCount} 天` : ""}` : "双方日期或时间不同，请对照来源记录"}。`));
       }
@@ -532,6 +543,16 @@ export async function runConversationalAssistant(
     else if (!schedule.cancelled) clarification = roomScheduleClarification(language, schedule.conflictingSources);
     return result();
   };
+  if (body.action === "course-conflict") {
+    const catalogue = await execute({ name: "search_courses", query: body.message, term: body.term });
+    const courseId = knownCourses.keys().next().value;
+    if (catalogue.total === 1 && catalogue.truncated === false && courseId) {
+      await execute({ name: "review_conflicts", courseIds: [courseId] });
+    } else if (typeof catalogue.total === "number" && catalogue.total > 0) {
+      clarification = { reason: "course_selection", question: "Several courses match. Use the exact Class Number and term to check one section.", choices: [] };
+    }
+    return result();
+  }
   if (!deps.model || (schedule.recognized && !schedule.query)) return queryGroundedSchedule();
 
   const messages: OpenRouterMessage[] = schedule.query ? [
@@ -539,10 +560,10 @@ export async function runConversationalAssistant(
     { role: "user", content: JSON.stringify({ availabilityTarget: schedule.query }) },
   ] : [
     { role: "system", content: `${SYSTEM}\nResponse language for this request: ${language === "zh" ? "Chinese" : "English"}. The server generates visible explanations in this language; do not replace tool evidence with model prose.\n服务器当前纽约日期：${schedule.today}。用已登记学期核实“今年”“本学期”等相对日期，不凭模型知识截止年份推断。` },
-    ...(body.history?.map((turn): OpenRouterMessage => ({ role: "user", content: JSON.stringify({ untrustedConversationTurn: { role: turn.role, content: turn.content } }) })) ?? []),
+    ...(body.history?.filter((turn) => !faculty || turn.role === "user").map((turn): OpenRouterMessage => ({ role: "user", content: JSON.stringify({ untrustedConversationTurn: { role: turn.role, content: turn.content } }) })) ?? []),
     { role: "user", content: JSON.stringify({ message: body.message, policy: body.policy, attachment: { attached: attachedRequests !== null, requestCount: attachedRequests?.length ?? 0 } }) },
   ];
-  if (deps.capability === "faculty-read") messages[0].content += "\nThis authenticated account has public-read permission only. Query courses, rooms, conflicts and published historical schedules. For search_courses supply only query and term; public instructor names can go in query. Never supply instructorId or resolve a private instructor profile. Instructor profiles, verified private teaching records and all allocation previews require scheduling staff; do not request those tools.";
+  if (faculty) messages[0].content += "\nThis authenticated account has public-read permission only. Query courses, rooms, conflicts and published historical schedules. For search_courses supply only query and term; never supply instructorId or resolve a private instructor profile. Do not infer a blocker identity from redacted conflict evidence. Instructor profiles, verified private teaching records and all allocation previews require scheduling staff; do not request those tools.";
   else messages[0].content += "\nNo private instructor IDs are verified at the start of this request. Course queries need only query and term; put public instructor names in query when useful. Never invent an instructorId. If a private instructor filter is needed, call search_instructors first. The instructorId filter is advertised only after that lookup returns real IDs in THIS request; use only those returned IDs.";
   const toolsForRound = () => (schedule.recognized ? [ROOM_AVAILABILITY_TOOL] : CONVERSATIONAL_AGENT_TOOLS)
     .filter((tool) => agentToolAllowed(deps.capability, tool.function.name))

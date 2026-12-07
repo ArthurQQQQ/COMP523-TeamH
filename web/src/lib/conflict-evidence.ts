@@ -53,6 +53,7 @@ export interface ConflictEvidence {
 
 export interface ConflictReview {
   generatedAt: string;
+  detailScope?: "public";
   counts: { overlap: number; possibleDuplicate: number; sourceDisagreement: number };
   items: ConflictEvidence[];
   omittedItems: number;

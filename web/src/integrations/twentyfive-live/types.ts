@@ -47,7 +47,7 @@ export interface TwentyFiveLiveClient {
   mode: "mock" | "live" | "file";
   listSpaces(): Promise<TwentyFiveLiveSpace[]>;
   listReservations(termCode?: string): Promise<TwentyFiveLiveReservation[]>;
-  /** Non-course bookings, when the source has them (the export file does; the mock doesn't). */
+  /** Non-course bookings, when the source has them. */
   listEvents?(): Promise<TwentyFiveLiveEvent[]>;
   /** Notes for the import report, such as rows that were left out. */
   notes?(): Promise<string[]>;

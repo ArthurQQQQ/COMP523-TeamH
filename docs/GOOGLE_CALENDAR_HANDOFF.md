@@ -49,7 +49,9 @@ The general calendar adapter uses a global write gate. Verify each room's mappin
 
 Preview the proposed case, confirm it as authorized staff, perform one change, and independently read back the event and audit. Imported external or department-table bookings can be cancelled in the local app without deleting their source event; existing cancellation logic distinguishes those from app-owned local bookings. Ambiguous course-event identity also requires review before adoption. A local cancellation must not be presented as an official upstream cancellation.
 
-The existing term-calendar update preview shares its write-capability gate with applying updates, even when `dryRun=true`. Phase-one verification should use calendar/event reads and the read-only domain conflict review. Separating that bulk preview permission is a possible later change, not part of this rehearsal.
+**Update Google Calendar…** now provides a read-only preview while writes are disabled. **Include 25Live room holds** adds eligible input records from the selected term dates to that preview. With writes approved and enabled, confirmation publishes the supported course changes and one-time room holds to the mapped calendars. Holds use a generic title. An uncertain match or unsupported date goes to review. Snapshot gaps never trigger removals.
+
+The isolated client acceptance test verified course publication to SN011, publication of one fictional 25Live hold to FB007, a repeat with zero new holds, and a calendar refresh with no duplicate imported hold. This run used the local mock calendars.
 
 ## Department replacement and submission workflow
 

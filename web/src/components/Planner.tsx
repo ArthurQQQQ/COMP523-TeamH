@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   CLASSROOM_REQUEST_FORM_URL,
   PICKABLE_STATUSES,
@@ -105,6 +105,7 @@ export default function Planner({
   rooms,
   items,
   canEdit,
+  connectedSheet = false,
   initialDate,
 }: {
   terms: string[];
@@ -113,6 +114,7 @@ export default function Planner({
   rooms: PlannerRoom[];
   items: CalendarItem[];
   canEdit: boolean;
+  connectedSheet?: boolean;
   initialDate?: string;
 }) {
   const router = useRouter();
@@ -481,6 +483,7 @@ export default function Planner({
       <ImportDialog
         open={importing}
         term={term}
+        connectedSheet={connectedSheet}
         onClose={() => setImporting(false)}
         onDone={(to, lines) => {
           setImporting(false);
@@ -593,9 +596,11 @@ function useModal(open: boolean) {
 
 function Modal({ open, title, onClose, children, wide }: { open: boolean; title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
   const ref = useModal(open);
+  const headingId = useId();
   return (
     <dialog
       ref={ref}
+      aria-labelledby={headingId}
       onClose={onClose}
       onClick={(e) => e.target === e.currentTarget && onClose()}
       className={`m-auto ${wide ? "w-[min(44rem,calc(100vw-2rem))]" : "w-[min(36rem,calc(100vw-2rem))]"} rounded-lg p-0 shadow-xl backdrop:bg-black/40`}
@@ -603,7 +608,7 @@ function Modal({ open, title, onClose, children, wide }: { open: boolean; title:
       {open && (
         <div className="space-y-4 p-5 text-sm text-zinc-800">
           <div className="flex items-start justify-between gap-4">
-            <h2 className="text-lg font-semibold text-zinc-900">{title}</h2>
+            <h2 id={headingId} className="text-lg font-semibold text-zinc-900">{title}</h2>
             <button type="button" onClick={onClose} className="rounded px-2 py-1 text-zinc-500 hover:bg-zinc-100" aria-label="Close">
               ✕
             </button>
@@ -1051,13 +1056,15 @@ interface ImportPreview {
   errors: string[];
   added: number;
   updated: number;
+  previewToken?: string;
 }
 
 const ACTION_STYLE = { add: "text-sky-800", update: "text-amber-800", unchanged: "text-zinc-500", error: "text-red-700" } as const;
 
 /** Paste rows from the department's planning sheet; shows what would change, then imports. */
-function ImportDialog({ open, term, onClose, onDone }: { open: boolean; term: string | null; onClose: () => void; onDone: (term: string, lines: string[]) => void }) {
+function ImportDialog({ open, term, connectedSheet, onClose, onDone }: { open: boolean; term: string | null; connectedSheet: boolean; onClose: () => void; onDone: (term: string, lines: string[]) => void }) {
   const [form, setForm] = useState({ term: term ?? "", text: "", startDate: "", endDate: "" });
+  const [source, setSource] = useState<"connected" | "paste">(connectedSheet ? "connected" : "paste");
   const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -1066,15 +1073,21 @@ function ImportDialog({ open, term, onClose, onDone }: { open: boolean; term: st
     setWasOpen(open);
     if (open) {
       setForm({ term: term ?? "", text: "", startDate: "", endDate: "" });
+      setSource(connectedSheet ? "connected" : "paste");
       setPreview(null);
       setError(null);
     }
   }
-  const body = (dryRun: boolean) => ({ term: form.term, text: form.text, startDate: form.startDate || undefined, endDate: form.endDate || undefined, dryRun });
+  const connected = source === "connected";
+  const endpoint = connected ? "/api/planner/connected-sheet" : "/api/planner/import";
+  const body = (dryRun: boolean) => ({
+    term: form.term, startDate: form.startDate || undefined, endDate: form.endDate || undefined,
+    ...(connected ? (dryRun ? {} : { previewToken: preview?.previewToken }) : { text: form.text, dryRun }),
+  });
 
   async function check() {
     setBusy(true);
-    const r = await sendJson<ImportPreview>("/api/planner/import", body(true));
+    const r = await sendJson<ImportPreview>(endpoint, body(true));
     setBusy(false);
     if (!r.ok || !r.data) return setError(r.error ?? "Could not read the rows."), setPreview(null);
     setError(null);
@@ -1083,52 +1096,59 @@ function ImportDialog({ open, term, onClose, onDone }: { open: boolean; term: st
 
   async function run() {
     setBusy(true);
-    const r = await sendJson<ImportPreview & { term?: string }>("/api/planner/import", body(false));
+    const r = await sendJson<ImportPreview>(endpoint, body(false));
     setBusy(false);
     if (!r.ok || !r.data) return setError(r.error ?? "Could not import.");
     onDone(form.term, [`Imported from the sheet: ${r.data.added} added, ${r.data.updated} updated.`, ...followUps(r.data)]);
   }
 
   const changes = preview ? preview.added + preview.updated : 0;
+  const errors = preview ? preview.errors.length + preview.lines.filter(line => line.action === "error").length : 0;
   return (
     <Modal open={open} title="Import from the planning sheet" onClose={onClose} wide>
       <div className="space-y-3">
-        <p className="text-zinc-600">
+        {connectedSheet && <fieldset disabled={busy} className="flex flex-wrap gap-4 text-sm">
+          <legend className="sr-only">Sheet source</legend>
+          <label><input type="radio" name="plan-import-source" checked={connected} onChange={() => { setSource("connected"); setPreview(null); setError(null); }}/> Connected Google Sheet</label>
+          <label><input type="radio" name="plan-import-source" checked={!connected} onChange={() => { setSource("paste"); setPreview(null); setError(null); }}/> Paste rows</label>
+        </fieldset>}
+        {connected ? <p className="text-zinc-600">Check the rows for the selected term in the editable input tab. Confirm the preview to apply them to the planner. The generated Plan tab receives the updated schedule.</p> : <p className="text-zinc-600">
           In the Google Sheet, select the rows <strong>with the header row</strong> (Course Num, Sec, Meeting pattern, Instructor, Room, Cap, TODO, Status), copy, and paste
           here. A blank room means the Registrar assigns one; rooms outside Sitterson (e.g. Carroll 0111) become pre-assigned campus rooms. Sections already in the plan are
           updated; nothing is deleted.
-        </p>
+        </p>}
         <div className="grid grid-cols-3 gap-3">
           <label className="block space-y-1">
             <span className="text-xs text-zinc-500">Term</span>
-            <input id="import-term" required placeholder="Spring 2027" value={form.term} onChange={(e) => (setForm({ ...form, term: e.target.value }), setPreview(null))} className={field} />
+            <input id="import-term" required disabled={busy} placeholder="Spring 2027" value={form.term} onChange={(e) => (setForm({ ...form, term: e.target.value }), setPreview(null))} className={field} />
           </label>
           <label className="block space-y-1">
             <span className="text-xs text-zinc-500">First day (new term only)</span>
-            <input id="import-start" type="date" value={form.startDate} onChange={(e) => (setForm({ ...form, startDate: e.target.value }), setPreview(null))} className={field} />
+            <input id="import-start" type="date" disabled={busy} value={form.startDate} onChange={(e) => (setForm({ ...form, startDate: e.target.value }), setPreview(null))} className={field} />
           </label>
           <label className="block space-y-1">
             <span className="text-xs text-zinc-500">Last day (new term only)</span>
-            <input id="import-end" type="date" value={form.endDate} onChange={(e) => (setForm({ ...form, endDate: e.target.value }), setPreview(null))} className={field} />
+            <input id="import-end" type="date" disabled={busy} value={form.endDate} onChange={(e) => (setForm({ ...form, endDate: e.target.value }), setPreview(null))} className={field} />
           </label>
         </div>
-        <label className="block space-y-1">
+        {!connected && <label className="block space-y-1">
           <span className="text-xs text-zinc-500">Rows from the sheet</span>
           <textarea
             id="import-text"
+            disabled={busy}
             rows={8}
             value={form.text}
             onChange={(e) => (setForm({ ...form, text: e.target.value }), setPreview(null))}
             placeholder={"Course Num\tSec\tMeeting pattern\tInstructor\tRoom\tCap\tTODO\tStatus\n110\t1\tMoWeFr 9:05AM - 9:55AM\tInstructor A\t\t296\t\t"}
             className={`${field} font-mono text-xs`}
           />
-        </label>
+        </label>}
         {error && <p className="rounded border border-red-200 bg-red-50 p-2 text-red-800">{error}</p>}
         {preview && (
           <div className="max-h-64 space-y-1 overflow-y-auto rounded border border-zinc-200 bg-zinc-50 p-2 text-xs">
             <p className="font-medium">
               {preview.added} to add, {preview.updated} to update, {preview.lines.filter((l) => l.action === "unchanged").length} unchanged
-              {preview.errors.length + preview.lines.filter((l) => l.action === "error").length ? `, ${preview.errors.length + preview.lines.filter((l) => l.action === "error").length} can't be read` : ""}.
+              {errors ? `, ${errors} can't be read` : ""}.
             </p>
             {preview.errors.map((e) => (
               <p key={e} className="text-red-700">{e}</p>
@@ -1144,10 +1164,10 @@ function ImportDialog({ open, term, onClose, onDone }: { open: boolean; term: st
           <button type="button" onClick={onClose} className="rounded border border-zinc-300 px-3 py-1.5 hover:bg-zinc-50">
             Cancel
           </button>
-          <button type="button" disabled={busy || !form.text.trim() || !form.term.trim()} onClick={() => void check()} className="rounded border border-zinc-300 px-3 py-1.5 hover:bg-zinc-50 disabled:opacity-40">
+          <button type="button" disabled={busy || (!connected && !form.text.trim()) || !form.term.trim()} onClick={() => void check()} className="rounded border border-zinc-300 px-3 py-1.5 hover:bg-zinc-50 disabled:opacity-40">
             {busy && !preview ? "Checking…" : "Check rows"}
           </button>
-          <button type="button" disabled={busy || !preview || !changes} onClick={() => void run()} className="rounded bg-zinc-900 px-3 py-1.5 text-white disabled:opacity-40">
+          <button type="button" disabled={busy || !preview || !changes || (connected && (errors > 0 || !preview.previewToken))} onClick={() => void run()} className="rounded bg-zinc-900 px-3 py-1.5 text-white disabled:opacity-40">
             {busy && preview ? "Importing…" : `Import ${changes || ""}`.trim()}
           </button>
         </div>
@@ -1215,6 +1235,7 @@ function DeleteTermDialog({
 
 interface TermCalendarPreview {
   mode: string;
+  canApply: boolean;
   checked: number;
   created: string[];
   moved: string[];
@@ -1224,11 +1245,13 @@ interface TermCalendarPreview {
   skipped: string[];
   removedDrafts: number;
   failures: string[];
+  roomHolds?: Omit<TermCalendarPreview, "roomHolds" | "canApply" | "adopted" | "removedDrafts">;
 }
 
 /** Shows what putting the term on the room calendars would change, then does it. */
 function CalendarDialog({ open, term, onClose, onDone }: { open: boolean; term: string | null; onClose: () => void; onDone: (lines: string[]) => void }) {
   const [preview, setPreview] = useState<TermCalendarPreview | null>(null);
+  const [includeRoomHolds, setIncludeRoomHolds] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [wasOpen, setWasOpen] = useState(false);
@@ -1237,27 +1260,36 @@ function CalendarDialog({ open, term, onClose, onDone }: { open: boolean; term: 
     if (open) {
       setPreview(null);
       setError(null);
+      setIncludeRoomHolds(false);
     }
   }
 
   useEffect(() => {
     if (!open || !term) return;
-    void sendJson<TermCalendarPreview>("/api/planner/calendar", { term, dryRun: true }).then((r) =>
-      r.ok && r.data ? setPreview(r.data) : setError(r.error ?? "Could not check the calendars."),
-    );
-  }, [open, term]);
+    let current = true;
+    void sendJson<TermCalendarPreview>("/api/planner/calendar", { term, dryRun: true, includeRoomHolds }).then(r => {
+      if (!current) return;
+      if (r.ok && r.data) setPreview(r.data);
+      else setError(r.error ?? "Could not check the calendars.");
+    });
+    return () => { current = false; };
+  }, [open, term, includeRoomHolds]);
 
-  const changes = preview ? preview.created.length + preview.moved.length + preview.updated.length + preview.removedDrafts : 0;
+  const holdChanges = (preview?.roomHolds?.created.length ?? 0) + (preview?.roomHolds?.updated.length ?? 0);
+  const changes = preview ? preview.created.length + preview.moved.length + preview.updated.length + preview.removedDrafts + holdChanges : 0;
+  const needsReview = preview && (preview.skipped.length || preview.failures.length || preview.roomHolds?.skipped.length || preview.roomHolds?.failures.length);
   async function apply() {
     if (!term) return;
     setBusy(true);
-    const r = await sendJson<TermCalendarPreview>("/api/planner/calendar", { term });
+    const r = await sendJson<TermCalendarPreview>("/api/planner/calendar", { term, includeRoomHolds });
     setBusy(false);
     if (!r.ok || !r.data) return setError(r.error ?? "Could not update the calendars.");
     const d = r.data;
     onDone([
       `Google Calendar (${d.mode}): ${d.created.length} added, ${d.moved.length} moved, ${d.updated.length} updated${d.removedDrafts ? `, ${d.removedDrafts} draft(s) taken off` : ""}, ${d.unchanged} already right.`,
+      ...(d.roomHolds ? [`25Live room holds: ${d.roomHolds.created.length} added, ${d.roomHolds.updated.length} updated, ${d.roomHolds.unchanged} already right.`] : []),
       ...(d.failures.length ? [`Failed: ${d.failures.join("; ")}`] : []),
+      ...(d.roomHolds?.failures.length ? [`Room holds to review: ${d.roomHolds.failures.join("; ")}`] : []),
     ]);
   }
 
@@ -1278,12 +1310,18 @@ function CalendarDialog({ open, term, onClose, onDone }: { open: boolean; term: 
           Puts every section that is <strong>Confirmed or further along</strong> on its room&apos;s Google Calendar. Drafts are left off. The department&apos;s own course
           events are updated in place, never duplicated or deleted.
         </p>
+        <label className="flex items-center gap-2">
+          <input type="checkbox" checked={includeRoomHolds} disabled={busy} onChange={event => {
+            setPreview(null); setError(null); setIncludeRoomHolds(event.target.checked);
+          }}/>
+          Include 25Live room holds
+        </label>
         {!preview && !error && <p className="text-zinc-500">Checking the calendars…</p>}
         {error && <p className="rounded border border-red-200 bg-red-50 p-2 text-red-800">{error}</p>}
         {preview && (
           <div className="max-h-72 space-y-2 overflow-y-auto rounded border border-zinc-200 bg-zinc-50 p-3 text-xs">
             <p className="text-sm font-medium">
-              {changes ? `${changes} change(s) to the ${preview.mode === "mock" ? "demo (mock)" : "real"} calendars` : "The calendars already match."} · {preview.checked} section(s) checked ·{" "}
+              {changes ? `${changes} change(s) to the ${preview.mode === "mock" ? "demo (mock)" : "real"} calendars` : needsReview ? "No changes ready to apply" : "The calendars already match."} · {preview.checked} section(s) checked ·{" "}
               {preview.unchanged} already right
             </p>
             {list("Add", preview.created, "text-sky-800")}
@@ -1293,13 +1331,20 @@ function CalendarDialog({ open, term, onClose, onDone }: { open: boolean; term: 
             {preview.removedDrafts > 0 && <p className="font-medium text-zinc-700">Take {preview.removedDrafts} draft(s) off the calendar</p>}
             {list("Not on a calendar of ours", preview.skipped, "text-zinc-500")}
             {list("Can't check", preview.failures, "text-red-700")}
+            {preview.roomHolds && <div className="space-y-2 border-t border-zinc-200 pt-2">
+              <p className="font-semibold">25Live room holds · {preview.roomHolds.checked} checked · {preview.roomHolds.unchanged} already right</p>
+              {list("Add room hold", preview.roomHolds.created, "text-sky-800")}
+              {list("Update room hold", preview.roomHolds.updated, "text-amber-800")}
+              {list("Review room hold", [...preview.roomHolds.skipped, ...preview.roomHolds.failures], "text-zinc-700")}
+            </div>}
           </div>
         )}
+        {preview && !preview.canApply && <p className="text-sm text-zinc-600">Calendar writes are off. This is a read-only preview.</p>}
         <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} className="rounded border border-zinc-300 px-3 py-1.5 hover:bg-zinc-50">
             Cancel
           </button>
-          <button type="button" disabled={busy || !changes} onClick={() => void apply()} className="rounded bg-zinc-900 px-3 py-1.5 text-white disabled:opacity-40">
+          <button type="button" disabled={busy || !changes || !preview?.canApply} onClick={() => void apply()} className="rounded bg-zinc-900 px-3 py-1.5 text-white disabled:opacity-40">
             {busy ? "Updating…" : `Apply ${changes} change(s)`}
           </button>
         </div>

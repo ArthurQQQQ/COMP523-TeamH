@@ -45,6 +45,61 @@ async function openChat(page: Page) {
   return panel;
 }
 
+test("an empty mobile composer suggests a grounded prompt and sends only the edited draft", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const calls: ChatRequest[] = [];
+  await interceptAssistant(page, async (route, body) => {
+    calls.push(body);
+    await route.fulfill({ json: clarificationFixture() });
+  });
+  const panel = await openChat(page);
+  const suggestion = panel.getByRole("button", { name: "Use suggestion", exact: true });
+  const input = panel.getByLabel("Your request", { exact: true });
+  await expect(suggestion).toBeVisible();
+  await expect(input).toHaveAttribute("placeholder", /COMP \d+-\d+.*2026FA/);
+  const prompt = (await input.getAttribute("placeholder"))!;
+  await expect(input).toHaveValue("");
+  await expect(panel.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
+  await suggestion.click();
+  await expect(input).toHaveValue(prompt);
+  await expect(input).toBeFocused();
+  await expect(suggestion).toBeHidden();
+  expect(calls).toHaveLength(0);
+  const edited = `${prompt} Include source records.`;
+  await input.fill(edited);
+  await panel.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(panel.getByRole("article", { name: "Turn 1", exact: true })).toBeVisible();
+  expect(calls).toHaveLength(1);
+  expect(calls[0]).toMatchObject({ action: "chat", message: edited, history: [] });
+});
+
+test("the term planner suggests a balanced draft scoped to its visible term", async ({ page }) => {
+  await interceptAssistant(page, () => { throw new Error("Showing a suggestion must not send an Agent request."); });
+  await page.goto("/planner?term=2026FA");
+  const panel = page.getByLabel("Agent workspace");
+  const input = panel.getByLabel("Your request", { exact: true });
+  await expect(input).toHaveAttribute("placeholder", "Draft a balanced room plan for 2026FA. Keep class times.");
+  await expect(input).toHaveValue("");
+  await expect(panel.getByLabel("Course requests CSV", { exact: true })).toHaveCount(0);
+});
+
+test("the suggestion opens a usable review tool when the model is off", async ({ page }) => {
+  const requests: string[] = [];
+  page.on("request", request => {
+    if (new URL(request.url()).pathname === "/api/planning/assistant" && request.method() === "POST") requests.push(request.postDataJSON().action);
+  });
+  const panel = await openChat(page);
+  await expect(panel).toContainText("Tools mode");
+  await expect(panel.getByLabel("Your request", { exact: true })).toHaveAttribute("placeholder", "Review recorded room conflicts.");
+  await panel.getByRole("button", { name: "Use suggestion", exact: true }).click();
+  const review = panel.getByRole("button", { name: "Review conflicts", exact: true });
+  await expect(review).toBeFocused();
+  expect(requests).toHaveLength(0);
+  await review.click();
+  await expect(panel.getByRole("heading", { name: "Assistant response", exact: true })).toBeVisible();
+  expect(requests).toEqual(["conflicts"]);
+});
+
 test("the composer waits for connection readiness before accepting a draft", async ({ page, request }) => {
   const answer = await courseFixture(request);
   let release!: () => void;

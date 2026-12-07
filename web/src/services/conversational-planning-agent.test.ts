@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { OpenRouterClient, OpenRouterMessage } from "@/integrations/openrouter";
 import type { CourseSearchResult } from "@/lib/scheduling-records";
 import type { ConflictReview } from "@/lib/conflict-evidence";
+import { RoomAvailabilityEvidenceSchema } from "@/lib/room-availability";
 import { planSemester, type SemesterRequest } from "@/lib/semester-planner";
 import type { PlanningAssistantDependencies } from "./planning-agent";
 import type { SemesterPreview } from "./semester-planning";
@@ -271,15 +272,20 @@ describe("Chinese conversational scheduling Agent", () => {
     expect(result.explanation).toContain("GOOGLE_CALENDAR");
     expect(result.explanation).not.toMatch(/was deleted|\p{Script=Han}/u);
     expect(result.conflicts?.items[0].sides.map((side) => side.externalId)).toEqual(["R-1001", "gcal-colloquium"]);
+    const sent = JSON.stringify(m.complete.mock.calls.flatMap(([messages]) => messages));
+    expect(sent).not.toMatch(/R-1001|gcal-colloquium|Colloquium/u);
   });
 
-  it("offers checked alternatives to faculty for one verified course during conflict review", async () => {
+  it.each(["chat", "course-conflict"] as const)("offers checked alternatives and protects other calendar details in faculty %s", async (action) => {
     const d = dependencies();
     const review: ConflictReview = {
       generatedAt: "2026-12-05T00:00:00Z",
       counts: { overlap: 1, possibleDuplicate: 0, sourceDisagreement: 0 },
       omittedItems: 0,
-      items: [],
+      items: [{ id: "case-meeting-1-private-google-event-id", classification: "overlap", overlappingDates: ["2027-01-11"], overlappingDateCount: 1, explanation: "Room overlap", requiresReview: true, sides: [
+        { id: "meeting-1", kind: "course", label: "COMP 790-001", source: "TWENTYFIVE_LIVE", externalId: "private-class-import-id", roomId: "room-1", roomName: "FB009", term: "2027SP", classNumber: "00123", startMinute: 540, endMinute: 590, recordedDates: ["2027-01-11"] },
+        { id: "private-google-event-id", kind: "reservation", label: "Private Meeting With Jane", source: "GOOGLE_CALENDAR", externalId: "private-source-record-id", roomId: "room-1", roomName: "FB009", term: null, classNumber: null, startMinute: 570, endMinute: 600, recordedDates: ["2027-01-11", "2027-01-18"] },
+      ] }],
     };
     d.reviewCourseConflicts.mockResolvedValue(review);
     const getCourseConflictOptions = vi.fn<NonNullable<PlanningAssistantDependencies["getCourseConflictOptions"]>>()
@@ -296,7 +302,7 @@ describe("Chinese conversational scheduling Agent", () => {
       response(tool("review_conflicts", { courseIds: ["course-1"] })),
       response(tool("ask_clarification", { reason: "room_schedule" })),
     );
-    const result = await runPlanningAssistant({ action: "chat", message: "Explain conflicts for Class Number 00123 in 2027SP." }, {
+    const result = await runPlanningAssistant({ action, message: action === "chat" ? "Explain conflicts for Class Number 00123 in 2027SP." : "00123", history: [{ role: "assistant", content: "old-staff-view-only-name" }] }, {
       ...d, capability: "faculty-read", model: m, getCourseConflictOptions,
     });
     expect(getCourseConflictOptions).toHaveBeenCalledExactlyOnceWith("course-1", review);
@@ -304,7 +310,24 @@ describe("Chinese conversational scheduling Agent", () => {
     expect(d.findPlanningInstructors).not.toHaveBeenCalled();
     expect(result.clarification).toBeUndefined();
     expect(result.conflictOptions?.alternatives[0].roomName).toBe("SN014");
-    expect(m.complete.mock.calls[2][0].find((turn) => turn.tool_call_id === "review_conflicts")?.content).toContain('"room":"SN014"');
+    if (action === "chat") expect(m.complete.mock.calls[2][0].find((turn) => turn.tool_call_id === "review_conflicts")?.content).toContain('"room":"SN014"');
+    else expect(m.complete).not.toHaveBeenCalled();
+    expect(result.conflicts?.items[0].sides.map((side) => side.label)).toEqual(["COMP 790-001", "Recorded reservation"]);
+    expect(result.explanation).toContain("FB009");
+    expect(result.conflicts?.items[0].overlappingDates).toEqual(["2027-01-11"]);
+    const visibleAndSent = JSON.stringify([result, m.complete.mock.calls.flatMap(([messages]) => messages)]);
+    expect(visibleAndSent).not.toMatch(/Private Meeting With Jane|private-google-event-id|private-source-record-id|private-class-import-id|2027-01-18|Recorded instructor|teacher-1|old-staff-view-only-name/u);
+  });
+
+  it("requires an exact course reference and never chooses between ambiguous sections", async () => {
+    const d = dependencies();
+    const options = [course(), course("other-term-course", "2026FA")];
+    d.queryStoredCourses.mockResolvedValue(search(options));
+    await expect(runPlanningAssistant({ action: "course-conflict", message: "all classes" }, d)).rejects.toMatchObject({ status: 400 });
+    expect(d.queryStoredCourses).not.toHaveBeenCalled();
+    const result = await runPlanningAssistant({ action: "course-conflict", message: "COMP 790-001" }, d);
+    expect(result.clarification?.question).toContain("exact Class Number and term");
+    expect(d.reviewCourseConflicts).not.toHaveBeenCalled();
   });
 
   it("reports an unclassified stored-course validation failure without inventing a translated cause", async () => {
@@ -434,7 +457,8 @@ describe("Chinese conversational scheduling Agent", () => {
     expect(result.explanation).toContain("2026-10-05"); expect(result.explanation).toContain("SN014"); expect(result.explanation).toContain("GOOGLE_CALENDAR");
     expect(result.explanation).not.toContain("已删除");
     const evidence = JSON.parse(m.complete.mock.calls[1][0].find((message) => message.role === "tool")!.content!);
-    expect(evidence.items[0].sides[0].externalId).toBe("R-1001");
+    expect(evidence.items[0].sides[0]).not.toHaveProperty("externalId");
+    expect(result.conflicts?.items[0].sides[0].externalId).toBe("R-1001");
     expect(evidence.items[0].dates).toEqual(["2026-10-05"]);
   });
 
@@ -687,6 +711,17 @@ function busyRoomEvidence(query = availabilityQuery) {
 }
 
 describe("25Live room availability in the conversational Agent", () => {
+  it.each(["为什么这个时段冲突？", "Who booked it?"])("reuses the grounded room for %s and shows only the blocking interval to faculty", async (message) => {
+    const evidence = busyRoomEvidence();
+    const queryRoomAvailability = vi.fn(async () => evidence);
+    const result = await runPlanningAssistant({ action: "chat", message, history: [{ role: "user", content: availabilityMessage }] }, { ...dependencies(), capability: "faculty-read", queryRoomAvailability });
+    expect(queryRoomAvailability).toHaveBeenCalledExactlyOnceWith(availabilityQuery);
+    expect(RoomAvailabilityEvidenceSchema.safeParse(result.availability).success).toBe(true);
+    expect(result.availability?.conflicts[0]).toMatchObject({ label: "Undisclosed reservation", startMinute: 787, endMinute: 832, status: null, reference: null });
+    expect(result.explanation).toContain("13:07–13:52");
+    expect(JSON.stringify(result)).not.toMatch(/Fictional Design Workshop|visible-test-id|private-model-ref|fixture-space-19|25live.example/u);
+  });
+
   it("answers a Chinese room/date/time query from evidence and sends the model only the compact result", async () => {
     const evidence = busyRoomEvidence();
     const queryRoomAvailability = vi.fn(async () => evidence);

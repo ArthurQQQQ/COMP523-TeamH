@@ -17,7 +17,10 @@
     "db:seed": "prisma db seed",
     "db:studio": "prisma studio",
     "postinstall": "prisma generate",
-    "cli": "tsx src/cli/index.ts"
+    "cli": "tsx src/cli/index.ts",
+    "setup": "bash scripts/setup.sh",
+    "demo": "node scripts/dev-demo.mjs --client-demo",
+    "demo:reset": "node scripts/demo-db.mjs reset"
   },
   "dependencies": {
     "@fullcalendar/react": "^7.1.0",

@@ -169,5 +169,7 @@ export function bookingToEvent(b: EventBooking): CalendarEvent {
   };
 }
 
-/** Keys of bookings made in this app start with "booking:"; everything else we manage is a course meeting. */
+/** Keys of local bookings start with "booking:". */
 export const BOOKING_KEY_PREFIX = "booking:";
+/** Namespaces non-course 25Live mirrors separately from local bookings and course meetings. */
+export const TWENTYFIVE_LIVE_HOLD_KEY_PREFIX = "25live-hold:";

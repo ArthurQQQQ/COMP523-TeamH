@@ -69,6 +69,8 @@ export default function ScheduleExplorer({
   conflictGroups,
   capacityIssues,
   calendarMismatches = [],
+  requestTarget,
+  bookingTarget,
 }: {
   rooms: ExplorerRoom[];
   items: CalendarItem[];
@@ -77,14 +79,16 @@ export default function ScheduleExplorer({
   conflictGroups: ConflictGroup[];
   capacityIssues: CapacityProblem[];
   calendarMismatches?: CalendarMismatch[];
+  requestTarget?: { room: string; date: string; meetingId?: string };
+  bookingTarget?: { room: string; roomId: string; date: string; startMinute: number; endMinute: number };
   /** Dates checked for "every week" searches (inclusive, YYYY-MM-DD). */
   range: { from: string; to: string };
 }) {
   const isClient = useSyncExternalStore(noopSubscribe, () => true, () => false);
   const [text, setText] = useState("");
   // Edits made in the controls, on top of what the text says. Typing in the box starts over.
-  const [overrides, setOverrides] = useState<Partial<SearchQuery>>({});
-  const [selectedRoom, setSelectedRoom] = useState<string | null>(null);
+  const [overrides, setOverrides] = useState<Partial<SearchQuery>>(() => ({ date: requestTarget?.date ?? bookingTarget?.date ?? null }));
+  const [selectedRoom, setSelectedRoom] = useState<string | null>(requestTarget?.room ?? bookingTarget?.room ?? null);
   const [view, setView] = useState<"rooms" | "calendar">("rooms");
   // The filters and results open over the calendar while searching, so the calendar never moves.
   const [open, setOpen] = useState(false);
@@ -148,8 +152,14 @@ export default function ScheduleExplorer({
 
   // Editing: dialogs, and messages about what a change did (calendar, spreadsheet).
   const router = useRouter();
-  const [bookingDialog, setBookingDialog] = useState<BookingDialogState | null>(null);
-  const [resolving, setResolving] = useState<ConflictGroup | null>(null);
+  const [bookingDialog, setBookingDialog] = useState<BookingDialogState | null>(() => bookingTarget && canBook ? {
+    draft: { title: "", description: "", roomId: bookingTarget.roomId, startDate: bookingTarget.date, endDate: "", days: [],
+      startMinute: bookingTarget.startMinute, endMinute: bookingTarget.endMinute },
+  } : null);
+  const [resolving, setResolving] = useState<ConflictGroup | null>(() => canEdit && requestTarget?.meetingId ?
+    conflictGroups.find(group => group.roomName === requestTarget.room &&
+      group.dates.some(date => date.toISOString().slice(0, 10) === requestTarget.date) &&
+      group.sides.some(side => side.ids.includes(requestTarget.meetingId!))) ?? null : null);
   const [messages, setMessages] = useState<string[]>([]);
   const done = (lines: string[]) => {
     setBookingDialog(null);

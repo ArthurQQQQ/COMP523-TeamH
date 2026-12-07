@@ -37,8 +37,13 @@ export const ImportBody = z.object({
   dryRun: z.boolean().optional(),
 }).refine((value) => !value.startDate || !value.endDate || value.startDate <= value.endDate, { message: "The last class day is before the first.", path: ["endDate"] });
 
+export const ConnectedPlanBody = z.strictObject({
+  term, startDate: date.optional(), endDate: date.optional(),
+  previewToken: z.string().regex(/^[a-f0-9]{64}$/u).optional(),
+}).refine(value => !value.startDate || !value.endDate || value.startDate <= value.endDate, { message: "The last class day is before the first.", path: ["endDate"] });
+
 export const RequestBody = z.object({ ids: z.array(z.string()).min(1).max(500), markRequested: z.boolean().optional() });
 
 export const DeleteTermBody = z.object({ term });
 
-export const TermCalendarBody = z.object({ term, dryRun: z.boolean().optional() });
+export const TermCalendarBody = z.strictObject({ term, dryRun: z.boolean().optional(), includeRoomHolds: z.boolean().optional() });

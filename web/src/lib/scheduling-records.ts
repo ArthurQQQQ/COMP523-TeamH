@@ -37,6 +37,7 @@ export interface RoomStatistics {
 
 export interface CourseSearchResult {
   query: string;
+  detailScope?: "public";
   term: string | null;
   total: number;
   truncated: boolean;

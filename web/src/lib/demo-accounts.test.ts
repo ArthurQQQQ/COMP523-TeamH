@@ -41,6 +41,17 @@ describe("explicit fictional demo identities", () => {
     expect(d.profile).toHaveBeenCalledWith(expect.objectContaining({ where: { id: DEMO_FACULTY_ID }, update: {} }));
     d.profile.mockClear(); await prepareDemoAccount("admin"); expect(d.profile).not.toHaveBeenCalled();
   });
+  it("allows the opted-in Plan-only mock while refusing an unscoped Sheet mode", () => {
+    vi.stubEnv("SHEETS_MODE", "mock");
+    expect(demoAccountsEnabled()).toBe(false);
+    vi.stubEnv("COMP523_DEMO_SHEETS", "true");
+    vi.stubEnv("GOOGLE_SHEET_PLAN_ONLY", "true");
+    vi.stubEnv("GOOGLE_SHEET_PLAN_INPUT_TAB", "Plan Input");
+    vi.stubEnv("GOOGLE_SHEET_PLAN_TAB", "Plan");
+    expect(demoAccountsEnabled()).toBe(true);
+    vi.stubEnv("SHEETS_MODE", "live");
+    expect(demoAccountsEnabled()).toBe(false);
+  });
   it("reads only the signed HTTP-only session and never creates records during reads", async () => {
     d.cookie.mockReturnValue({ value: createDemoToken("faculty") });
     expect(await readDemoAccess()).toMatchObject({ role: "FACULTY", source: "development" });

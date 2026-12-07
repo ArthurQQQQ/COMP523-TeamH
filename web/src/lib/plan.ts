@@ -281,11 +281,13 @@ function splitTable(text: string): string[][] {
  * Reads rows copied from the planning sheet (pasted from Google Sheets, so tab-separated, or a CSV
  * download). The header row is found by its names, so extra or reordered columns are fine.
  */
-export function parsePlanSheet(text: string, defaultSubject = "COMP"): { rows: SheetPlanRow[]; errors: string[] } {
+export function parsePlanSheet(text: string, defaultSubject = "COMP", sourceTerm?: string): { rows: SheetPlanRow[]; errors: string[] } {
   const table = splitTable(text);
   const headerAt = table.findIndex((cells) => cells.some((c) => /^course( num)?$/i.test(c.trim())) && cells.some((c) => /meeting pattern/i.test(c)));
   if (headerAt < 0) return { rows: [], errors: ['Couldn\'t find the header row. Copy it too: "Course Num", "Sec", "Meeting pattern", …'] };
   const columns = table[headerAt].map((c) => HEADERS[c.trim().toLowerCase()]);
+  const termColumn = table[headerAt].findIndex(c => c.trim().toLowerCase() === "term");
+  if (sourceTerm && termColumn === -1) return { rows: [], errors: ["Add a Term column to the connected input tab."] };
   const rows: SheetPlanRow[] = [];
   const errors: string[] = [];
   table.slice(headerAt + 1).forEach((cells, i) => {
@@ -294,6 +296,11 @@ export function parsePlanSheet(text: string, defaultSubject = "COMP"): { rows: S
     if (!cells.some((c) => c.trim())) return;
     const num = get("code");
     if (!num) return;
+    if (sourceTerm) {
+      const rowTerm = parseTerm(cells[termColumn] ?? "");
+      if (!rowTerm) return void errors.push(`Line ${line}: enter a valid term, such as 2027SP.`);
+      if (rowTerm !== sourceTerm) return;
+    }
     const code = /^[A-Za-z]{2,5}\s*\d/.test(num) ? num.toUpperCase().replace(/^([A-Z]+)\s*/, "$1 ") : `${defaultSubject} ${num.toUpperCase()}`;
     if (!/^[A-Z]{2,5} \d{2,3}[A-Z]?$/.test(code)) return void errors.push(`Line ${line}: can't read course "${num}".`);
     const pattern = parseMeetingPattern(get("pattern"));

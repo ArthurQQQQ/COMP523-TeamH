@@ -6,6 +6,7 @@ import type { Prisma, Room } from "@prisma/client";
 import { getCalendarClient, type CalendarClient } from "@/integrations/google-calendar";
 import {
   BOOKING_KEY_PREFIX,
+  TWENTYFIVE_LIVE_HOLD_KEY_PREFIX,
   eventDifferences,
   eventToSlot,
   htmlToText,
@@ -325,7 +326,7 @@ export async function pushMeetingsToCalendar(
   options: { previous?: Map<string, PreviousSlot>; dryRun?: boolean } = {},
 ): Promise<PushResult> {
   const client = getCalendarClient();
-  if (!client.canWrite) {
+  if (!client.canWrite && !options.dryRun) {
     throw new ServiceError("Writing to Google Calendar is turned off (GOOGLE_CALENDAR_WRITE is not true).");
   }
   const dry = Boolean(options.dryRun);
@@ -461,7 +462,10 @@ export async function diffCalendar(): Promise<CalendarDiff> {
       return { label, status: differences.length ? ("outdated" as const) : ("in sync" as const), differences };
     }),
     orphaned: managed
-      .filter((e) => !keys.has(managedKey(e.event)!) && !managedKey(e.event)!.startsWith(BOOKING_KEY_PREFIX))
+      .filter((e) => {
+        const key = managedKey(e.event)!;
+        return !keys.has(key) && !key.startsWith(BOOKING_KEY_PREFIX) && !key.startsWith(TWENTYFIVE_LIVE_HOLD_KEY_PREFIX);
+      })
       .map((e) => e.event.summary ?? e.event.id ?? "?"),
   };
 }
@@ -496,7 +500,7 @@ export async function removeMeetingEvents(
   options: { dryRun?: boolean } = {},
 ): Promise<{ removed: number; kept: number }> {
   const client = getCalendarClient();
-  if (!client.canWrite || !meetings.length) return { removed: 0, kept: 0 };
+  if ((!client.canWrite && !options.dryRun) || !meetings.length) return { removed: 0, kept: 0 };
   const rooms = await prisma.room.findMany();
   const managed = await listManagedEvents(client, rooms);
   let removed = 0;

@@ -70,6 +70,7 @@ const AVAILABILITY_WORDS = /空闲|空閒|有空|空(?:着)?吗|能(?:不能)?�
 const ROOM_USE_QUESTION = /\b(?:can|could|may)\s+(?:i|we)\s+use\s+(?:(?:the|this|that)\s+)?(?:room|classroom|space)\b|\b(?:room|classroom|space)\s+(?:is\s+)?open\b/iu;
 const COURSE_SUBJECT = /(?:^\s*(?:any|available|open)|\b(?:find|list|show|search(?:\s+for)?|which|what|are(?:\s+there)?|is(?:\s+there)?))\s+(?:(?:me|all|the|any|an?|available|open|free|currently)\s+)*(?:[a-z]{2,8}\s*-?\d{2,4}\s+)?(?:sections?|courses?|classes)\b|\bconflicts?\s+(?:for|between)\s+(?:(?:course|section)s?\s+)?[a-z]{2,8}\s*-?\d{2,4}\b/iu;
 const CONFLICT_WORDS = /冲突|衝突|\bconflicts?\b/iu;
+const CONFLICT_FOLLOW_UP = /^(?:why\s+(?:is|was)\s+(?:it|(?:the|this)\s+room|(?:the|this|that)\s+time)\s+(?:busy|booked|occupied|unavailable|blocked)|(?:who\s+(?:booked|reserved)|what\s+is\s+blocking)\s+(?:it|(?:the|this)\s+room)|(?:为什么|為什麼)(?:(?:(?:这个|這個)?(?:[时時]段|房间|房間|教室)|这段时间|這段時間))?(?:会)?(?:冲突|衝突|被占用|没空)|谁(?:预约|预订|预定|占用)(?:了)?(?:这个房间|这个教室)?)[\s\p{P}]*$/iu;
 const ROOM_WORDS = /教室|房间|房間|场地|場地|\b(?:room|classroom|space)s?\b/iu;
 const ROOM_LABEL_BEFORE = /(?:教室|房间|房間|场地|場地|\b(?:room|classroom|space))(?:\s+(?:is|number)\b|[是为為])?\s*[:#]?\s*$/iu;
 const ROOM_LABEL_AFTER = /^\s*(?:号|號)?(?:教室|房间|房間|场地|場地)/u;
@@ -256,7 +257,8 @@ export function groundRoomSchedule(body: PlanningAssistantInput, now = new Date(
     const fields = index === prior.length ? latest : suppliedFields(message, today, false);
     cancelled = active && CANCEL_CHECK.test(message.normalize("NFKC"));
     const followup: boolean = active && !cancelled && !fields.courseSubject &&
-      ((fields.correction && fields.hasScheduleField) || fields.fieldOnly || (fields.source !== null && !fields.intent));
+      ((fields.correction && fields.hasScheduleField) || fields.fieldOnly || (fields.source !== null && !fields.intent) ||
+        (!fields.hasScheduleField && CONFLICT_FOLLOW_UP.test(message.normalize("NFKC").trim())));
     if (!followup) {
       room = null;
       date = null;

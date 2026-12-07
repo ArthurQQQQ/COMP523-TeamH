@@ -127,6 +127,7 @@ model Room {
   meetings         Meeting[]
   reservations     RoomReservation[]
   bookingRequests  BookingRequest[]
+  preferredInConflictCases RoomConflictCase[]
   assignmentHistory AssignmentHistory[]
   evaluations       RoomEvaluation[]
   createdAt        DateTime          @default(now())
@@ -279,6 +280,7 @@ model Meeting {
   live          Json?
   changes       ChangeLog[]
   sourceIdentities CourseSourceIdentity[]
+  conflictCases RoomConflictCase[]
   createdAt     DateTime    @default(now())
   updatedAt     DateTime    @updatedAt
 
@@ -419,4 +421,38 @@ model BookingRequest {
 
   @@unique([requestedBy, submissionKey])
   @@index([status, createdAt])
+}
+
+enum RoomConflictCaseStatus {
+  OPEN
+  RESOLVED
+}
+
+/// Brief faculty-to-staff scheduling requests. These records never occupy a room.
+model RoomConflictCase {
+  id               String                 @id @default(cuid())
+  submissionKey    String                 @db.Uuid
+  submissionDigest String                 @db.Char(64)
+  requestedBy      String
+  reportSubject    String
+  reportIssue      String
+  requestedAction  String
+  note             String?                @db.VarChar(240)
+  room             String
+  date             DateTime               @db.Date
+  term             String?
+  meetingId        String?
+  meeting          Meeting?               @relation(fields: [meetingId], references: [id], onDelete: SetNull)
+  preferredRoomId  String?
+  preferredRoom    Room?                  @relation(fields: [preferredRoomId], references: [id], onDelete: SetNull)
+  status           RoomConflictCaseStatus @default(OPEN)
+  createdAt        DateTime               @default(now())
+  resolvedAt       DateTime?
+  resolvedBy       String?
+  resolutionNote   String?                @db.VarChar(240)
+
+  @@unique([requestedBy, submissionKey])
+  @@index([requestedBy, createdAt])
+  @@index([status, createdAt])
+  @@index([meetingId, status])
 }

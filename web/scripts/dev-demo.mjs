@@ -1,9 +1,18 @@
 import { randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
+import { constants, copyFileSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { verifyAgentKeyBudget, verifyFreeAgentKey, isFreeAgentModel } from "./agent-provider-check.mjs";
+import { clientDemoEnvironment } from "./demo-db.mjs";
 
-const target = process.env.COMP523_DEMO_DATABASE_URL;
+const clientDemo = process.argv.includes("--client-demo");
+let clientEnvironment = {};
+if (clientDemo) {
+  try { clientEnvironment = clientDemoEnvironment(); }
+  catch (error) { console.error(error.message); process.exit(1); }
+}
+const target = clientEnvironment.COMP523_DEMO_DATABASE_URL || process.env.COMP523_DEMO_DATABASE_URL;
 if (!target) {
   console.error("Set COMP523_DEMO_DATABASE_URL to an isolated disposable database before starting the demo.");
   process.exit(1);
@@ -17,8 +26,16 @@ if (!["postgres:", "postgresql:"].includes(database.protocol) || !database.pathn
   console.error("The isolated demo database name must end in _demo.");
   process.exit(1);
 }
-const args = process.argv.slice(2);
-const enableModel = process.env.COMP523_DEMO_MODEL === "true";
+const args = process.argv.slice(2).filter(arg => arg !== "--client-demo");
+const enableModel = !clientDemo && process.env.COMP523_DEMO_MODEL === "true";
+const mockSheets = process.env.COMP523_DEMO_SHEETS === "true";
+const sheetEnvironment = mockSheets ? {
+  COMP523_DEMO_SHEETS: "true",
+  GOOGLE_SHEET_PLAN_INPUT_TAB: "Plan Input",
+  GOOGLE_SHEET_PLAN_TAB: "Plan",
+  GOOGLE_SHEET_TAB: "Events",
+  GOOGLE_SHEET_PLAN_ONLY: "true",
+} : {};
 const approvedBudget = Number(process.env.COMP523_AGENT_BUDGET_USD);
 const freeOnly = process.env.COMP523_AGENT_FREE_ONLY === "true";
 const budgetApproved = process.env.COMP523_AGENT_BUDGET_USD?.trim() !== "" && process.env.COMP523_AGENT_BUDGET_USD !== undefined
@@ -47,20 +64,34 @@ if (enableModel) {
     process.exit(1);
   }
 }
+if (mockSheets) {
+  try {
+    const { MOCK_DATA_DIR } = clientDemoEnvironment();
+    // The packaged demo has a fictional input ready. Existing input is kept. The low-level
+    // test launcher uses the fixture directory supplied by its caller.
+    if (clientDemo) {
+      mkdirSync(MOCK_DATA_DIR, { recursive: true });
+      try { copyFileSync(new URL("../../docs/handoff/sample-plan-rows.tsv", import.meta.url), join(MOCK_DATA_DIR, "plan-input.tsv"), constants.COPYFILE_EXCL); }
+      catch (error) { if (error.code !== "EEXIST") throw error; }
+    }
+  } catch (error) { console.error(error.message); process.exit(1); }
+}
 const child = spawn(process.execPath, [fileURLToPath(new URL("../node_modules/next/dist/bin/next", import.meta.url)), "dev", "--hostname", "127.0.0.1", ...args], {
   stdio: "inherit",
   env: {
     ...process.env,
+    ...clientEnvironment,
+    ...sheetEnvironment,
     DATABASE_URL: target,
     COMP523_DEMO_SERVER: "true",
     AUTH_SECRET: randomBytes(32).toString("hex"),
     AUTH_DEV_ADMIN: "demo@localhost.invalid",
-    COMP523_DEMO_ACCOUNTS: process.env.COMP523_DEMO_ACCOUNTS === "true" ? "true" : "false",
+    COMP523_DEMO_ACCOUNTS: clientDemo || process.env.COMP523_DEMO_ACCOUNTS === "true" ? "true" : "false",
     GOOGLE_CALENDAR_MODE: "mock",
     TWENTYFIVE_LIVE_MODE: "mock",
     TWENTYFIVE_LIVE_FIXTURE: "demo",
     GOOGLE_CALENDAR_WRITE: "false",
-    SHEETS_MODE: "off",
+    SHEETS_MODE: mockSheets ? "mock" : "off",
     OPENROUTER_ENABLED: enableModel ? "true" : "false",
   },
 });

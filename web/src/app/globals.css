@@ -287,6 +287,36 @@ input, textarea, select { accent-color: var(--accent); }
 .assistant-composer label { font-size: 12px; color: var(--secondary); }
 .assistant-composer textarea { min-height: 84px; max-height: 200px; border-color: transparent; background: transparent; padding: 8px 2px; font-size: 16px; resize: vertical; }
 .assistant-composer textarea:focus { outline-offset: 4px; }
+.assistant-use-suggestion { min-height: 44px; padding: 0 8px; border-radius: 8px; color: var(--secondary); font-size: 13px; font-weight: 600; }
+.assistant-use-suggestion:hover { color: var(--ink); background: var(--fill); }
+.scheduling-case-draft { margin-block: 12px; }
+.scheduling-case-preview, .scheduling-case-card, .scheduling-case-resolution { display: grid; gap: 12px; min-width: 0; padding: 14px; border: 1px solid var(--rule); border-radius: 14px; background: var(--paper); color: var(--ink); }
+.scheduling-case-preview h5, .scheduling-case-resolution h3, .scheduling-requests h2 { font-size: 15px; font-weight: 650; }
+.scheduling-case-report { display: grid; gap: 7px; margin: 0; font-size: 13px; line-height: 1.45; }
+.scheduling-case-report div { display: grid; grid-template-columns: minmax(85px, 105px) minmax(0, 1fr); gap: 8px; }
+.scheduling-case-report dt { color: var(--secondary); }
+.scheduling-case-report dd { margin: 0; overflow-wrap: anywhere; }
+.scheduling-case-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.scheduling-case-outcomes { font-size: 13px; }
+.scheduling-case-outcomes legend { margin-bottom: 3px; font-weight: 600; }
+.scheduling-case-outcomes label { display: flex; align-items: center; gap: 6px; min-height: 36px; padding-right: 8px; }
+.scheduling-case-note { display: block; font-size: 13px; font-weight: 600; }
+.scheduling-case-note span { color: var(--secondary); font-weight: 400; }
+.scheduling-case-note input { margin-top: 4px; }
+.scheduling-case-status { font-size: 13px; line-height: 1.45; font-weight: 600; overflow-wrap: anywhere; }
+.scheduling-requests { margin-block: 16px; padding: 16px; }
+.scheduling-requests-own { margin-top: 4px; }
+.scheduling-case-list { display: grid; justify-items: stretch; gap: 10px; margin-top: 8px; }
+.scheduling-case-list > button { justify-self: start; }
+.scheduling-case-card-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+.scheduling-case-staff-actions, .scheduling-case-staff-actions form { display: grid; justify-items: start; align-items: end; gap: 8px; }
+.scheduling-case-staff-actions form { width: 100%; grid-template-columns: minmax(0, 1fr) auto; }
+.scheduling-case-staff-actions label { width: 100%; }
+.scheduling-case-resolution > div { border-top: 1px solid var(--rule); padding-top: 8px; }
+@media (max-width: 520px) {
+  .scheduling-case-staff-actions form { grid-template-columns: minmax(0, 1fr); }
+  .scheduling-case-report div { grid-template-columns: minmax(0, 1fr); gap: 1px; }
+}
 .assistant-composer .ui-button-primary { width: auto; min-width: 92px; min-height: 38px; margin-left: auto; }
 .assistant-composer > p { font-size: 11px; line-height: 1.6; }
 .assistant-panel details > summary { min-height: 32px; }

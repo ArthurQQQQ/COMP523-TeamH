@@ -26,7 +26,7 @@ export function CourseResults({ result }: { result: CourseSearchResult }) {
     {result.courses.map((course) => <article key={course.id} className="course-row">
       <h4 className="course-heading"><strong>{course.code}.{course.section}</strong><span className="course-title">{course.title}</span></h4>
       <p className="course-meta">{course.term} · Class Number {course.classNumber ?? "unrecorded"} · {course.enrollment} students</p>
-      <p className="course-meta">{course.instructor ?? "Instructor unrecorded"}</p>
+      {result.detailScope !== "public" && <p className="course-meta">{course.instructor ?? "Instructor unrecorded"}</p>}
       <div className="course-meetings">{course.meetings.map((meeting, index) => <div key={index} className="course-meeting">
         <strong className="course-room">{meeting.room ?? "Unassigned"}</strong>
         <div><p className="course-time">{meeting.days.join("/")} {formatTimeRange(meeting.startMinute, meeting.endMinute)}</p><p className="course-meta">{meeting.from} to {meeting.to}</p>
@@ -35,7 +35,7 @@ export function CourseResults({ result }: { result: CourseSearchResult }) {
           {meeting.liveComparison && <p className="course-meta">25Live · {meeting.liveComparison === "unrecorded" ? "Comparison unrecorded" : meeting.liveComparison === "matches" ? "Room, days and time match; date coverage unverified" : meeting.liveDifferences?.map((difference) => `${difference.field}: ${difference.live} → ${difference.planned}`).join("; ") || "Recorded plan differs"}</p>}
         </div>
       </div>)}</div>
-      <details className="evidence-details"><summary>Identity and source aliases</summary><div className="evidence-details-body"><p className="break-all">Record ID {course.id}</p><ul>{course.meetings.map((meeting, index) => <li key={`meeting-${index}`}>{meeting.room ?? "Unassigned room"} · {meeting.days.join("/")} {formatTimeRange(meeting.startMinute, meeting.endMinute)} · {meeting.from} to {meeting.to} · {storedSourceLabel(meeting.source)} · {meeting.exactDates ? `${meeting.exactDates} recorded dates` : "weekly pattern"}<SourceImportDetails value={meeting.sourceImport}/></li>)}</ul><ul>{course.aliases.map((alias, index) => <li key={index}>{storedSourceLabel(alias.source)} · {alias.term} · {alias.code}.{alias.section} · {alias.classNumber ?? "Class Number unrecorded"}</li>)}</ul></div></details>
+      <details className="evidence-details"><summary>Identity and source aliases</summary><div className="evidence-details-body">{result.detailScope !== "public" && <p className="break-all">Record ID {course.id}</p>}<ul>{course.meetings.map((meeting, index) => <li key={`meeting-${index}`}>{meeting.room ?? "Unassigned room"} · {meeting.days.join("/")} {formatTimeRange(meeting.startMinute, meeting.endMinute)} · {meeting.from} to {meeting.to} · {storedSourceLabel(meeting.source)} · {meeting.exactDates ? `${meeting.exactDates} recorded dates` : "weekly pattern"}<SourceImportDetails value={meeting.sourceImport}/></li>)}</ul><ul>{course.aliases.map((alias, index) => <li key={index}>{storedSourceLabel(alias.source)} · {alias.term} · {alias.code}.{alias.section} · {alias.classNumber ?? "Class Number unrecorded"}</li>)}</ul></div></details>
     </article>)}
     {result.truncated && <p className="evidence-note">More results exist. Refine the search or choose a term.</p>}
   </section>;
@@ -70,7 +70,7 @@ function ConflictDates({ dates, count }: { dates: string[]; count: number }) {
   </>;
 }
 
-function ConflictPair({ item }: { item: ConflictEvidence }) {
+function ConflictPair({ item, publicOnly }: { item: ConflictEvidence; publicOnly: boolean }) {
   const [first, second] = item.sides;
   const rooms = [...new Set(item.sides.map((side) => side.roomName ?? "Room unrecorded"))];
   const start = Math.max(first.startMinute, second.startMinute);
@@ -106,7 +106,7 @@ function ConflictPair({ item }: { item: ConflictEvidence }) {
             dates.length === item.overlappingDates.length && dates.every((date, index) => date === item.overlappingDates[index]);
           return <div className="conflict-source-details" key={[side.source, side.kind, side.id].join(":")}>
             <h5>{side.label} · {storedSourceLabel(side.source)}</h5>
-            <p>{side.term ?? "Term unrecorded"} · Class Number {side.classNumber ?? "unrecorded"}<br/>Source ID {side.externalId ?? side.id}</p>
+            {(!publicOnly || side.term || side.classNumber) && <p>{side.term ?? "Term unrecorded"} · Class Number {side.classNumber ?? "unrecorded"}{!publicOnly && <><br/>Source ID {side.externalId ?? side.id}</>}</p>}
             <SourceImportDetails value={side.sourceImport}/>
             {dates && (matches ? <p>Source dates ({count}) match the overlapping dates.</p>
               : <><p>Source dates ({count})</p><ConflictDates dates={dates} count={count}/></>)}
@@ -118,6 +118,7 @@ function ConflictPair({ item }: { item: ConflictEvidence }) {
 }
 
 export function ConflictResults({ result }: { result: ConflictReview }) {
+  const publicOnly = result.detailScope === "public";
   return <section aria-label="Conflict source evidence" className="evidence-conflicts evidence-section">
     <h3 className="evidence-heading">Conflict source review</h3>
     {result.scopeNote && <p className="evidence-note">{result.scopeNote}</p>}
@@ -128,9 +129,9 @@ export function ConflictResults({ result }: { result: ConflictReview }) {
     </dl>
     {result.items.length === 0 && <p className="evidence-note">No flagged pairs in the loaded schedule.</p>}
     {result.omittedItems > 0 && <p className="evidence-note">{result.omittedItems} more pairs need review. Showing the first 500.</p>}
-    {result.items.slice(0, 2).map((item) => <ConflictPair key={item.id} item={item}/>)}
+    {result.items.slice(0, 2).map((item) => <ConflictPair key={item.id} item={item} publicOnly={publicOnly}/>)}
     {result.items.length > 2 && <details className="evidence-details conflict-more"><summary>{result.items.length - 2} more flagged {result.items.length === 3 ? "pair" : "pairs"}</summary>
-      {result.items.slice(2).map((item) => <ConflictPair key={item.id} item={item}/>)}
+      {result.items.slice(2).map((item) => <ConflictPair key={item.id} item={item} publicOnly={publicOnly}/>)}
     </details>}
     <details className="evidence-details"><summary>Source review details</summary><p className="evidence-details-body">Generated {new Date(result.generatedAt).toLocaleString()}. Confirm the source and proposed change with the scheduler.</p></details>
   </section>;
