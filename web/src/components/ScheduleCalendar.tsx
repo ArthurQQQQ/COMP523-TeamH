@@ -98,7 +98,7 @@ export default function ScheduleCalendar({
   if (!isClient) return <div className="min-h-[600px]" />;
 
   return (
-    <div className="schedule-calendar" data-color-scheme="dark">
+    <div className="schedule-calendar" data-color-scheme={document.documentElement.dataset.appearance === "light" ? "light" : "dark"}>
       <FullCalendar
         plugins={onSlotSelect ? [timeGridPlugin, interactionPlugin, classicThemePlugin] : [timeGridPlugin, classicThemePlugin]}
         selectable={Boolean(onSlotSelect)}
