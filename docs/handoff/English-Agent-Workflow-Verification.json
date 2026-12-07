@@ -1,0 +1,37 @@
+{
+  "model": "openai/gpt-5.4-mini",
+  "prompt": "Explain the room conflict for COMP 301-001 in Fall 2026. Keep the original class time and suggest alternative classrooms.",
+  "toolActivity": [
+    {
+      "tool": "search_courses",
+      "status": "complete"
+    },
+    {
+      "tool": "check_conflict_alternatives",
+      "status": "complete"
+    },
+    {
+      "tool": "review_conflicts",
+      "status": "complete"
+    }
+  ],
+  "course": "COMP 301-001",
+  "conflictDates": 32,
+  "alternatives": [
+    {
+      "roomName": "SN014",
+      "capacity": 120
+    },
+    {
+      "roomName": "FB009",
+      "capacity": 80
+    }
+  ],
+  "copiedNote": true,
+  "scope": "loaded demo schedule",
+  "unexpectedWrites": [],
+  "applicationCommit": "e401c15d3199fc1474637c827fb9aefb82c64f6e",
+  "verifiedOn": "2026-12-06",
+  "meetingTimeEastern": "1:25–2:40 p.m.",
+  "gradingNote": "Demo data. Official room assignment requires scheduler review and current availability."
+}

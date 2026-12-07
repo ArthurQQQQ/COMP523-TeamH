@@ -39,7 +39,7 @@ To try the planning-sheet example, start the demo with
 `Plan Input` tab and generates a local mock `Plan` export. It does not authorize a Google account.
 
 To rehearse the Assistant demo, start with `COMP523_DEMO_ASSISTANT=true npm run demo`. Follow
-the [recording guide](docs/handoff/assistant-recording-guide.md) for the prompts and roles.
+the [recording guide](docs/handoff/assistant-recording-guide.md) for the prompts and roles. The [Assistant quick guide](docs/handoff/D4-AI-Assistant-Quick-Guide-2026-12-06.md) explains the Faculty and Administrator workflows.
 
 ## 2. Connect approved department data
 

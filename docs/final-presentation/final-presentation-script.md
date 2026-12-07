@@ -1,40 +1,27 @@
 # Final Presentation Script — COMP 523 Team H
 
-Target length: about 15 minutes. The slide deck is `final-presentation.pptx` (15 slides).
+Target length: about 15 minutes. The slide deck is `final-presentation.pptx` (16 slides).
 Speaker roles are placeholders (Speaker 1–4). Split them however your team likes.
 
 | Part | Slides | Speaker | Time |
 | --- | --- | --- | --- |
 | Intro and problem | 1–3 | Speaker 1 | 2:30 |
-| Live demo | 4 (5–7 are backups) | Speaker 2 | 6:00 |
-| Platform, architecture, changes, testing | 8–11 | Speaker 3 | 3:30 |
-| Lessons learned and next steps | 12–14 | Speaker 4 | 2:45 |
-| Thanks | 15 | All | 0:15 |
+| Live demo | 4 (5–7 are backups) | Speaker 2 | 5:30 |
+| AI Assistant | 8 | Speaker 2 | 0:55 |
+| Platform, architecture, changes, testing | 9–12 | Speaker 3 | 3:30 |
+| Lessons learned and department rollout | 13–15 | Speaker 4 | 2:20 |
+| Thanks | 16 | All | 0:15 |
 
 ---
 
 ## Before you record
 
-1. Reset the demo database so the demo starts from the same dummy data every time. Run this from `web/`:
-
-   ```bash
-   DATABASE_URL="postgresql://comp523:comp523@localhost:5432/scheduling_demo?schema=public" \
-   GOOGLE_CALENDAR_MODE=mock TWENTYFIVE_LIVE_MODE=mock TWENTYFIVE_LIVE_FIXTURE=demo SHEETS_MODE=off \
-   npm run db:seed
-   ```
-
-   It should print `Seeded 13 rooms, 8 room reservations, 10 course meetings.` A plain `npm run db:seed`
-   uses `.env` and loads **real** data, so don't use that before a recording.
-2. Start the app with a placeholder admin, so no real email shows in the header. `dev:demo` only exists
-   in `web/`, so run it from there:
-
-   ```bash
-   cd web
-   AUTH_DEV_ADMIN=admin@example.edu npm run dev:demo
-   ```
-3. Open http://localhost:3000 in a clean browser window at a 1440-wide (or larger) size. Zoom to 110–125% so
-   the text is readable in the recording.
-4. Have the slide deck open in a second window. Share the screen in Zoom and record.
+1. Start Docker Desktop, install Node.js 22 or newer, and open a terminal at the repository root.
+2. Run `npm run setup` once. The setup command prepares the isolated demo database and fixtures.
+3. Run `COMP523_DEMO_ASSISTANT=true npm run demo`. If setup has already been completed and you want to restore the demo data, stop the server and run `npm run demo:reset` before starting it again. Reset removes the disposable demo's edits.
+4. Open http://localhost:3000/demo in regular Chrome. Choose **Continue as demo administrator** for the term-planner chapter. For the AI examples, use Faculty for room queries and Administrator for course planning.
+5. Follow [the Assistant recording guide](../handoff/assistant-recording-guide.md) for the exact prompts and expected training results. The snapshot is refreshed at demo startup.
+6. Open the slide deck in a second window. Share the screen in Zoom and record. Keep the questions and results readable.
 
 ---
 
@@ -166,7 +153,17 @@ Click **Mark 1 as requested**. Switch back to the slides.
 
 ---
 
-## Slide 8 — Platform (Speaker 3, 1:00)
+## Slide 8 — AI Assistant live demo (Speaker 2, 0:55)
+
+Switch to the browser and follow the three prompts in the recording guide. The first two use a Faculty account. Return to the demo role picker and select Administrator for the third.
+
+> Faculty can ask when a room is next free. If they do not know the room, they can give a month and the number of people. The Assistant returns candidate openings with the room capacity and the dates checked.
+> Staff can also describe a proposed course schedule. The Assistant returns a room draft and explains why it fits. It checks capacity and meeting dates, and can use recorded preferences and eligible historical evidence.
+> These three requests use validated scheduling tools directly. A configured OpenRouter model supports broader conversations through the same permission-checked tools. Every room proposal needs staff review and a current availability check.
+
+Show **Why this room?** on the COMP 541 draft. The packaged example gives FB008 with 21 seats for 20 students across three dates. Imported pending history can change the suggestion after explicit opt-in. See the source status before describing any prior-room evidence.
+
+## Slide 9 — Platform (Speaker 3, 1:00)
 
 > A quick reminder of the platform. It's a web app that runs in any browser, so there's nothing to
 > install. Department staff sign in with their UNC Google account, and only people on an admin list can
@@ -176,7 +173,7 @@ Click **Mark 1 as requested**. Switch back to the slides.
 > Docker Desktop for the database, Prisma Studio to look at data, Vitest and Playwright for tests, and
 > Chrome DevTools for debugging.
 
-## Slide 9 — Final architecture (Speaker 3, 1:15)
+## Slide 10 — Final architecture (Speaker 3, 1:15)
 
 > Here's the final architecture. On the left are the two ways in: the browser and the CLI. Sign-in uses
 > Auth.js with Google.
@@ -191,7 +188,7 @@ Click **Mark 1 as requested**. Switch back to the slides.
 > and write the room calendars through the Google Calendar API, and we export to Google Sheets.
 > It runs locally today. Our hand-off plan recommends Carolina CloudApps, which is free for UNC and run by ITS.
 
-## Slide 10 — What changed since the midterm (Speaker 3, 0:45)
+## Slide 11 — What changed since the midterm (Speaker 3, 0:45)
 
 > Compared with the midterm, a few big things changed. We planned to use the 25Live web API, but access
 > never came through, so we switched to the export file. Google Calendar was read-only, and now we write
@@ -199,15 +196,16 @@ Click **Mark 1 as requested**. Switch back to the slides.
 > workflow lives in a spreadsheet, so we brought that workflow into the app instead of asking them to
 > change it.
 
-## Slide 11 — How we know it works (Speaker 3, 0:30)
+## Slide 12 — How we know it works (Speaker 3, 0:30)
 
-> We have 68 unit tests and 9 browser tests that run in Chrome and Firefox, and CI runs type checks, lint,
-> and tests on every push. The demo you just saw runs on dummy data and a fake calendar, so testing
-> never touches the department's real calendars. No real data is in our repository.
+> The current integrated version passed 1,389 unit and service tests, with 13 conditional tests skipped.
+> We retested the three Assistant workflows and ran booking and search checks in Chromium and Firefox.
+> CI runs type checks, lint, and browser checks. This rehearsal uses training records and test calendars.
+> Deployment requires the department to verify its data, permissions, and room calendars.
 
 ---
 
-## Slide 12 — Lessons: what worked (Speaker 4, 1:00)
+## Slide 13 — Lessons: what worked (Speaker 4, 1:00)
 
 > What worked well? First, building every integration with a live and a mock version. We could keep
 > working while we waited for access, and demos were never risky.
@@ -218,7 +216,7 @@ Click **Mark 1 as requested**. Switch back to the slides.
 > And fourth, a preview before every write. That's what made the client comfortable letting our app
 > touch his calendars.
 
-## Slide 13 — Surprises and what we'd change (Speaker 4, 1:15)
+## Slide 14 — Surprises and what we'd change (Speaker 4, 1:15)
 
 > Some things surprised us. The 25Live API access we expected never arrived. An export file from ITS
 > saved us. We also assumed 25Live was the center of the workflow, but the real planning happened in a
@@ -230,13 +228,13 @@ Click **Mark 1 as requested**. Switch back to the slides.
 > early instead of at hand-off. And we'd write browser tests from the start. Our flaky tests taught us
 > to keep tests from sharing state.
 
-## Slide 14 — Hand-off and what's next (Speaker 4, 0:30)
+## Slide 15 — Hand-off and department rollout (Speaker 4, 0:30)
 
-> For hand-off, the README and our hand-off plan cover setup and deploying to CloudApps. Next steps are an
-> AI assistant that helps find rooms and plan terms using the same APIs and previews, and testing live
-> calendar writes with Professor Singh's access.
+> The README and handoff guide cover setup. The Assistant now supports room queries, conflict explanations,
+> and reviewable planning drafts. The remaining rollout work is confirming the approved host, institutional
+> sign-in, department calendar permissions, source coverage, and allocation policy with the client.
 
-## Slide 15 — Thank you (All, 0:15)
+## Slide 16 — Thank you (All, 0:15)
 
 > Thank you to Professor Singh and the CS department staff. Our code, documentation, and this deck are
 > on our project website. Thanks for watching.
