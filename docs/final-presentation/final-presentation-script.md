@@ -201,7 +201,7 @@ Click **Mark 1 as requested**. Switch back to the slides.
 
 ## Slide 11 — How we know it works (Speaker 3, 0:30)
 
-> We have 68 unit tests and 9 browser tests that run in three browsers, and CI runs type checks, lint,
+> We have 68 unit tests and 9 browser tests that run in Chrome and Firefox, and CI runs type checks, lint,
 > and tests on every push. The demo you just saw runs on dummy data and a fake calendar, so testing
 > never touches the department's real calendars. No real data is in our repository.
 
