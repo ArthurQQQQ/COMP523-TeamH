@@ -10,6 +10,31 @@ services:
       - "5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "comp523"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # The app itself, for running on a server: docker compose --profile app up -d --build
+  # (plain `docker compose up -d` still starts only the database, for development).
+  app:
+    profiles: ["app"]
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://comp523:comp523@db:5432/scheduling?schema=public
+      AUTH_TRUST_HOST: "true"
+    ports:
+      - "8080:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - ./.secrets:/app/.secrets # Google sign-in token from `npm run cli -- google login`
+      - ./.mock-data:/app/.mock-data # mock-mode state
+      - ./data:/app/data # put 25Live export files here
 
 volumes:
   pgdata:

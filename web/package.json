@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "next dev",
     "dev:demo": "GOOGLE_CALENDAR_MODE=mock TWENTYFIVE_LIVE_MODE=mock TWENTYFIVE_LIVE_FIXTURE=demo SHEETS_MODE=off DATABASE_URL=\"postgresql://comp523:comp523@localhost:5432/scheduling_demo?schema=public\" next dev",
+    "demo:reset": "GOOGLE_CALENDAR_MODE=mock TWENTYFIVE_LIVE_MODE=mock TWENTYFIVE_LIVE_FIXTURE=demo SHEETS_MODE=off DATABASE_URL=\"postgresql://comp523:comp523@localhost:5432/scheduling_demo?schema=public\" sh -c 'prisma migrate deploy && prisma db seed'",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
@@ -16,7 +17,8 @@
     "db:seed": "prisma db seed",
     "db:studio": "prisma studio",
     "postinstall": "prisma generate",
-    "cli": "tsx src/cli/index.ts"
+    "cli": "tsx src/cli/index.ts",
+    "setup": "bash scripts/setup.sh"
   },
   "dependencies": {
     "@fullcalendar/react": "^7.1.0",

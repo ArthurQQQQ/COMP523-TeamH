@@ -4,6 +4,9 @@ A web app for the UNC Computer Science department to view course/classroom sched
 catch room conflicts and capacity problems, and keep the department Google Calendar in sync with
 classroom assignments. Requirements: [docs/D1-specifications.md](docs/D1-specifications.md).
 
+**Department staff: start with [HANDOFF.md](HANDOFF.md)**. It covers how to get the app, set it up
+(`npm run setup`), try it with dummy data (`npm run demo`), connect the real data, and run it on a server.
+
 ## Stack
 
 | Layer | Choice |
@@ -31,6 +34,10 @@ npm run dev                  # http://localhost:3000
 ```
 
 Other scripts: `npm test`, `npm run lint`, `npm run db:studio` (browse the DB).
+
+Shortcuts: `npm run setup` does all of the above with dummy data, and also creates the demo database.
+`npm run demo:reset` reloads the demo database (dummy data only). The production container is in
+`web/Dockerfile`; see [HANDOFF.md](HANDOFF.md#6-run-it-on-a-server).
 
 ## Web app
 

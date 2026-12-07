@@ -3,6 +3,9 @@
   "private": true,
   "description": "Runs the app in web/ from the repo root. See README.md.",
   "scripts": {
+    "setup": "npm --prefix web run setup",
+    "demo": "npm --prefix web run dev:demo",
+    "demo:reset": "npm --prefix web run demo:reset",
     "dev": "npm --prefix web run dev",
     "cli": "npm --prefix web run cli --",
     "test": "npm --prefix web test",

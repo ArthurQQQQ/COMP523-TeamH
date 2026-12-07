@@ -54,3 +54,6 @@ node_modules/
 /blob-report/
 /playwright/.cache/
 /playwright/.auth/
+
+# 25Live export files for the Docker app (not for git)
+/data/
